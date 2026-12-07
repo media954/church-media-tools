@@ -1,0 +1,190 @@
+"""Update the installed Media Tools app from GitHub.
+
+The app is standalone, so an update rebuilds it: download the newest source
+from GitHub, run that source's build_app.py with this app's Python runtime
+and media tools, check the result, then swap it in after the app quits.
+The running app is never touched until a verified replacement exists.
+"""
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import urllib.request
+import zipfile
+from pathlib import Path, PurePosixPath
+
+REPO = 'media954/church-media-tools'
+BRANCH = 'main'
+LATEST_URL = f'https://api.github.com/repos/{REPO}/commits/{BRANCH}'
+ARCHIVE_URL = f'https://codeload.github.com/{REPO}/zip/{{sha}}'
+EXECUTABLE = 'MediaDownloader'
+DEV_REASON = 'Updates work in the installed app, not the development launcher.'
+TOOLS_MESSAGE = ("Install Apple's command line tools: open Terminal and run "
+                 "xcode-select --install, then try again.")
+
+
+def urlopen_json(url):
+    request = urllib.request.Request(url, headers={
+        'User-Agent': 'media-tools-updater', 'Accept': 'application/vnd.github+json'})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        return json.load(response)
+
+
+def app_bundle(root):
+    root = Path(root)
+    if root.name == 'tool' and root.parent.name == 'Resources' and root.parents[1].name == 'Contents':
+        app = root.parents[2]
+        if app.suffix == '.app':
+            return app
+    return None
+
+
+def build_info(root):
+    try:
+        info = json.loads((Path(root) / 'build-info.json').read_text())
+        return info if isinstance(info, dict) else {'commit': None}
+    except (OSError, ValueError):
+        return {'commit': None}
+
+
+def latest(fetch=urlopen_json):
+    try:
+        data = fetch(LATEST_URL)
+        sha = data['sha']
+        commit = data['commit']
+        if not isinstance(sha, str) or len(sha) != 40:
+            raise ValueError('unexpected reply')
+        return {'sha': sha, 'short': sha[:7], 'date': commit['committer']['date'],
+                'message': commit['message'].strip().splitlines()[0]}
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
+        detail = str(error) or error.__class__.__name__
+        if isinstance(error, KeyError) and isinstance(data, dict) and data.get('message'):
+            detail = data['message']
+        raise RuntimeError(f'Could not reach GitHub: {detail}') from error
+
+
+def check(root, fetch=urlopen_json):
+    bundle = app_bundle(root)
+    commit = build_info(root).get('commit')
+    current = commit[:7] if isinstance(commit, str) and commit else (
+        'Development' if bundle is None else 'Unknown')
+    newest = latest(fetch)
+    return {'current': current, 'latest': newest, 'available': commit != newest['sha'],
+            'can_update': bundle is not None, 'reason': '' if bundle else DEV_REASON}
+
+
+def safe_extract(zip_path, dest):
+    dest = Path(dest)
+    with zipfile.ZipFile(zip_path) as archive:
+        names = archive.namelist()
+        tops = set()
+        for name in names:
+            parts = PurePosixPath(name).parts
+            if (not parts or name.startswith(('/', '\\')) or '..' in parts
+                    or ':' in parts[0] or '\\' in name):
+                raise ValueError('Unsafe path in update archive')
+            tops.add(parts[0])
+        if len(tops) != 1:
+            raise ValueError('Unexpected layout in update archive')
+        archive.extractall(dest)
+    return dest / tops.pop()
+
+
+def download(job, url, target):
+    request = urllib.request.Request(url, headers={'User-Agent': 'media-tools-updater'})
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response, open(target, 'wb') as out:
+            total = int(response.headers.get('Content-Length') or 0)
+            received = 0
+            while chunk := response.read(1 << 16):
+                if job.get('cancel'):
+                    raise InterruptedError('Cancelled')
+                out.write(chunk)
+                received += len(chunk)
+                job['percent'] = min(99.9, 100 * received / total) if total else None
+    except OSError as error:
+        raise RuntimeError(f'Could not download the update: {error}') from error
+
+
+def swap_script(pid, old_app, new_app, backup_dir):
+    q = lambda path: shlex.quote(str(path))
+    name = q(PurePosixPath(str(old_app)).name)
+    return f'''#!/bin/zsh
+# Media Tools update: wait for the app to quit, then put the new build in place.
+old={q(old_app)}
+new={q(new_app)}
+backup={q(backup_dir)}
+work={q(PurePosixPath(str(new_app)).parent)}
+for i in {{1..600}}; do kill -0 {int(pid)} 2>/dev/null || break; sleep 0.2; done
+rm -rf -- "$backup"
+mkdir -p -- "$backup"
+if ! mv -- "$old" "$backup/"; then
+  open -- "$old"
+  exit 1
+fi
+if mv -- "$new" "$old"; then
+  rm -rf -- "$work"
+else
+  mv -- "$backup/"{name} "$old"
+fi
+open -- "$old"
+'''
+
+
+def verify(app, sha):
+    tool = app / 'Contents' / 'Resources' / 'tool'
+    for required in (app / 'Contents' / 'MacOS' / EXECUTABLE, tool / 'server.py', tool / 'index.html'):
+        if not required.is_file():
+            raise RuntimeError(f'The new build is incomplete (missing {required.name}).')
+    if build_info(tool).get('commit') != sha:
+        raise RuntimeError('The new build does not match the downloaded version.')
+    result = subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)],
+                            capture_output=True, text=True)
+    if result.returncode:
+        raise RuntimeError('The new build failed its signature check: ' + result.stderr.strip())
+
+
+def update(job, req, run, root, storage):
+    bundle = app_bundle(root)
+    if bundle is None:
+        raise ValueError(DEV_REASON)
+    job.update(stage='Checking GitHub', percent=None)
+    target = latest()
+    if target['sha'] == build_info(root).get('commit'):
+        raise ValueError('Media Tools is already up to date.')
+    updates = Path(storage) / 'updates'
+    work = updates / target['sha']
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    job.update(stage='Downloading update')
+    archive = work / 'source.zip'
+    download(job, ARCHIVE_URL.format(sha=target['sha']), archive)
+    job.update(stage='Unpacking', percent=None)
+    source = safe_extract(archive, work / 'source')
+    builder = source / 'Media Downloader' / 'build_app.py'
+    if not builder.is_file():
+        raise RuntimeError('The downloaded version has no build script.')
+    job.update(stage='Checking build tools')
+    if subprocess.run(['xcrun', '--find', 'swiftc'], capture_output=True).returncode:
+        raise RuntimeError(TOOLS_MESSAGE)
+    new_app = work / bundle.name
+    job.update(stage='Building the new app (about a minute)')
+    run(job, [sys.executable, str(builder), '--output', str(new_app), '--runtime-from', str(bundle),
+              '--deps-from', str(bundle), '--commit', target['sha']], dict(os.environ))
+    job.update(stage='Checking the new app')
+    verify(new_app, target['sha'])
+    script = work / 'swap.zsh'
+    # The server's parent process is the app window; the swap waits for it to quit.
+    script.write_text(swap_script(os.getppid(), bundle, new_app, updates / 'previous'))
+    job['swap'] = str(script)
+    job['result'] = {'ready': True, 'sha': target['short'], 'message': target['message']}
+    job.update(stage='Complete', percent=100)
+
+
+def launch_swap(script):
+    script = Path(script)
+    log = open(script.parent.parent / 'swap.log', 'ab')
+    subprocess.Popen(['/bin/zsh', str(script)], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                     start_new_session=True)

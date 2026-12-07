@@ -2,7 +2,7 @@
 """Local single-user media downloader. No remote UI access or shell interpolation."""
 import json, os, re, secrets, signal, subprocess, sys, threading, time, uuid, webbrowser, shutil, base64, math, platform
 from pathlib import Path
-import lyrics
+import lyrics, updater
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 ROOT=Path(__file__).resolve().parent
@@ -507,6 +507,14 @@ def lyrics_setup_job(job,req):
     if platform.machine()!='arm64': raise ValueError('Prepare Lyrics needs an Apple silicon Mac.')
     lyrics.setup(job,req,run,lyrics_paths(),sys.executable)
 
+def update_job(job,req):
+    updater.update(job,req,run,ROOT,STORAGE)
+
+def build_summary():
+    info=updater.build_info(ROOT); commit=info.get('commit')
+    return {'commit':commit[:7] if isinstance(commit,str) and commit else None,
+            'built':info.get('built'),'bundled':BUNDLED}
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def reply(self,status,data):
@@ -519,7 +527,7 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError):
                 recent = []
             # JSON stays inert inside the script element, including user-controlled media titles.
-            initial = json.dumps({'preferences':client_preferences(),'history':recent}).replace('<','\\u003c')
+            initial = json.dumps({'preferences':client_preferences(),'history':recent,'build':build_summary()}).replace('<','\\u003c')
             body = (ROOT/'index.html').read_text().replace('__BOOTSTRAP__',initial).encode()
             self.send_response(200)
             self.send_header('Content-Type','text/html; charset=utf-8')
@@ -547,7 +555,7 @@ class Handler(BaseHTTPRequestHandler):
         elif p.path=='/job' and self.headers.get('X-Token')==TOKEN:
             with LOCK:
                 job=JOBS.get(parse_qs(p.query).get('id',[''])[0],{})
-                self.reply(200,{k:v for k,v in job.items() if k not in ('proc','totals','received','selected_source','download_started_at')})
+                self.reply(200,{k:v for k,v in job.items() if k not in ('proc','totals','received','selected_source','download_started_at','swap')})
         else: self.reply(403,{'error':'Open the app using its launcher.'})
     def do_POST(self):
         if self.headers.get('X-Token')!=TOKEN: return self.reply(403,{'error':'Not authorized'})
@@ -562,6 +570,14 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/download': result=start_job(download,req)
             elif self.path=='/lyrics': result=start_job(lyrics_job,req)
             elif self.path=='/lyrics/setup': result=start_job(lyrics_setup_job,req)
+            elif self.path=='/update/check': result=updater.check(ROOT)
+            elif self.path=='/update': result=start_job(update_job,req)
+            elif self.path=='/update/restart':
+                with LOCK:
+                    job=JOBS.get(req.get('job'),{})
+                    script=job.get('swap') if job.get('state')=='done' else None
+                if not script: raise ValueError('Run the update first.')
+                updater.launch_swap(script); result={'ok':True}
             elif self.path=='/lyrics/scripts':
                 script=lyrics_paths()['scripts']/'Import Editable Lyrics.jsx'
                 if not script.is_file(): raise ValueError('The After Effects scripts are missing from this copy of the app.')
