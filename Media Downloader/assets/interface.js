@@ -30,6 +30,7 @@ function fail(error) {
 }
 
 const TABS = ['download', 'lyrics', 'history', 'updates'];
+const INSPECTOR = { download: 'Export', lyrics: 'Lyrics settings' };
 function tab(name) {
   for (const id of TABS) show(id+'Tab', id === name);
   for (const button of document.querySelectorAll('[data-tab]')) {
@@ -38,25 +39,48 @@ function tab(name) {
     if (selected) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
+  // The right panel shows the settings that belong to the current page.
+  const settings = INSPECTOR[name] ? name : 'none';
+  for (const body of document.querySelectorAll('[data-inspector]')) body.classList.toggle('hidden', body.dataset.inspector !== settings);
+  $('inspectorTitle').textContent = INSPECTOR[name] || 'Settings';
   $('workspace').scrollTop = 0;
   if (name === 'history') refreshHistory();
   window.vf.onTab?.(name);
 }
 
-function sidebar(open) {
-  $('appShell').classList.toggle('sidebar-closed', !open);
-  $('sidebarButton').setAttribute('aria-expanded', String(open));
+// Side panels. Wide windows dock them beside the workspace; narrow ones float them over it.
+const narrow = () => innerWidth < 1100;
+function panel(side, open) {
+  $('appShell').classList.toggle(side+'-open', open);
+  $(side === 'left' ? 'sidebarButton' : 'inspectorButton').setAttribute('aria-expanded', String(open));
+  if (open && narrow()) panel(side === 'left' ? 'right' : 'left', false);
 }
-sidebar(innerWidth > 560);
-$('sidebarButton').onclick = () => sidebar($('appShell').classList.contains('sidebar-closed'));
+const isOpen = side => $('appShell').classList.contains(side+'-open');
+panel('left', !narrow());
+panel('right', !narrow());
+$('sidebarButton').onclick = () => panel('left', !isOpen('left'));
+$('inspectorButton').onclick = () => panel('right', !isOpen('right'));
+for (const button of document.querySelectorAll('[data-close]')) button.onclick = () => panel(button.dataset.close, false);
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || !narrow() || document.querySelector('dialog[open]')) return;
+  panel('left', false);
+  panel('right', false);
+});
+$('workspace').addEventListener('pointerdown', () => {
+  if (!narrow()) return;
+  panel('left', false);
+  panel('right', false);
+});
 $('newDownload').onclick = () => {
   tab('download');
+  if (narrow()) panel('left', false);
   if (isLocked) return;
   resetVideo();
   $('url').value = '';
   $('url').focus();
 };
-document.querySelector('[data-tab="history"]').onclick = () => tab('history');
+$('downloadNav').onclick = () => tab('download');
+$('historyNav').onclick = () => tab('history');
 
 function time(seconds, exact = true) {
   const units = Math.round(Math.max(0, seconds || 0) * (exact ? 100 : 1));
@@ -274,31 +298,6 @@ $('chooseFolder').onclick = () => {
   }
 };
 
-const appearanceDefault={theme:'editor',glass:35,edge:20,tintAmount:12,tint:'#a6a1a0',accent:'#fafafa',buttons:'solid',timeline:'#d2ceca',panelFinish:'flat',tabFinish:'flat',shine:35,background:'#212121',backgroundEnd:'#202020',brightness:100,backgroundGradient:false,panel:'#181818',panelEnd:'#090909',panelGradient:false,panelStrength:65,angle:180};
-let appearance={...appearanceDefault},savedAppearance={...appearanceDefault},appearanceSaving=false,pickerTarget=null,hsv={h:0,s:0,v:0};
-function rgb(hex){return [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16))}
-function mix(a,b,t){return a.map((v,i)=>Math.round(v+(b[i]-v)*t))}function cssRGB(a){return `rgb(${a.join(',')})`}function hexRGB(a){return '#'+a.map(x=>Math.max(0,Math.min(255,Math.round(x))).toString(16).padStart(2,'0')).join('')}
-function ink(hex){const c=rgb(hex).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4});return c[0]*.2126+c[1]*.7152+c[2]*.0722>.179?'#151515':'#f3f3f3'}
-function applyAppearance(){const r=document.documentElement.style,a=appearance;const bg=rgb(a.background).map(v=>(a.brightness<=100?v*a.brightness/100:v+(255-v)*(a.brightness-100)/100)),bg2=rgb(a.backgroundEnd).map(v=>(a.brightness<=100?v*a.brightness/100:v+(255-v)*(a.brightness-100)/100));r.setProperty('--editor-bg',a.backgroundGradient?`linear-gradient(${a.angle}deg,${cssRGB(bg)},${cssRGB(bg2)})`:cssRGB(bg));const end=mix(rgb(a.panel),rgb(a.panelEnd),a.panelStrength/100);r.setProperty('--editor-panel',a.panelGradient?`linear-gradient(${a.angle}deg,${a.panel},${cssRGB(end)})`:a.panel);r.setProperty('--page-ink',ink(hexRGB(bg)));r.setProperty('--panel-ink',ink(hexRGB(mix(rgb(a.panel),a.panelGradient?end:rgb(a.panel),.5))));r.setProperty('--timeline',a.timeline);r.setProperty('--timeline-rgb',rgb(a.timeline).join(','));r.setProperty('--surface-base',a.panel);r.setProperty('--surface-shine',a.shine/100*.32);r.setProperty('--surface-edge',.06+a.edge/100*.5);document.body.dataset.panelFinish=a.panelFinish;document.body.dataset.tabFinish=a.tabFinish;r.setProperty('--accent',a.accent);r.setProperty('--accent-rgb',rgb(a.accent).join(','));r.setProperty('--accent-ink',ink(a.accent));r.setProperty('--control-colour',cssRGB(mix(rgb(a.panel),rgb(a.tint),a.tintAmount/100)));r.setProperty('--control-ink',ink(hexRGB(mix(rgb(a.panel),rgb(a.tint),a.tintAmount/100))));r.setProperty('--control-shine',a.glass/100*.22);r.setProperty('--control-edge',.06+a.edge/100*.5);document.body.classList.toggle('glass-buttons',a.buttons==='glass');
-document.body.classList.toggle('light-page',r.getPropertyValue('--page-ink')==='#151515');
-document.body.classList.toggle('light-panel',r.getPropertyValue('--panel-ink')==='#151515');
-document.body.classList.toggle('light-control',r.getPropertyValue('--control-ink')==='#151515');document.querySelectorAll('[data-hex]').forEach(e=>{e.value=a[e.dataset.hex];e.removeAttribute('aria-invalid')});document.querySelectorAll('[data-colour]').forEach(e=>e.style.background=a[e.dataset.colour]);document.querySelectorAll('[data-setting]').forEach(e=>{const v=a[e.dataset.setting];if(e.type==='checkbox')e.checked=v;else e.value=v});document.querySelectorAll('[data-output]').forEach(e=>e.textContent=a[e.dataset.output]+(e.dataset.output==='angle'?'°':'%'))}
-function changeAppearance(values){Object.assign(appearance,values);applyAppearance();$('appearanceStatus').textContent='Preview only. Apply to save.'}
-function closeAppearance(cancel=true){if(appearanceSaving)return;if(cancel){appearance={...savedAppearance};applyAppearance()}$('appearancePanel').classList.add('hidden');$('appShell').classList.remove('drawer-open');$('colourPicker').classList.add('hidden');$('appearanceButton').setAttribute('aria-expanded','false')}
-function openAppearance(){savedAppearance={...appearance};$('appearancePanel').classList.remove('hidden');$('appShell').classList.add('drawer-open');$('appearanceButton').setAttribute('aria-expanded','true');$('appearanceStatus').textContent='Preview changes, then Apply.'}
-$('appearanceButton').onclick=()=>{$('appearancePanel').classList.contains('hidden')?openAppearance():closeAppearance()};$('cancelAppearance').onclick=$('closeAppearance').onclick=()=>closeAppearance();document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('appearancePanel').classList.contains('hidden')){if($('colourPicker').classList.contains('hidden'))closeAppearance();else $('colourPicker').classList.add('hidden')}});
-$('applyAppearance').onclick=async()=>{if(document.querySelector('[data-hex][aria-invalid=true]')){$('appearanceStatus').textContent='Enter valid hex colours before applying.';return}appearanceSaving=true;document.querySelectorAll('#appearancePanel input,#appearancePanel select,#appearancePanel button').forEach(e=>e.disabled=true);$('applyAppearance').disabled=true;$('cancelAppearance').disabled=true;$('appearanceStatus').textContent='Saving…';const snapshot={...appearance};try{await api('/preferences',{appearance:snapshot});savedAppearance=snapshot;$('appearanceStatus').textContent='Saved.';appearanceSaving=false;closeAppearance(false)}catch(e){$('appearanceStatus').textContent='Could not save. Try Apply again.'}finally{appearanceSaving=false;document.querySelectorAll('#appearancePanel input,#appearancePanel select,#appearancePanel button').forEach(e=>e.disabled=false);$('applyAppearance').disabled=false;$('cancelAppearance').disabled=false}};
-function validHex(v){return /^#?[0-9a-f]{6}$/i.test(v)}function normalHex(v){return '#'+v.replace('#','').toLowerCase()}
-document.querySelectorAll('[data-hex]').forEach(e=>e.oninput=()=>{if(validHex(e.value)){changeAppearance({[e.dataset.hex]:normalHex(e.value)})}else{e.setAttribute('aria-invalid','true');$('appearanceStatus').textContent='Use six hex digits, such as #242424.'}});
-document.querySelectorAll('[data-setting]').forEach(e=>e.oninput=()=>changeAppearance({[e.dataset.setting]:e.type==='checkbox'?e.checked:e.type==='range'?+e.value:e.value}));
-document.querySelectorAll('[data-appearance-tab]').forEach(button=>button.onclick=()=>{const name=button.dataset.appearanceTab;document.querySelectorAll('[data-appearance-tab]').forEach(b=>b.setAttribute('aria-selected',b===button));document.querySelectorAll('[data-appearance-section]').forEach(p=>p.classList.toggle('hidden',p.dataset.appearanceSection!==name));$('colourPicker').classList.add('hidden')});
-const resetGroups={Background:['background','backgroundEnd','brightness','backgroundGradient'],Panels:['panelFinish','tabFinish','shine','panel','panelEnd','panelGradient','panelStrength','angle'],Accents:['accent','timeline','tint','tintAmount','buttons','glass','edge']};document.querySelectorAll('[data-reset]').forEach(e=>e.onclick=()=>changeAppearance(Object.fromEntries(resetGroups[e.dataset.reset].map(k=>[k,appearanceDefault[k]]))));
-function toHSV(hex){const [r,g,b]=rgb(hex).map(x=>x/255),max=Math.max(r,g,b),min=Math.min(r,g,b),d=max-min;let h=0;if(d)h=(max===r?((g-b)/d)%6:max===g?(b-r)/d+2:(r-g)/d+4)*60;return {h:(h+360)%360,s:max?d/max:0,v:max}}
-function fromHSV({h,s,v}){const c=v*s,x=c*(1-Math.abs(h/60%2-1)),m=v-c;const a=h<60?[c,x,0]:h<120?[x,c,0]:h<180?[0,c,x]:h<240?[0,x,c]:h<300?[x,0,c]:[c,0,x];return hexRGB(a.map(n=>(n+m)*255))}
-function renderPicker(commit=false){$('svSquare').style.backgroundColor=`hsl(${hsv.h} 100% 50%)`;$('svCursor').style.left=hsv.s*100+'%';$('svCursor').style.top=(1-hsv.v)*100+'%';$('svSquare').setAttribute('aria-valuetext',`Saturation ${Math.round(hsv.s*100)}%, brightness ${Math.round(hsv.v*100)}%`);$('hueSlider').value=hsv.h;$('pickerHex').value=fromHSV(hsv);$('pickerError').textContent='';if(commit)changeAppearance({[pickerTarget]:fromHSV(hsv)})}
-document.querySelectorAll('[data-colour]').forEach(e=>e.onclick=()=>{pickerTarget=e.dataset.colour;hsv=toHSV(appearance[pickerTarget]);$('pickerTitle').textContent=e.getAttribute('aria-label').replace('Pick ','');renderPicker();$('colourPicker').classList.remove('hidden');$('colourPicker').scrollIntoView({block:'nearest',behavior:'smooth'})});$('pickerClose').onclick=()=>$('colourPicker').classList.add('hidden');$('hueSlider').oninput=e=>{hsv.h=+e.target.value;renderPicker(true)};$('pickerHex').oninput=e=>{if(validHex(e.target.value)){hsv=toHSV(normalHex(e.target.value));renderPicker(true)}else $('pickerError').textContent='Enter six hex digits.'};
-const square=$('svSquare');function point(e){const b=square.getBoundingClientRect();hsv.s=Math.max(0,Math.min(1,(e.clientX-b.left)/b.width));hsv.v=1-Math.max(0,Math.min(1,(e.clientY-b.top)/b.height));renderPicker(true)}square.onpointerdown=e=>{square.setPointerCapture(e.pointerId);point(e)};square.onpointermove=e=>{if(square.hasPointerCapture(e.pointerId))point(e)};square.onpointerup=e=>{if(square.hasPointerCapture(e.pointerId))square.releasePointerCapture(e.pointerId)};square.onkeydown=e=>{if(!e.key.startsWith('Arrow'))return;e.preventDefault();if(e.key==='ArrowLeft')hsv.s-=.01;if(e.key==='ArrowRight')hsv.s+=.01;if(e.key==='ArrowUp')hsv.v+=.01;if(e.key==='ArrowDown')hsv.v-=.01;hsv.s=Math.max(0,Math.min(1,hsv.s));hsv.v=Math.max(0,Math.min(1,hsv.v));renderPicker(true)};
-for(const colour of ['#090909','#242424','#eeeeee','#007aff','#7956bd','#247b64','#b65c3c']){const b=document.createElement('button');b.className='swatch';b.style.background=colour;b.setAttribute('aria-label',colour);b.onclick=()=>{hsv=toHSV(colour);renderPicker(true)};$('pickerSwatches').append(b)}applyAppearance();
 function updateTiming() {
   const lines = [];
   for (const [key, label] of [
@@ -535,13 +534,6 @@ async function refreshHistory() {
 Object.assign(window.vf, { api, show, tab, time, reveal, refreshHistory });
 const initialState = JSON.parse($('initialState').textContent);
 const saved = initialState.preferences;
-if (saved.appearance) {
-  const legacy = saved.appearance;
-  appearance = {...appearanceDefault,...legacy,
-    timeline:legacy.timeline || legacy.accent || appearanceDefault.timeline,theme:'editor'};
-  savedAppearance = {...appearance};
-  applyAppearance();
-}
 if (Array.from($('kind').options).some(option => option.value === saved.kind)) $('kind').value = saved.kind;
 setDestination(saved.destination || 'Downloads');
 qualities();

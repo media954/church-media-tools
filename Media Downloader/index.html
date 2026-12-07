@@ -10,96 +10,77 @@
   <script src="/assets/tools.js" defer></script>
 </head>
 <body>
-<div id="appShell">
-  <aside id="sidebar" aria-label="Media Tools navigation">
-    <div class="brand">
-      <img src="/assets/victory-faith-white.png" alt="">
-      <strong>Media<br>Tools</strong>
-    </div>
-    <nav aria-label="Tools">
-      <button id="newDownload" data-tab="download" class="nav-item active" aria-current="page"><img src="/assets/compose.png" alt="">New download</button>
-      <button id="lyricsNav" data-tab="lyrics" class="nav-item"><img src="/assets/lyrics.svg" alt="">Prepare lyrics</button>
-      <button data-tab="history" class="nav-item history-link"><img src="/assets/history.png" alt="">History</button>
+<div id="appShell" class="left-open right-open">
+  <header class="topbar">
+    <div class="brand"><img src="/assets/victory-faith-white.png" alt=""><strong>Media Tools</strong></div>
+    <nav class="tabs" aria-label="Tools">
+      <button id="downloadNav" data-tab="download" class="active" aria-current="page">Download</button>
+      <button id="lyricsNav" data-tab="lyrics">Lyrics</button>
+      <button id="historyNav" data-tab="history">History</button>
     </nav>
-    <div id="recentList" aria-label="Recent downloads"></div>
-    <footer class="sidebar-footer">
-      <button id="updatesNav" data-tab="updates" class="nav-item"><img src="/assets/update.svg" alt="">Check for updates</button>
-      <button id="appearanceButton" class="nav-item" aria-expanded="false" aria-controls="appearancePanel"><img src="/assets/appearance.png" alt="">Appearance</button>
-      <span>VICTORY FAITH<small id="versionLine"></small></span>
-    </footer>
-  </aside>
-  <main id="workspace">
-    <div class="topbar">
-      <button id="sidebarButton" class="icon-button" aria-label="Toggle sidebar" aria-expanded="true" aria-controls="sidebar"><img src="/assets/sidebar.png" alt=""></button>
-      <span>Media Tools</span>
+    <div class="topbar-actions">
+      <button id="sidebarButton" class="icon-button" aria-label="Show or hide the recent panel" title="Recent" aria-expanded="true" aria-controls="sidebar"><img src="/assets/sidebar.png" alt=""></button>
+      <button id="inspectorButton" class="icon-button" aria-label="Show or hide the settings panel" title="Settings" aria-expanded="true" aria-controls="inspector"><img class="mirror" src="/assets/sidebar.png" alt=""></button>
+      <button id="updatesNav" data-tab="updates" class="icon-button" aria-label="Updates" title="Updates"><img src="/assets/update.svg" alt=""></button>
     </div>
+  </header>
+
+  <aside id="sidebar" class="panel" aria-label="Recent downloads">
+    <div class="panel-head"><span>Recent</span><button class="close" data-close="left" aria-label="Close the recent panel">✕</button></div>
+    <button id="newDownload" class="new-download"><img src="/assets/compose.png" alt="">New download</button>
+    <div id="recentList"></div>
+    <footer class="panel-foot"><span>Victory Faith</span><small id="versionLine"></small></footer>
+  </aside>
+
+  <main id="workspace">
     <div class="content">
       <section id="downloadTab" aria-labelledby="downloadHeading">
-        <h1 id="downloadHeading">New download</h1>
+        <div id="emptyState" class="empty-state">
+          <h1 id="downloadHeading">Download a video</h1>
+          <p class="muted">YouTube, TikTok, Instagram and Facebook. Save the whole video or just a section.</p>
+        </div>
         <form id="linkForm" class="link-form">
-          <div class="link-field"><img src="/assets/link.png" alt=""><input id="url" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Video link" placeholder="Paste a video link" required></div>
+          <img src="/assets/link.png" alt="">
+          <input id="url" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Video link" placeholder="Paste a video link" required>
           <button id="load" type="submit">Load video</button>
         </form>
-        <div id="emptyState" class="empty-state">
-          <p>Paste a link to download a video or save a section.</p>
-          <p class="muted">YouTube, TikTok, Instagram, and Facebook</p>
-        </div>
         <div id="mediaWorkspace" class="hidden">
           <div class="source-line">
-            <h2 id="title"></h2><span id="sourceMeta" class="muted"></span>
+            <h2 id="title"></h2>
+            <span id="sourceMeta" class="muted"></span>
             <a id="external" target="_blank" rel="noreferrer">Open original</a>
           </div>
-          <div class="preview">
+          <div class="card preview-card">
             <div class="screen" id="screen">
               <img id="frameImage" alt="Video preview" class="hidden">
               <span id="previewPlaceholder" class="muted">Preview unavailable</span>
             </div>
             <p id="frameStatus" class="muted">Silent frame preview</p>
-          </div>
-          <div class="toggle" aria-label="What to download">
-            <button id="full" class="active" aria-pressed="true">Full video</button>
-            <button id="section" aria-pressed="false">Download a section</button>
-          </div>
-          <section class="trim hidden" id="trimTools" aria-label="Trim video">
-            <div class="trim-header">
-              <div class="trim-meta"><b id="rangeLabel"></b><span id="playheadLabel" class="muted"></span></div>
-              <button id="play"><img src="/assets/play.png" alt="">Play selection</button>
+            <div class="toggle" aria-label="What to download">
+              <button id="full" class="active" aria-pressed="true">Full video</button>
+              <button id="section" aria-pressed="false">A section</button>
             </div>
-            <div class="rail" id="rail">
-              <div class="selection" id="selection"></div>
-              <button class="handle" id="startHandle" aria-label="Trim start"></button>
-              <button class="handle" id="endHandle" aria-label="Trim end"></button>
-              <button class="playhead" id="playhead" aria-label="Preview playhead" role="slider" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></button>
-            </div>
-            <div id="ticks" class="ticks" aria-hidden="true"></div>
-            <div class="trim-fields">
-              <div><label for="start">Start</label><input id="start" inputmode="decimal"><button id="setStart" aria-label="Set start at playhead">Set at playhead</button></div>
-              <div><label for="end">End</label><input id="end" inputmode="decimal"><button id="setEnd" aria-label="Set end at playhead">Set at playhead</button></div>
-            </div>
-            <div class="trim-actions"><button id="zoom">Zoom to selection</button><button id="resetZoom">Show full video</button></div>
-          </section>
-          <section class="settings" aria-label="Export settings">
-            <div class="export-fields">
-              <label class="field">Format<select id="kind">
-                <option value="mp4">MP4 video</option><option value="mov">MOV · ProRes editing</option>
-                <option value="mkv">MKV · original video codecs</option><option value="mp3">MP3 audio</option>
-                <option value="original">Original audio</option><option value="m4a">M4A audio</option><option value="wav">WAV audio</option>
-              </select></label>
-              <label class="field">Quality<select id="quality"></select></label>
-              <div class="field"><label for="destination">Save to</label><div class="destination"><input id="destination" readonly value="Downloads"><button id="chooseFolder">Change…</button></div></div>
-            </div>
-            <details id="optionDetails">
-              <summary>More options</summary>
-              <div class="more-options">
-                <p id="qualityNote" class="muted"></p>
-                <label class="field">Existing captions<select id="subtitle"></select><small>Existing tracks only.</small></label>
-                <label id="preciseOption"><input type="checkbox" id="precise" checked> Precise cut <small>· slower processing</small></label>
-                <label id="loopOption"><input type="checkbox" id="loop"> Loop selection during playback</label>
+            <section class="trim hidden" id="trimTools" aria-label="Trim video">
+              <div class="trim-header">
+                <div class="trim-meta"><b id="rangeLabel"></b><span id="playheadLabel" class="muted"></span></div>
+                <button id="play" class="ghost"><img src="/assets/play.png" alt="">Play selection</button>
               </div>
-            </details>
-          </section>
+              <div class="rail" id="rail">
+                <div class="selection" id="selection"></div>
+                <button class="handle" id="startHandle" aria-label="Trim start"></button>
+                <button class="handle" id="endHandle" aria-label="Trim end"></button>
+                <button class="playhead" id="playhead" aria-label="Preview playhead" role="slider" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></button>
+              </div>
+              <div id="ticks" class="ticks" aria-hidden="true"></div>
+              <div class="trim-fields">
+                <div><label for="start">Start</label><input id="start" inputmode="decimal"><button id="setStart" class="ghost" aria-label="Set start at playhead">Set at playhead</button></div>
+                <div><label for="end">End</label><input id="end" inputmode="decimal"><button id="setEnd" class="ghost" aria-label="Set end at playhead">Set at playhead</button></div>
+              </div>
+              <div class="trim-actions"><button id="zoom" class="ghost">Zoom to selection</button><button id="resetZoom" class="ghost">Show full video</button></div>
+            </section>
+          </div>
         </div>
-        <footer id="jobFooter" class="job-footer hidden">
+        <footer id="jobFooter" class="job-footer card hidden">
           <div class="job-controls">
             <div class="job-status">
               <b id="exportSummary"></b>
@@ -111,30 +92,28 @@
             </div>
             <div class="job-actions">
               <button id="finder" class="hidden">Show in Finder</button>
-              <button id="toLyrics" class="hidden">Prepare lyrics from this</button>
+              <button id="toLyrics" class="hidden">Prepare lyrics</button>
               <button id="cancel" class="hidden">Cancel</button>
               <button id="download" class="primary hidden" disabled>Download video</button>
             </div>
           </div>
-          <details id="detailsTab" class="hidden">
+          <details id="detailsTab" class="job-details hidden">
             <summary>Details</summary>
-            <p id="detailSummary"></p><pre id="log"></pre>
+            <p id="detailSummary" class="muted"></p><pre id="log"></pre>
           </details>
         </footer>
       </section>
+
       <section id="lyricsTab" class="hidden" aria-labelledby="lyricsHeading">
-        <h1 id="lyricsHeading">Prepare lyrics</h1>
-        <p class="muted page-intro">Turn a song recording into timed lyric screens for After Effects. Everything runs on this Mac.</p>
-        <section class="settings lyric-settings" aria-label="Lyrics settings">
+        <div class="page-head">
+          <h1 id="lyricsHeading">Prepare lyrics</h1>
+          <p class="muted">Turn a song recording into timed lyric screens for After Effects. Everything runs on this Mac.</p>
+        </div>
+        <div class="card">
           <div class="field"><label for="lyricSource">Recording</label><div class="destination"><input id="lyricSource" readonly placeholder="No recording chosen"><button id="chooseRecording">Choose file…</button></div></div>
           <div id="lyricRecent" class="lyric-recent" aria-label="Recent downloads"></div>
-          <div class="lyric-fields">
-            <label class="field">Mode<select id="lyricMode"><option value="original">Original · fastest</option><option value="timing-trial">Timing trial · slower, extra word alignment</option></select></label>
-            <label class="field">Show each lyric early by (seconds)<input id="lyricLead" type="number" inputmode="decimal" min="0" max="5" step="0.1" value="0.5"></label>
-          </div>
-          <p class="muted lyric-note">Each phrase stays on screen until the next one starts. Review spelling and timing before using it. <button id="aeScripts" class="text-button">Show After Effects scripts</button></p>
-        </section>
-        <footer class="job-footer">
+        </div>
+        <footer class="job-footer card">
           <div class="job-controls">
             <div class="job-status">
               <b id="lyricHeadline"></b>
@@ -144,20 +123,23 @@
             <div class="job-actions">
               <button id="lyricFinder" class="hidden">Show in Finder</button>
               <button id="lyricCancel" class="hidden">Cancel</button>
-              <button id="lyricStart" class="primary big" disabled>Prepare lyrics</button>
+              <button id="lyricStart" class="primary" disabled>Prepare lyrics</button>
             </div>
           </div>
           <details id="lyricDetails" class="job-details hidden"><summary>Details</summary><pre id="lyricLog"></pre></details>
         </footer>
       </section>
+
       <section id="updatesTab" class="hidden" aria-labelledby="updatesHeading">
-        <h1 id="updatesHeading">Updates</h1>
-        <p id="updateCurrent" class="muted page-intro"></p>
-        <div class="settings update-card">
+        <div class="page-head">
+          <h1 id="updatesHeading">Updates</h1>
+          <p id="updateCurrent" class="muted"></p>
+        </div>
+        <div class="card update-card">
           <h2 id="updateHeadline">Check GitHub for a newer version of Media Tools.</h2>
           <p id="updateDetail" class="muted"></p>
         </div>
-        <footer class="job-footer">
+        <footer class="job-footer card">
           <div class="job-controls">
             <div class="job-status">
               <div id="updateMessage" role="status"></div>
@@ -166,20 +148,52 @@
             <div class="job-actions">
               <button id="updateCheck">Check again</button>
               <button id="updateCancel" class="hidden">Cancel</button>
-              <button id="updateNow" class="primary big hidden">Update now</button>
-              <button id="updateRestart" class="primary big hidden">Restart to finish updating</button>
+              <button id="updateNow" class="primary hidden">Update now</button>
+              <button id="updateRestart" class="primary hidden">Restart to finish updating</button>
             </div>
           </div>
           <details id="updateDetails" class="job-details hidden"><summary>Details</summary><pre id="updateLog"></pre></details>
         </footer>
       </section>
+
       <section id="historyTab" class="hidden" aria-labelledby="historyHeading">
-        <h1 id="historyHeading">Download history</h1>
-        <div id="historyList"></div>
+        <div class="page-head"><h1 id="historyHeading">Download history</h1></div>
+        <div id="historyList" class="card list"></div>
       </section>
     </div>
   </main>
-<aside id="appearancePanel" class="hidden" aria-label="Appearance settings"><div class="appearance-head"><h2>Appearance</h2><button id="closeAppearance" aria-label="Cancel appearance">✕</button></div><small>Preview changes, then Apply to keep them.</small><div class="appearance-tabs" role="tablist" aria-label="Appearance sections"><button role="tab" aria-selected="true" data-appearance-tab="Background">Background</button><button role="tab" aria-selected="false" data-appearance-tab="Panels">Panels</button><button role="tab" aria-selected="false" data-appearance-tab="Accents">Accents</button></div><div id="colourPicker" class="hidden"><div class="appearance-head"><h2 id="pickerTitle">Choose colour</h2><button id="pickerClose">Done</button></div><div id="svSquare" role="slider" tabindex="0" aria-label="Saturation and brightness; left/right saturation, up/down brightness"><span id="svCursor"></span></div><label class="slider-label">Hue<input id="hueSlider" type="range" min="0" max="359" aria-label="Hue"></label><label>Hex <input id="pickerHex" maxlength="7" spellcheck="false" aria-label="Colour hex code"></label><div id="pickerSwatches"></div><small id="pickerError" role="status"></small></div><section class="appearance-section " data-appearance-section="Background" role="tabpanel"><h3>Background</h3><div class="colour-setting"><label for="hex-background">Base colour</label><button class="colour-chip" data-colour="background" aria-label="Pick base colour for background"></button><input id="hex-background" data-hex="background" aria-label="Background Base colour hex" maxlength="7" spellcheck="false"></div><div class="colour-setting"><label for="hex-backgroundEnd">Gradient colour</label><button class="colour-chip" data-colour="backgroundEnd" aria-label="Pick gradient colour for background"></button><input id="hex-backgroundEnd" data-hex="backgroundEnd" aria-label="Background Gradient colour hex" maxlength="7" spellcheck="false"></div><label><input type="checkbox" data-setting="backgroundGradient"> Use gradient</label><label class="slider-label">Brightness <output data-output="brightness"></output><input type="range" data-setting="brightness" min="0" max="200"></label><button class="section-reset" data-reset="Background">Reset background</button></section><section class="appearance-section hidden" data-appearance-section="Panels" role="tabpanel"><h3>Panels</h3><div class="colour-setting"><label for="hex-panel">Base colour</label><button class="colour-chip" data-colour="panel" aria-label="Pick base colour for panels"></button><input id="hex-panel" data-hex="panel" aria-label="Panels Base colour hex" maxlength="7" spellcheck="false"></div><div class="colour-setting"><label for="hex-panelEnd">Gradient colour</label><button class="colour-chip" data-colour="panelEnd" aria-label="Pick gradient colour for panels"></button><input id="hex-panelEnd" data-hex="panelEnd" aria-label="Panels Gradient colour hex" maxlength="7" spellcheck="false"></div><label><input type="checkbox" data-setting="panelGradient"> Use gradient</label><label class="slider-label">Gradient strength <output data-output="panelStrength"></output><input type="range" data-setting="panelStrength" min="0" max="100"></label><label class="slider-label">Gradient direction <output data-output="angle"></output><input type="range" data-setting="angle" min="0" max="360"></label><label class="finish-setting">Panel finish<select data-setting="panelFinish"><option value="flat">Flat</option><option value="soft">Soft</option><option value="shine">Shined glass</option></select></label><label class="finish-setting">Tab finish<select data-setting="tabFinish"><option value="flat">Flat</option><option value="soft">Soft</option><option value="shine">Shined glass</option></select></label><label class="slider-label">Shine strength <output data-output="shine"></output><input type="range" data-setting="shine" min="0" max="100"></label><button class="section-reset" data-reset="Panels">Reset panels</button></section><section class="appearance-section hidden" data-appearance-section="Accents" role="tabpanel"><h3>Accents</h3><div class="colour-setting"><label for="hex-accent">Primary buttons</label><button class="colour-chip" data-colour="accent" aria-label="Pick buttons & timeline for accents"></button><input id="hex-accent" data-hex="accent" aria-label="Accents Primary buttons hex" maxlength="7" spellcheck="false"></div><div class="colour-setting"><label for="hex-timeline">Timeline</label><button class="colour-chip" data-colour="timeline" aria-label="Pick timeline colour"></button><input id="hex-timeline" data-hex="timeline" aria-label="Timeline hex" maxlength="7" spellcheck="false"></div><div class="accent-samples"><button type="button" class="primary">Button preview</button><div class="timeline-sample" aria-label="Timeline colour preview"><span></span></div></div><div class="colour-setting"><label for="hex-tint">Control tint</label><button class="colour-chip" data-colour="tint" aria-label="Pick control tint for accents"></button><input id="hex-tint" data-hex="tint" aria-label="Accents Control tint hex" maxlength="7" spellcheck="false"></div><label class="slider-label">Tint strength <output data-output="tintAmount"></output><input type="range" data-setting="tintAmount" min="0" max="100"></label><label>Button finish <select data-setting="buttons"><option value="solid">Solid colour</option><option value="glass">Tinted glass</option></select></label><label class="slider-label">Glass highlight <output data-output="glass"></output><input type="range" data-setting="glass" min="0" max="100"></label><label class="slider-label">Edge brightness <output data-output="edge"></output><input type="range" data-setting="edge" min="0" max="100"></label><button class="section-reset" data-reset="Accents">Reset accents</button></section><div class="appearance-actions"><small id="appearanceStatus" role="status">Your current appearance.</small><button id="cancelAppearance">Cancel</button><button id="applyAppearance" class="primary">Apply</button></div></aside></div>
+
+  <aside id="inspector" class="panel" aria-label="Settings">
+    <div class="panel-head"><span id="inspectorTitle">Export</span><button class="close" data-close="right" aria-label="Close the settings panel">✕</button></div>
+    <div data-inspector="download" class="inspector-body">
+      <label class="field">Format<select id="kind">
+        <option value="mp4">MP4 video</option><option value="mov">MOV · ProRes editing</option>
+        <option value="mkv">MKV · original video codecs</option><option value="mp3">MP3 audio</option>
+        <option value="original">Original audio</option><option value="m4a">M4A audio</option><option value="wav">WAV audio</option>
+      </select></label>
+      <label class="field">Quality<select id="quality"></select></label>
+      <p id="qualityNote" class="muted note"></p>
+      <div class="field"><label for="destination">Save to</label><div class="destination"><input id="destination" readonly value="Downloads"><button id="chooseFolder">Change…</button></div></div>
+      <details id="optionDetails">
+        <summary>More options</summary>
+        <div class="more-options">
+          <label class="field">Existing captions<select id="subtitle"></select><small class="muted">Existing tracks only.</small></label>
+          <label id="preciseOption" class="check"><input type="checkbox" id="precise" checked> Precise cut <small class="muted">· slower</small></label>
+          <label id="loopOption" class="check"><input type="checkbox" id="loop"> Loop selection during playback</label>
+        </div>
+      </details>
+    </div>
+    <div data-inspector="lyrics" class="inspector-body hidden">
+      <label class="field">Mode<select id="lyricMode"><option value="original">Original · fastest</option><option value="timing-trial">Timing trial · slower, extra word alignment</option></select></label>
+      <label class="field">Show each lyric early by (seconds)<input id="lyricLead" type="number" inputmode="decimal" min="0" max="5" step="0.1" value="0.5"></label>
+      <p class="muted note">Each phrase stays on screen until the next one starts. Review spelling and timing before using it.</p>
+      <button id="aeScripts">Show After Effects scripts</button>
+    </div>
+    <div data-inspector="none" class="inspector-body hidden">
+      <p class="muted note">This page has no settings.</p>
+    </div>
+  </aside>
+</div>
 <dialog id="playback"><div class="row"><b>Play selection</b><label><input type="checkbox" id="cc"> Captions</label><button id="closePlayback">Back to frames</button></div><div id="playerHost"></div><p id="playbackNote"></p></dialog>
 </body>
 </html>
