@@ -30,7 +30,6 @@ function fail(error) {
 }
 
 const TABS = ['download', 'lyrics', 'history', 'updates'];
-const INSPECTOR = { download: 'Export', lyrics: 'Lyrics settings' };
 function tab(name) {
   for (const id of TABS) show(id+'Tab', id === name);
   for (const button of document.querySelectorAll('[data-tab]')) {
@@ -39,41 +38,21 @@ function tab(name) {
     if (selected) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
-  // The right panel shows the settings that belong to the current page.
-  const settings = INSPECTOR[name] ? name : 'none';
-  for (const body of document.querySelectorAll('[data-inspector]')) body.classList.toggle('hidden', body.dataset.inspector !== settings);
-  $('inspectorTitle').textContent = INSPECTOR[name] || 'Settings';
+  // The bottom panel shows the settings that belong to the current page, if it has any.
+  let hasSettings = false;
+  for (const row of document.querySelectorAll('[data-settings]')) {
+    const match = row.dataset.settings === name;
+    row.classList.toggle('hidden', !match);
+    hasSettings ||= match;
+  }
+  show('dock', hasSettings);
   $('workspace').scrollTop = 0;
   if (name === 'history') refreshHistory();
   window.vf.onTab?.(name);
 }
 
-// Side panels. Wide windows dock them beside the workspace; narrow ones float them over it.
-const narrow = () => innerWidth < 1100;
-function panel(side, open) {
-  $('appShell').classList.toggle(side+'-open', open);
-  $(side === 'left' ? 'sidebarButton' : 'inspectorButton').setAttribute('aria-expanded', String(open));
-  if (open && narrow()) panel(side === 'left' ? 'right' : 'left', false);
-}
-const isOpen = side => $('appShell').classList.contains(side+'-open');
-panel('left', !narrow());
-panel('right', !narrow());
-$('sidebarButton').onclick = () => panel('left', !isOpen('left'));
-$('inspectorButton').onclick = () => panel('right', !isOpen('right'));
-for (const button of document.querySelectorAll('[data-close]')) button.onclick = () => panel(button.dataset.close, false);
-document.addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || !narrow() || document.querySelector('dialog[open]')) return;
-  panel('left', false);
-  panel('right', false);
-});
-$('workspace').addEventListener('pointerdown', () => {
-  if (!narrow()) return;
-  panel('left', false);
-  panel('right', false);
-});
 $('newDownload').onclick = () => {
   tab('download');
-  if (narrow()) panel('left', false);
   if (isLocked) return;
   resetVideo();
   $('url').value = '';
@@ -324,7 +303,6 @@ function resetVideo() {
   $('log').textContent = '';
   $('detailSummary').textContent = '';
   $('detailsTab').open = false;
-  $('optionDetails').open = false;
   for (const id of ['detailsTab','jobFooter','mediaWorkspace','download','finder','toLyrics','jobMetrics']) show(id,false);
   show('emptyState',true);
   printSummary();

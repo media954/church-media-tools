@@ -10,27 +10,17 @@
   <script src="/assets/tools.js" defer></script>
 </head>
 <body>
-<div id="appShell" class="left-open right-open">
+<div id="appShell">
   <header class="topbar">
     <div class="brand"><img src="/assets/victory-faith-white.png" alt=""><strong>Media Tools</strong></div>
     <nav class="tabs" aria-label="Tools">
       <button id="downloadNav" data-tab="download" class="active" aria-current="page">Download</button>
       <button id="lyricsNav" data-tab="lyrics">Lyrics</button>
       <button id="historyNav" data-tab="history">History</button>
+      <button id="updatesNav" data-tab="updates">Updates</button>
     </nav>
-    <div class="topbar-actions">
-      <button id="sidebarButton" class="icon-button" aria-label="Show or hide the recent panel" title="Recent" aria-expanded="true" aria-controls="sidebar"><img src="/assets/sidebar.png" alt=""></button>
-      <button id="inspectorButton" class="icon-button" aria-label="Show or hide the settings panel" title="Settings" aria-expanded="true" aria-controls="inspector"><img class="mirror" src="/assets/sidebar.png" alt=""></button>
-      <button id="updatesNav" data-tab="updates" class="icon-button" aria-label="Updates" title="Updates"><img src="/assets/update.svg" alt=""></button>
-    </div>
+    <div class="topbar-end"><small id="versionLine" class="muted"></small></div>
   </header>
-
-  <aside id="sidebar" class="panel" aria-label="Recent downloads">
-    <div class="panel-head"><span>Recent</span><button class="close" data-close="left" aria-label="Close the recent panel">✕</button></div>
-    <button id="newDownload" class="new-download"><img src="/assets/compose.png" alt="">New download</button>
-    <div id="recentList"></div>
-    <footer class="panel-foot"><span>Victory Faith</span><small id="versionLine"></small></footer>
-  </aside>
 
   <main id="workspace">
     <div class="content">
@@ -42,6 +32,7 @@
         <form id="linkForm" class="link-form">
           <img src="/assets/link.png" alt="">
           <input id="url" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Video link" placeholder="Paste a video link" required>
+          <button id="newDownload" type="button" class="ghost">Clear</button>
           <button id="load" type="submit">Load video</button>
         </form>
         <div id="mediaWorkspace" class="hidden">
@@ -79,6 +70,10 @@
               <div class="trim-actions"><button id="zoom" class="ghost">Zoom to selection</button><button id="resetZoom" class="ghost">Show full video</button></div>
             </section>
           </div>
+        </div>
+        <div class="recent-block">
+          <h3 class="section-label">Recent</h3>
+          <div id="recentList" class="card list recent-list"></div>
         </div>
         <footer id="jobFooter" class="job-footer card hidden">
           <div class="job-controls">
@@ -163,36 +158,43 @@
     </div>
   </main>
 
-  <aside id="inspector" class="panel" aria-label="Settings">
-    <div class="panel-head"><span id="inspectorTitle">Export</span><button class="close" data-close="right" aria-label="Close the settings panel">✕</button></div>
-    <div data-inspector="download" class="inspector-body">
-      <label class="field">Format<select id="kind">
-        <option value="mp4">MP4 video</option><option value="mov">MOV · ProRes editing</option>
-        <option value="mkv">MKV · original video codecs</option><option value="mp3">MP3 audio</option>
-        <option value="original">Original audio</option><option value="m4a">M4A audio</option><option value="wav">WAV audio</option>
-      </select></label>
-      <label class="field">Quality<select id="quality"></select></label>
-      <p id="qualityNote" class="muted note"></p>
-      <div class="field"><label for="destination">Save to</label><div class="destination"><input id="destination" readonly value="Downloads"><button id="chooseFolder">Change…</button></div></div>
-      <details id="optionDetails">
-        <summary>More options</summary>
-        <div class="more-options">
-          <label class="field">Existing captions<select id="subtitle"></select><small class="muted">Existing tracks only.</small></label>
-          <label id="preciseOption" class="check"><input type="checkbox" id="precise" checked> Precise cut <small class="muted">· slower</small></label>
-          <label id="loopOption" class="check"><input type="checkbox" id="loop"> Loop selection during playback</label>
-        </div>
-      </details>
+  <!-- Bottom panel: the settings for the current page, always in view. -->
+  <section id="dock" aria-label="Settings">
+    <div data-settings="download" class="dock-row">
+      <div class="dock-group">
+        <h3 class="section-label">Format</h3>
+        <label class="field">Type<select id="kind">
+          <option value="mp4">MP4 video</option><option value="mov">MOV · ProRes editing</option>
+          <option value="mkv">MKV · original video codecs</option><option value="mp3">MP3 audio</option>
+          <option value="original">Original audio</option><option value="m4a">M4A audio</option><option value="wav">WAV audio</option>
+        </select></label>
+        <label class="field">Quality<select id="quality"></select></label>
+        <p id="qualityNote" class="muted note"></p>
+      </div>
+      <div class="dock-group">
+        <h3 class="section-label">Save to</h3>
+        <div class="field"><label for="destination">Folder</label><div class="destination"><input id="destination" readonly value="Downloads"><button id="chooseFolder">Change…</button></div></div>
+      </div>
+      <div class="dock-group" id="optionDetails">
+        <h3 class="section-label">Options</h3>
+        <label class="field">Existing captions<select id="subtitle"></select></label>
+        <label id="preciseOption" class="check"><input type="checkbox" id="precise" checked> Precise cut <small class="muted">· slower</small></label>
+        <label id="loopOption" class="check"><input type="checkbox" id="loop"> Loop playback</label>
+      </div>
     </div>
-    <div data-inspector="lyrics" class="inspector-body hidden">
-      <label class="field">Mode<select id="lyricMode"><option value="original">Original · fastest</option><option value="timing-trial">Timing trial · slower, extra word alignment</option></select></label>
-      <label class="field">Show each lyric early by (seconds)<input id="lyricLead" type="number" inputmode="decimal" min="0" max="5" step="0.1" value="0.5"></label>
-      <p class="muted note">Each phrase stays on screen until the next one starts. Review spelling and timing before using it.</p>
-      <button id="aeScripts">Show After Effects scripts</button>
+    <div data-settings="lyrics" class="dock-row hidden">
+      <div class="dock-group">
+        <h3 class="section-label">Timing</h3>
+        <label class="field">Mode<select id="lyricMode"><option value="original">Original · fastest</option><option value="timing-trial">Timing trial · slower, extra word alignment</option></select></label>
+        <label class="field">Show each lyric early by (seconds)<input id="lyricLead" type="number" inputmode="decimal" min="0" max="5" step="0.1" value="0.5"></label>
+      </div>
+      <div class="dock-group">
+        <h3 class="section-label">After Effects</h3>
+        <p class="muted note">Each phrase stays on screen until the next one starts. Review spelling and timing before using it.</p>
+        <button id="aeScripts">Show After Effects scripts</button>
+      </div>
     </div>
-    <div data-inspector="none" class="inspector-body hidden">
-      <p class="muted note">This page has no settings.</p>
-    </div>
-  </aside>
+  </section>
 </div>
 <dialog id="playback"><div class="row"><b>Play selection</b><label><input type="checkbox" id="cc"> Captions</label><button id="closePlayback">Back to frames</button></div><div id="playerHost"></div><p id="playbackNote"></p></dialog>
 </body>

@@ -73,20 +73,14 @@ a:hover { color: var(--ink); }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--line-strong); border: 3px solid transparent; border-radius: 6px; background-clip: padding-box; }
 
-/* ---------- Frame: top bar, two closeable panels, centred workspace ---------- */
+/* ---------- Frame: top bar, centred workspace, settings panel along the bottom ---------- */
 #appShell {
   height: 100vh;
   display: grid;
-  grid-template-rows: var(--top) minmax(0, 1fr);
-  grid-template-columns: 0 minmax(0, 1fr) 0;
-  grid-template-areas: "top top top" "left main right";
+  grid-template-rows: var(--top) minmax(0, 1fr) auto;
 }
-#appShell.left-open { grid-template-columns: var(--left) minmax(0, 1fr) 0; }
-#appShell.right-open { grid-template-columns: 0 minmax(0, 1fr) var(--right); }
-#appShell.left-open.right-open { grid-template-columns: var(--left) minmax(0, 1fr) var(--right); }
 
 .topbar {
-  grid-area: top;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
@@ -107,36 +101,27 @@ a:hover { color: var(--ink); }
 }
 .tabs button:hover:not(:disabled) { background: var(--control); color: var(--ink); }
 .tabs button.active { background: var(--control-hover); color: var(--ink); }
-.topbar-actions { display: flex; justify-content: flex-end; gap: 4px; }
-button.icon-button {
-  min-height: 32px; width: 34px; padding: 0;
-  background: transparent; border-color: transparent; color: var(--muted);
+.topbar-end { display: flex; justify-content: flex-end; min-width: 0; padding-right: 4px; }
+.topbar-end small { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.link-form img, #play img { width: 16px; height: 16px; object-fit: contain; opacity: .85; }
+.section-label {
+  margin: 0; font-size: 11px; font-weight: 600; color: var(--muted);
+  text-transform: uppercase; letter-spacing: .08em;
 }
-button.icon-button:hover:not(:disabled), button.icon-button[aria-expanded=true], button.icon-button.active { background: var(--control); }
-.icon-button img, .new-download img, .link-form img, #play img { width: 16px; height: 16px; object-fit: contain; opacity: .85; }
-img.mirror { transform: scaleX(-1); }
 
-.panel {
-  min-width: 0; min-height: 0; overflow: hidden;
-  display: flex; flex-direction: column;
-  background: var(--panel);
+/* Bottom settings panel */
+#dock { border-top: 1px solid var(--line); background: var(--panel); }
+.dock-row {
+  width: min(100%, 1080px); margin-inline: auto; padding: 14px 28px 16px;
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
 }
-#sidebar { grid-area: left; border-right: 1px solid var(--line); }
-#inspector { grid-area: right; border-left: 1px solid var(--line); }
-#appShell:not(.left-open) #sidebar, #appShell:not(.right-open) #inspector { visibility: hidden; }
-.panel-head {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 12px 10px 8px 16px;
-  font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em;
-}
-button.close {
-  min-height: 26px; width: 26px; padding: 0; font-size: 12px;
-  background: transparent; border-color: transparent; color: var(--muted);
-}
-button.close:hover { color: var(--ink); }
+.dock-group { display: grid; gap: 8px; align-content: start; min-width: 0; padding: 0 20px; border-left: 1px solid var(--line); }
+.dock-group:first-child { border-left: 0; padding-left: 0; }
+.dock-group:last-child { padding-right: 0; }
+.dock-group .note { font-size: 12px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.dock-group .note:empty { display: none; }
+.dock-group > button { justify-self: start; }
 
-#sidebar .new-download { margin: 0 12px 8px; justify-content: flex-start; }
-#recentList { flex: 1; min-height: 0; overflow: auto; padding: 0 8px; }
 button.recent {
   display: flex; width: 100%; gap: 10px; padding: 8px 10px; margin-bottom: 2px;
   justify-content: flex-start; text-align: left;
@@ -148,17 +133,11 @@ button.recent:hover:not(:disabled) { background: var(--control); }
 .recent strong, .recent small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .recent strong { font-weight: 500; }
 .recent small { font-size: 12px; }
-.recent-empty { margin: 6px 10px; font-size: 13px; }
-.panel-foot {
-  display: grid; gap: 2px; padding: 12px 16px 14px;
-  border-top: 1px solid var(--line);
-  font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted);
-}
-.panel-foot small { letter-spacing: normal; text-transform: none; }
-
-.inspector-body { display: grid; gap: 14px; align-content: start; padding: 4px 16px 16px; overflow: auto; }
-.inspector-body .note { font-size: 12px; margin-top: -6px; }
-.inspector-body .note:empty { display: none; }
+.recent-empty { margin: 8px 4px; font-size: 13px; }
+.recent-block { margin-top: 28px; display: grid; gap: 8px; }
+.recent-block .section-label { padding-left: 2px; }
+.recent-list { padding: 6px; }
+#emptyState.hidden ~ .recent-block { display: none; }
 .field { display: grid; gap: 5px; min-width: 0; font-size: 13px; color: var(--muted); }
 .field select, .field input { width: 100%; min-width: 0; color: var(--ink); }
 .destination { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; min-width: 0; }
@@ -166,17 +145,16 @@ button.recent:hover:not(:disabled) { background: var(--control); }
 details { font-size: 13px; }
 summary { cursor: pointer; width: fit-content; padding-block: 2px; color: var(--muted); }
 summary:hover { color: var(--ink); }
-.more-options { display: grid; gap: 10px; margin-top: 10px; }
-label.check { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+label.check { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
 
 /* ---------- Centre column ---------- */
-#workspace { grid-area: main; overflow: auto; min-width: 0; }
+#workspace { overflow: auto; min-width: 0; }
 .content { width: min(100%, 780px); margin-inline: auto; padding: 28px 28px 32px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
 .page-head { display: grid; gap: 6px; margin-bottom: 18px; }
 section > .card + .card, section > .card + .job-footer { margin-top: 12px; }
 
-.empty-state { text-align: center; display: grid; gap: 8px; padding: clamp(40px, 16vh, 150px) 0 22px; }
+.empty-state { text-align: center; display: grid; gap: 8px; padding: clamp(28px, 10vh, 110px) 0 22px; }
 .empty-state h1 { font-size: 26px; }
 .link-form {
   display: flex; align-items: center; gap: 8px;
@@ -190,6 +168,8 @@ section > .card + .card, section > .card + .job-footer { margin-top: 12px; }
 .source-line { display: flex; gap: 6px 12px; align-items: baseline; flex-wrap: wrap; margin: 22px 2px 12px; }
 .source-line h2 { min-width: 0; overflow-wrap: anywhere; }
 .source-line a { margin-left: auto; font-size: 13px; }
+#emptyState:not(.hidden) ~ .link-form #newDownload { display: none; }
+.link-form #newDownload { min-height: 36px; }
 .preview-card { padding: 12px; }
 .screen {
   position: relative; display: grid; place-items: center; overflow: hidden;
@@ -268,15 +248,10 @@ dialog .row { display: flex; align-items: center; justify-content: space-between
 #playerHost { aspect-ratio: 16/9; margin: 12px 0; background: #111; }
 #playerHost iframe { width: 100%; height: 100%; border: 0; }
 
-/* Narrower windows: panels float over the workspace instead of squeezing it. */
-@media (max-width: 1099px) {
-  #appShell, #appShell.left-open, #appShell.right-open, #appShell.left-open.right-open { grid-template-columns: 0 minmax(0, 1fr) 0; }
-  .panel { position: fixed; top: var(--top); bottom: 0; z-index: 20; box-shadow: 0 0 32px #0009; }
-  #sidebar { left: 0; width: var(--left); }
-  #inspector { right: 0; width: var(--right); }
-}
-@media (max-width: 860px) {
-  .brand strong { display: none; }
+@media (max-width: 960px) {
+  .brand strong, .topbar-end small { display: none; }
   .tabs button { padding-inline: 12px; }
   .trim-fields { grid-template-columns: 1fr; }
+  .dock-row { padding-inline: 20px; }
+  .dock-group { padding: 0 14px; }
 }
