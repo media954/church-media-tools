@@ -1,0 +1,196 @@
+"""Look-only preview of Media Tools for Windows (or any computer).
+
+Serves the real interface from ../Media Downloader (index.html and assets)
+with pretend data and simulated progress. Nothing is downloaded, transcribed
+or updated, and no settings are saved. The real app only runs on a Mac.
+"""
+import json
+import sys
+import threading
+import time
+import uuid
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+APP = Path(__file__).resolve().parent.parent / 'Media Downloader'
+TYPES = {'.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+         '.png': 'image/png', '.svg': 'image/svg+xml', '.ttf': 'font/ttf'}
+DOWNLOADS = '/Users/media/Downloads'
+
+HISTORY = [
+    {'file': f'{DOWNLOADS}/VF - Way Maker (Live).mp3', 'title': 'Way Maker (Live)', 'date': '2026-12-06 10:42',
+     'request': {'url': 'https://www.youtube.com/watch?v=preview1', 'site': 'Youtube', 'start': 0, 'end': 318,
+                 'duration': 318, 'kind': 'mp3', 'quality': '320'}},
+    {'file': f'{DOWNLOADS}/VF - Sunday Service Highlights.mp4', 'title': 'Sunday Service Highlights',
+     'date': '2026-12-05 19:15',
+     'request': {'url': 'https://www.youtube.com/watch?v=preview2', 'site': 'Youtube', 'start': 60, 'end': 150,
+                 'duration': 3600, 'kind': 'mp4', 'quality': '1080'}},
+    {'file': f'{DOWNLOADS}/VF - Youth Night Recap.mp4', 'title': 'Youth Night Recap', 'date': '2026-12-01 21:03',
+     'request': {'url': 'https://www.instagram.com/reel/preview3', 'site': 'Instagram', 'start': 0, 'end': 47,
+                 'duration': 47, 'kind': 'mp4', 'quality': 'best'}},
+]
+VIDEO = {'site': 'Youtube', 'thumbnail': None, 'id': 'preview', 'title': 'Goodness of God (Live) | Victory Faith Worship',
+         'duration': 365, 'heights': [2160, 1080, 720, 480, 360],
+         'subtitles': [{'value': 'Uploaded|en', 'label': 'English — Uploaded'},
+                       {'value': 'YouTube auto-captions|en', 'label': 'English — YouTube auto-captions'}]}
+PREFERENCES = {'destination': DOWNLOADS, 'kind': 'mp4'}
+JOBS = {}
+LOCK = threading.Lock()
+lyrics_ready = False
+
+
+def plan(stages, result=None, file=None, log=''):
+    """A pretend job: (stage, seconds, show percentage) steps, then done."""
+    key = uuid.uuid4().hex
+    with LOCK:
+        JOBS[key] = {'stages': stages, 'started': time.time(), 'result': result, 'file': file, 'log': log}
+    return {'job': key}
+
+
+def job_state(key):
+    with LOCK:
+        job = JOBS.get(key)
+    if not job:
+        return {}
+    elapsed = time.time() - job['started']
+    total = sum(s for _, s, _ in job['stages'])
+    state = {'started': job['started'], 'log': job['log']}
+    if job.get('cancelled'):
+        return dict(state, state='cancelled', message='Cancelled. Nothing was changed (preview).')
+    if elapsed >= total:
+        state.update(state='done', message='Ready (preview — nothing was saved)', percent=100,
+                     result=job['result'])
+        if job['file']:
+            state['file'] = job['file']
+        return state
+    t = 0
+    for stage, seconds, measured in job['stages']:
+        if elapsed < t + seconds:
+            state.update(state='running', stage=stage,
+                         percent=round((elapsed - t) / seconds * 100, 1) if measured else None)
+            return state
+        t += seconds
+
+
+def frame(seconds):
+    hue = int(seconds * 7) % 360
+    stamp = f'{int(seconds // 60)}:{int(seconds % 60):02d}'
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360">'
+           f'<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl({hue},45%,30%)"/>'
+           f'<stop offset="1" stop-color="hsl({(hue + 60) % 360},45%,12%)"/></linearGradient></defs>'
+           f'<rect width="640" height="360" fill="url(#g)"/>'
+           f'<text x="320" y="170" fill="#fff" font-family="sans-serif" font-size="30" text-anchor="middle">Preview frame</text>'
+           f'<text x="320" y="215" fill="#fffb" font-family="sans-serif" font-size="22" text-anchor="middle">{stamp}</text></svg>')
+    from urllib.parse import quote
+    return 'data:image/svg+xml;charset=utf-8,' + quote(svg)
+
+
+BADGE = ('<div style="position:fixed;right:12px;bottom:10px;z-index:99;padding:5px 10px;border-radius:8px;'
+         'background:#000b;color:#fff;font:12px sans-serif;pointer-events:none">'
+         'Windows preview · pretend data · nothing is downloaded</div>')
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send(self, status, body, kind):
+        self.send_response(status)
+        self.send_header('Content-Type', kind)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def reply(self, data, status=200):
+        self.send(status, json.dumps(data).encode(), 'application/json')
+
+    def do_GET(self):
+        p = urlparse(self.path)
+        if p.path == '/':
+            initial = {'preferences': PREFERENCES, 'history': HISTORY,
+                       'build': {'commit': '15565de', 'built': '2026-12-07T18:00:00Z', 'bundled': True}}
+            page = (APP / 'index.html').read_text(encoding='utf-8')
+            page = page.replace('__BOOTSTRAP__', json.dumps(initial).replace('<', '\\u003c'))
+            page = page.replace('</body>', BADGE + '</body>')
+            return self.send(200, page.encode(), 'text/html; charset=utf-8')
+        if p.path.startswith('/assets/'):
+            path = (APP / 'assets' / p.path[8:]).resolve()
+            if path.parent == (APP / 'assets').resolve() and path.suffix in TYPES and path.is_file():
+                return self.send(200, path.read_bytes(), TYPES[path.suffix])
+            return self.reply({'error': 'Not found'}, 404)
+        if p.path == '/preferences':
+            return self.reply(PREFERENCES)
+        if p.path == '/history':
+            return self.reply(HISTORY)
+        if p.path == '/lyrics/status':
+            recent = [{'file': r['file'], 'title': r['title']} for r in HISTORY]
+            if lyrics_ready:
+                return self.reply({'state': 'ready', 'message': 'Ready.', 'recent': recent})
+            return self.reply({'state': 'needs-setup', 'recent': recent,
+                               'message': 'Lyrics need a one-time setup (about 4 GB download).'})
+        if p.path == '/job':
+            return self.reply(job_state(parse_qs(p.query).get('id', [''])[0]))
+        self.reply({'error': 'Not found'}, 404)
+
+    def do_POST(self):
+        global lyrics_ready
+        size = int(self.headers.get('Content-Length') or 0)
+        req = json.loads(self.rfile.read(size) or b'{}')
+        path = self.path
+        if path == '/preferences':
+            PREFERENCES.update({k: v for k, v in req.items() if k in ('kind', 'destination', 'appearance')})
+            return self.reply(PREFERENCES)
+        if path == '/frame':
+            return self.reply({'image': frame(float(req.get('time', 0))), 'time': req.get('time', 0)})
+        if path == '/inspect':
+            return self.reply(plan([('Reading video information', 1.2, False)], result=dict(VIDEO, url=req.get('url', ''))))
+        if path == '/download':
+            ext = {'mov': '.mov', 'mkv': '.mkv', 'mp3': '.mp3', 'm4a': '.m4a', 'wav': '.wav', 'original': '.m4a'}.get(req.get('kind'), '.mp4')
+            target = f'{DOWNLOADS}/VF - {VIDEO["title"]}{ext}'
+            entry = {'file': target, 'title': VIDEO['title'], 'date': time.strftime('%Y-%m-%d %H:%M'), 'request': req}
+            HISTORY.insert(0, entry)
+            return self.reply(plan([('Preparing download', 1, False), ('Downloading', 5, True), ('Processing', 1.5, False)],
+                                   result={'file': target, 'warnings': []}, file=target,
+                                   log='[preview] No real download happens in the Windows preview.\n'))
+        if path == '/lyrics/setup':
+            lyrics_ready = True
+            return self.reply(plan([('Creating Python environment', 1.5, False),
+                                    ('Installing lyrics packages (several minutes)', 3, False),
+                                    ('Downloading models (about 3.5 GB)', 4, True)], result={'setup': True}))
+        if path == '/lyrics':
+            name = Path(str(req.get('source', 'Recording'))).stem
+            srt = f'{DOWNLOADS}/Lyrics/{name} - 2026-12-07/IMPORT - Grouped Lyrics.srt'
+            return self.reply(plan([('Reading recording', 1, False), ('Transcribing (this takes a few minutes)', 5, False),
+                                    *([('Aligning timing', 2, False)] if req.get('mode') == 'timing-trial' else []),
+                                    ('Grouping lyrics', 1, False)],
+                                   result={'folder': str(Path(srt).parent), 'srt': srt, 'screens': 42}, file=srt,
+                                   log='Preparing locally. No assistant or cloud API is used.\n[preview] Pretend transcript.\n'))
+        if path == '/update/check':
+            return self.reply({'current': '15565de', 'available': True, 'can_update': True, 'reason': '', 'last_error': '',
+                               'latest': {'sha': 'f' * 40, 'short': 'fffffff', 'date': '2026-12-08T09:30:00Z',
+                                          'message': 'Preview: a pretend newer version'}})
+        if path == '/update':
+            return self.reply(plan([('Checking GitHub', 1, False), ('Downloading update', 3, True), ('Unpacking', 1, False),
+                                    ('Building the new app (about a minute)', 4, False), ('Checking the new app', 1, False)],
+                                   result={'ready': True, 'sha': 'fffffff', 'message': 'Preview'}))
+        if path == '/cancel':
+            with LOCK:
+                if req.get('job') in JOBS:
+                    JOBS[req['job']]['cancelled'] = True
+            return self.reply({'ok': True})
+        if path in ('/folder', '/lyrics/scripts', '/update/restart'):
+            return self.reply({'ok': True})
+        self.reply({'error': 'Unknown request'}, 400)
+
+
+if __name__ == '__main__':
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    url = f'http://127.0.0.1:{server.server_port}/?token=preview'
+    print('Media Tools preview (look only, pretend data):', url)
+    print('Keep this window open while you look around. Close it to stop.', flush=True)
+    if '--no-browser' not in sys.argv:
+        webbrowser.open(url)
+    server.serve_forever()
