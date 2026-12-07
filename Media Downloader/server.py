@@ -16,6 +16,9 @@ FRAME_LOCK = threading.Lock()
 FRAME_WORKERS = threading.BoundedSemaphore(2)
 ASSET_TYPES = {
     'interface.js': 'text/javascript; charset=utf-8',
+    'tools.js': 'text/javascript; charset=utf-8',
+    'lyrics.svg': 'image/svg+xml',
+    'update.svg': 'image/svg+xml',
     'interface.css': 'text/css; charset=utf-8',
     'DM-Sans.ttf': 'font/ttf',
     **dict.fromkeys(('victory-faith-white.png','compose.png','history.png','appearance.png','sidebar.png','link.png','play.png'), 'image/png'),

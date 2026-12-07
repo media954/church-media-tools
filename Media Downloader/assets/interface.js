@@ -6,6 +6,8 @@ let frameTimer = null, frameRequest = null, frameWanted = null, frameSerial = 0;
 let historyRows = [], pending = false, isLocked = false;
 let configuration = Promise.resolve(), metrics = {}, tickKey = '';
 const show = (id, visible) => $(id).classList.toggle('hidden', !visible);
+// Shared with tools.js (Prepare lyrics and Updates pages); hooks are filled in there.
+window.vf = {};
 
 async function api(path, data, signal) {
   const response = await fetch(path, {
@@ -27,9 +29,9 @@ function fail(error) {
   show('jobFooter', true);
 }
 
+const TABS = ['download', 'lyrics', 'history', 'updates'];
 function tab(name) {
-  show('downloadTab', name === 'download');
-  show('historyTab', name === 'history');
+  for (const id of TABS) show(id+'Tab', id === name);
   for (const button of document.querySelectorAll('[data-tab]')) {
     const selected = button.dataset.tab === name;
     button.classList.toggle('active', selected);
@@ -38,6 +40,7 @@ function tab(name) {
   }
   $('workspace').scrollTop = 0;
   if (name === 'history') refreshHistory();
+  window.vf.onTab?.(name);
 }
 
 function sidebar(open) {
@@ -323,13 +326,14 @@ function resetVideo() {
   $('detailSummary').textContent = '';
   $('detailsTab').open = false;
   $('optionDetails').open = false;
-  for (const id of ['detailsTab','jobFooter','mediaWorkspace','download','finder','jobMetrics']) show(id,false);
+  for (const id of ['detailsTab','jobFooter','mediaWorkspace','download','finder','toLyrics','jobMetrics']) show(id,false);
   show('emptyState',true);
   printSummary();
 }
 function lock(on) {
   isLocked = on;
-  window.downloadActive = on;
+  window.vf.downloadLocked = on;
+  window.downloadActive = on || window.vf.toolsActive === true;
   for (const element of document.querySelectorAll('#mediaWorkspace button,#mediaWorkspace input,#mediaWorkspace select,#url,#load')) element.disabled = on;
   $('download').disabled = on || !info;
   show('cancel',on && !!job);
@@ -435,6 +439,7 @@ $('download').onclick = async () => {
   delete metrics.transferMs;
   lastFile = null;
   show('finder',false);
+  show('toLyrics',false);
   show('jobMetrics',true);
   $('progress').removeAttribute('value');
   $('percentage').textContent = $('elapsed').textContent = '';
@@ -450,6 +455,7 @@ $('download').onclick = async () => {
     metrics.downloadRequestMs = Math.round(performance.now()-pressed);
     const result = await watch(response.job,'download');
     if (result?.warnings?.length) $('message').textContent = 'Saved. '+result.warnings.join(' ');
+    if (result && lastFile) window.vf.onDownloaded?.(lastFile);
   } catch (error) {
     fail(error);
   } finally {
@@ -526,6 +532,7 @@ async function refreshHistory() {
   try { historyRows = await api('/history'); renderHistory(); }
   catch { $('historyList').textContent = 'Could not read download history.'; }
 }
+Object.assign(window.vf, { api, show, tab, time, reveal, refreshHistory });
 const initialState = JSON.parse($('initialState').textContent);
 const saved = initialState.preferences;
 if (saved.appearance) {

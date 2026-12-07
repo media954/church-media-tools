@@ -3,32 +3,35 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Media Downloader</title>
+  <title>Media Tools</title>
   <link rel="stylesheet" href="/assets/interface.css">
   <script id="initialState" type="application/json">__BOOTSTRAP__</script>
   <script src="/assets/interface.js" defer></script>
+  <script src="/assets/tools.js" defer></script>
 </head>
 <body>
 <div id="appShell">
-  <aside id="sidebar" aria-label="Download navigation">
+  <aside id="sidebar" aria-label="Media Tools navigation">
     <div class="brand">
       <img src="/assets/victory-faith-white.png" alt="">
-      <strong>Media<br>Downloader</strong>
+      <strong>Media<br>Tools</strong>
     </div>
-    <nav aria-label="Downloads">
+    <nav aria-label="Tools">
       <button id="newDownload" data-tab="download" class="nav-item active" aria-current="page"><img src="/assets/compose.png" alt="">New download</button>
+      <button id="lyricsNav" data-tab="lyrics" class="nav-item"><img src="/assets/lyrics.svg" alt="">Prepare lyrics</button>
       <button data-tab="history" class="nav-item history-link"><img src="/assets/history.png" alt="">History</button>
     </nav>
     <div id="recentList" aria-label="Recent downloads"></div>
     <footer class="sidebar-footer">
+      <button id="updatesNav" data-tab="updates" class="nav-item"><img src="/assets/update.svg" alt="">Check for updates</button>
       <button id="appearanceButton" class="nav-item" aria-expanded="false" aria-controls="appearancePanel"><img src="/assets/appearance.png" alt="">Appearance</button>
-      <span>VICTORY FAITH</span>
+      <span>VICTORY FAITH<small id="versionLine"></small></span>
     </footer>
   </aside>
   <main id="workspace">
     <div class="topbar">
       <button id="sidebarButton" class="icon-button" aria-label="Toggle sidebar" aria-expanded="true" aria-controls="sidebar"><img src="/assets/sidebar.png" alt=""></button>
-      <span>Media Downloader</span>
+      <span>Media Tools</span>
     </div>
     <div class="content">
       <section id="downloadTab" aria-labelledby="downloadHeading">
@@ -108,6 +111,7 @@
             </div>
             <div class="job-actions">
               <button id="finder" class="hidden">Show in Finder</button>
+              <button id="toLyrics" class="hidden">Prepare lyrics from this</button>
               <button id="cancel" class="hidden">Cancel</button>
               <button id="download" class="primary hidden" disabled>Download video</button>
             </div>
@@ -116,6 +120,57 @@
             <summary>Details</summary>
             <p id="detailSummary"></p><pre id="log"></pre>
           </details>
+        </footer>
+      </section>
+      <section id="lyricsTab" class="hidden" aria-labelledby="lyricsHeading">
+        <h1 id="lyricsHeading">Prepare lyrics</h1>
+        <p class="muted page-intro">Turn a song recording into timed lyric screens for After Effects. Everything runs on this Mac.</p>
+        <section class="settings lyric-settings" aria-label="Lyrics settings">
+          <div class="field"><label for="lyricSource">Recording</label><div class="destination"><input id="lyricSource" readonly placeholder="No recording chosen"><button id="chooseRecording">Choose file…</button></div></div>
+          <div id="lyricRecent" class="lyric-recent" aria-label="Recent downloads"></div>
+          <div class="lyric-fields">
+            <label class="field">Mode<select id="lyricMode"><option value="original">Original · fastest</option><option value="timing-trial">Timing trial · slower, extra word alignment</option></select></label>
+            <label class="field">Show each lyric early by (seconds)<input id="lyricLead" type="number" inputmode="decimal" min="0" max="5" step="0.1" value="0.5"></label>
+          </div>
+          <p class="muted lyric-note">Each phrase stays on screen until the next one starts. Review spelling and timing before using it. <button id="aeScripts" class="text-button">Show After Effects scripts</button></p>
+        </section>
+        <footer class="job-footer">
+          <div class="job-controls">
+            <div class="job-status">
+              <b id="lyricHeadline"></b>
+              <div id="lyricMessage" role="status"></div>
+              <div id="lyricMetrics" class="hidden"><progress id="lyricProgress" max="100" aria-label="Lyrics progress"></progress><div class="metrics"><span id="lyricPercent"></span><span id="lyricElapsed"></span></div></div>
+            </div>
+            <div class="job-actions">
+              <button id="lyricFinder" class="hidden">Show in Finder</button>
+              <button id="lyricCancel" class="hidden">Cancel</button>
+              <button id="lyricStart" class="primary big" disabled>Prepare lyrics</button>
+            </div>
+          </div>
+          <details id="lyricDetails" class="job-details hidden"><summary>Details</summary><pre id="lyricLog"></pre></details>
+        </footer>
+      </section>
+      <section id="updatesTab" class="hidden" aria-labelledby="updatesHeading">
+        <h1 id="updatesHeading">Updates</h1>
+        <p id="updateCurrent" class="muted page-intro"></p>
+        <div class="settings update-card">
+          <h2 id="updateHeadline">Check GitHub for a newer version of Media Tools.</h2>
+          <p id="updateDetail" class="muted"></p>
+        </div>
+        <footer class="job-footer">
+          <div class="job-controls">
+            <div class="job-status">
+              <div id="updateMessage" role="status"></div>
+              <div id="updateMetrics" class="hidden"><progress id="updateProgress" max="100" aria-label="Update progress"></progress><div class="metrics"><span id="updatePercent"></span><span id="updateElapsed"></span></div></div>
+            </div>
+            <div class="job-actions">
+              <button id="updateCheck">Check again</button>
+              <button id="updateCancel" class="hidden">Cancel</button>
+              <button id="updateNow" class="primary big hidden">Update now</button>
+              <button id="updateRestart" class="primary big hidden">Restart to finish updating</button>
+            </div>
+          </div>
+          <details id="updateDetails" class="job-details hidden"><summary>Details</summary><pre id="updateLog"></pre></details>
         </footer>
       </section>
       <section id="historyTab" class="hidden" aria-labelledby="historyHeading">
