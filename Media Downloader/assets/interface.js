@@ -46,20 +46,16 @@ function renderDock() {
     button.setAttribute('aria-selected', String(selected));
   }
   for (const body of document.querySelectorAll('[data-pane-body]')) body.classList.toggle('hidden', body.dataset.paneBody !== page+'-'+pane);
+  if (pane === 'recent') pagers[page].render();
+  else show('pager', false);
 }
 function setPane(name, forPage = page) {
   dockPane[forPage] = name;
   renderDock();
 }
 for (const button of document.querySelectorAll('[data-pane]')) button.onclick = () => setPane(button.dataset.pane);
-// Recent strips run sideways, so an up/down scroll wheel moves them left and right.
-for (const strip of document.querySelectorAll('.strip')) {
-  strip.addEventListener('wheel', event => {
-    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-    strip.scrollLeft += event.deltaY;
-    event.preventDefault();
-  }, {passive: false});
-}
+$('pagePrev').onclick = () => pagers[page]?.turn(-1);
+$('pageNext').onclick = () => pagers[page]?.turn(1);
 function tab(name) {
   page = name;
   for (const id of TABS) show(id+'Tab', id === name);
@@ -82,7 +78,6 @@ $('newDownload').onclick = () => {
   $('url').value = '';
   $('url').focus();
 };
-renderDock();
 $('downloadNav').onclick = () => tab('download');
 $('historyNav').onclick = () => tab('history');
 
@@ -95,6 +90,90 @@ function time(seconds, exact = true) {
   if (!exact) return hours ? `${hours}:${String(minutes).padStart(2,'0')}:${ss}` : `${minutes}:${ss}`;
   return `${String(hours).padStart(2,'0')}:${String(minutes).padStart(2,'0')}:${ss}.${String(units%100).padStart(2,'0')}`;
 }
+// A progress bar with its percentage, time elapsed and an estimate of the time left.
+// The estimate uses the pace over the last 20 seconds, so it follows the job as it speeds
+// up or slows down, and it is smoothed so it doesn't jump around from one second to the next.
+function duration(seconds) {
+  seconds = Math.max(0, Math.round(seconds));
+  if (seconds < 60) return seconds + ' s';
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return minutes + ' min ' + String(seconds % 60).padStart(2, '0') + ' s';
+  return Math.floor(minutes / 60) + ' h ' + String(minutes % 60).padStart(2, '0') + ' min';
+}
+function roughly(seconds) {
+  if (seconds < 60) return Math.ceil(seconds / 5) * 5 + ' s';
+  if (seconds < 600) {
+    const minutes = Math.floor(seconds / 60), rest = Math.round((seconds % 60) / 15) * 15;
+    return rest === 60 ? (minutes + 1) + ' min' : rest ? `${minutes} min ${rest} s` : minutes + ' min';
+  }
+  return Math.round(seconds / 60) + ' min';
+}
+class Meter {
+  constructor(prefix) {
+    this.ids = { box: prefix+'Metrics', bar: prefix+'Progress', percent: prefix+'Percent', elapsed: prefix+'Elapsed', eta: prefix+'Eta' };
+    this.reset();
+  }
+  reset() {
+    this.samples = [];
+    this.eta = null;
+    $(this.ids.bar).value = 0;
+    $(this.ids.percent).textContent = '0%';
+    $(this.ids.elapsed).textContent = '';
+    $(this.ids.eta).textContent = '';
+  }
+  update(state) {
+    const now = Date.now() / 1000;
+    const elapsed = Math.max(0, now - (state.started || now));
+    const percent = Math.min(100, Math.max(0, Number(state.percent) || 0));
+    $(this.ids.bar).value = percent;
+    $(this.ids.percent).textContent = (percent > 0 && percent < 10 ? percent.toFixed(1) : Math.floor(percent)) + '%';
+    $(this.ids.elapsed).textContent = duration(elapsed) + ' elapsed';
+    this.samples.push([now, percent]);
+    while (this.samples.length > 2 && now - this.samples[0][0] > 20) this.samples.shift();
+    const [t0, p0] = this.samples[0];
+    let rate = now - t0 >= 3 && percent > p0 ? (percent - p0) / (now - t0) : 0;
+    if (!rate && elapsed > 0 && percent > 0) rate = percent / elapsed;
+    let text = 'Estimating time left…';
+    if (percent >= 100) text = 'Done';
+    else if (rate > 0 && elapsed >= 2 && percent >= 1) {
+      const left = (100 - percent) / rate;
+      // Smooth towards the new figure; the remaining time also runs down on its own between polls.
+      const carried = this.eta == null ? left : Math.max(0, this.eta.left - (now - this.eta.at));
+      const next = this.eta == null ? left : carried + (left - carried) * 0.25;
+      this.eta = { left: next, at: now };
+      text = next < 10 ? 'A few seconds left' : 'About ' + roughly(next) + ' left';
+    }
+    $(this.ids.eta).textContent = text;
+  }
+}
+const jobMeter = new Meter('job');
+
+// Recent downloads come in pages of as many cards as fit across the panel: no scrolling.
+// The arrows in the panel header turn the page.
+class Pager {
+  constructor(id) { this.list = $(id); this.page = 0; }
+  items() { return Array.from(this.list.children).filter(item => item.classList.contains('recent')); }
+  perPage() { return Math.max(1, Math.floor((this.list.clientWidth + 8) / 208)); }
+  pages() { return Math.max(1, Math.ceil(this.items().length / this.perPage())); }
+  turn(step) { this.page += step; this.render(); }
+  render() {
+    const per = this.perPage(), items = this.items();
+    this.page = Math.min(Math.max(0, this.page), this.pages() - 1);
+    this.list.style.setProperty('--per', per);
+    items.forEach((item, i) => item.classList.toggle('hidden', Math.floor(i / per) !== this.page));
+    const first = this.page * per;
+    $('pageLabel').textContent = items.length ? `${first + 1}–${Math.min(items.length, first + per)} of ${items.length}` : '';
+    $('pagePrev').disabled = this.page === 0;
+    $('pageNext').disabled = this.page >= this.pages() - 1;
+    show('pager', items.length > per);
+  }
+}
+const pagers = { download: new Pager('recentList'), lyrics: new Pager('lyricRecent') };
+// The number of cards per page follows the window width.
+const refitRecent = () => { if (dockPane[page] === 'recent' && pagers[page]) pagers[page].render(); };
+new ResizeObserver(refitRecent).observe($('dock'));
+addEventListener('resize', refitRecent);
+renderDock();
 function parse(value) {
   const parts = value.trim().split(':');
   if (!parts.length || parts.length > 3 || parts.some((part, i) =>
@@ -352,10 +431,7 @@ async function watch(id, operation) {
     first = false;
     const state = await api('/job?id='+id);
     $('message').textContent = state.state === 'running' ? state.stage : state.message;
-    if (state.percent == null) $('progress').removeAttribute('value');
-    else $('progress').value = state.percent;
-    $('percentage').textContent = state.percent == null ? '' : Math.floor(state.percent)+'%';
-    $('elapsed').textContent = 'Elapsed '+time(Date.now()/1000-state.started,false);
+    jobMeter.update(state);
     $('log').textContent = state.log || '';
     if (Number.isFinite(state.transfer_ms)) metrics.transferMs = state.transfer_ms + (metrics.downloadRequestMs || 0);
     if (Number.isFinite(state.inspection_ms)) metrics.inspectionMs = state.inspection_ms;
@@ -387,8 +463,7 @@ async function loadVideo(url, saved) {
   show('emptyState',false);
   show('jobFooter',true);
   show('jobMetrics',true);
-  $('progress').removeAttribute('value');
-  $('percentage').textContent = $('elapsed').textContent = '';
+  jobMeter.reset();
   try {
     const response = await api('/inspect',{url});
     const result = await watch(response.job,'inspect');
@@ -447,8 +522,7 @@ $('download').onclick = async () => {
   show('finder',false);
   show('toLyrics',false);
   show('jobMetrics',true);
-  $('progress').removeAttribute('value');
-  $('percentage').textContent = $('elapsed').textContent = '';
+  jobMeter.reset();
   $('message').textContent = 'Preparing download…';
   try {
     await configuration;
@@ -533,12 +607,13 @@ function renderHistory() {
     row.append(text,again,finder);
     $('historyList').append(row);
   });
+  if (page === 'download' && dockPane.download === 'recent') pagers.download.render();
 }
 async function refreshHistory() {
   try { historyRows = await api('/history'); renderHistory(); }
   catch { $('historyList').textContent = 'Could not read download history.'; }
 }
-Object.assign(window.vf, { api, show, tab, time, reveal, refreshHistory });
+Object.assign(window.vf, { api, show, tab, time, reveal, refreshHistory, Meter, pagers, dockPane, currentPage: () => page });
 const initialState = JSON.parse($('initialState').textContent);
 const saved = initialState.preferences;
 if (Array.from($('kind').options).some(option => option.value === saved.kind)) $('kind').value = saved.kind;

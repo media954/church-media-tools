@@ -31,6 +31,12 @@ HISTORY = [
      'request': {'url': 'https://www.instagram.com/reel/preview3', 'site': 'Instagram', 'start': 0, 'end': 47,
                  'duration': 47, 'kind': 'mp4', 'quality': 'best'}},
 ]
+# A few more pretend songs, so Recent has more than one page to turn through.
+for n, song in enumerate(['Goodness of God', 'Build My Life', 'Graves Into Gardens', 'King of Kings',
+                          'Holy Forever', 'Firm Foundation', 'Gratitude'], start=4):
+    HISTORY.append({'file': f'{DOWNLOADS}/VF - {song}.mp3', 'title': song, 'date': f'2026-11-{30 - n:02d} 11:00',
+                    'request': {'url': f'https://www.youtube.com/watch?v=preview{n}', 'site': 'Youtube',
+                                'start': 0, 'end': 300, 'duration': 300, 'kind': 'mp3', 'quality': '320'}})
 VIDEO = {'site': 'Youtube', 'thumbnail': None, 'id': 'preview', 'title': 'Goodness of God (Live) | Victory Faith Worship',
          'duration': 365, 'heights': [2160, 1080, 720, 480, 360],
          'subtitles': [{'value': 'Uploaded|en', 'label': 'English — Uploaded'},
@@ -68,8 +74,8 @@ def job_state(key):
     t = 0
     for stage, seconds, measured in job['stages']:
         if elapsed < t + seconds:
-            state.update(state='running', stage=stage,
-                         percent=round((elapsed - t) / seconds * 100, 1) if measured else None)
+            # Like the app: one figure for the whole job, never blank.
+            state.update(state='running', stage=stage, percent=round(elapsed / total * 100, 1))
             return state
         t += seconds
 
@@ -152,18 +158,18 @@ class Handler(BaseHTTPRequestHandler):
             target = f'{DOWNLOADS}/VF - {VIDEO["title"]}{ext}'
             entry = {'file': target, 'title': VIDEO['title'], 'date': time.strftime('%Y-%m-%d %H:%M'), 'request': req}
             HISTORY.insert(0, entry)
-            return self.reply(plan([('Preparing download', 1, False), ('Downloading', 5, True), ('Processing', 1.5, False)],
+            return self.reply(plan([('Preparing download', 1, False), ('Downloading', 12, True), ('Processing', 2, False)],
                                    result={'file': target, 'warnings': []}, file=target,
                                    log='[preview] No real download happens in the Windows preview.\n'))
         if path == '/lyrics/setup':
             lyrics_ready = True
             return self.reply(plan([('Creating Python environment', 1.5, False),
-                                    ('Installing lyrics packages (several minutes)', 3, False),
+                                    ('Installing lyrics packages', 3, False),
                                     ('Downloading models (about 3.5 GB)', 4, True)], result={'setup': True}))
         if path == '/lyrics':
             name = Path(str(req.get('source', 'Recording'))).stem
             srt = f'{DOWNLOADS}/Lyrics/{name} - 2026-12-07/IMPORT - Grouped Lyrics.srt'
-            return self.reply(plan([('Reading recording', 1, False), ('Transcribing (this takes a few minutes)', 5, False),
+            return self.reply(plan([('Reading recording', 1, False), ('Transcribing', 10, True),
                                     *([('Aligning timing', 2, False)] if req.get('mode') == 'timing-trial' else []),
                                     ('Grouping lyrics', 1, False)],
                                    result={'folder': str(Path(srt).parent), 'srt': srt, 'screens': 42}, file=srt,
@@ -174,7 +180,7 @@ class Handler(BaseHTTPRequestHandler):
                                           'message': 'Preview: a pretend newer version'}})
         if path == '/update':
             return self.reply(plan([('Checking GitHub', 1, False), ('Downloading update', 3, True), ('Unpacking', 1, False),
-                                    ('Building the new app (about a minute)', 4, False), ('Checking the new app', 1, False)],
+                                    ('Building the new app', 6, False), ('Checking the new app', 1, False)],
                                    result={'ready': True, 'sha': 'fffffff', 'message': 'Preview'}))
         if path == '/cancel':
             with LOCK:

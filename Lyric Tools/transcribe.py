@@ -10,7 +10,34 @@ ROOT = Path(__file__).resolve().parent
 # mlx-whisper decodes audio by running `ffmpeg` from PATH.
 os.environ['PATH'] = str(bin_dir()) + os.pathsep + os.environ['PATH']
 os.environ.setdefault('NUMBA_CACHE_DIR', str(models_dir().parent / '.numba-cache'))
+import sys
+import types
+
 import mlx_whisper
+
+
+class Progress:
+    """Stands in for mlx-whisper's tqdm bar: prints the share of the recording done
+    as VFFRACTION lines for the Media Tools app (one line per 30-second window)."""
+    def __init__(self, total=None, **_):
+        self.total, self.done = total or 0, 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def update(self, n=1):
+        self.done += n
+        if self.total:
+            print(f'VFFRACTION {min(1, self.done / self.total):.4f}', flush=True)
+
+
+# mlx_whisper/transcribe.py does `import tqdm` and calls tqdm.tqdm(total=frames).
+_module = sys.modules.get('mlx_whisper.transcribe')
+if _module is not None and hasattr(_module, 'tqdm'):
+    _module.tqdm = types.SimpleNamespace(tqdm=Progress)
 
 def timestamp(seconds):
     ms = round(seconds * 1000)

@@ -20,7 +20,7 @@
   --primary-ink: #18181a;
   --timeline: #d6d6da;
   --top: 52px;
-  --dock: 104px;
+  --dock: 124px;
 }
 
 * { box-sizing: border-box; }
@@ -208,9 +208,11 @@ button.icon-button:hover:not(:disabled), button.icon-button.active { background:
 .job-status [role=status]:empty { display: none; }
 .job-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .job-actions .primary { min-height: 36px; padding-inline: 18px; }
-#jobMetrics, #lyricMetrics, #updateMetrics { margin-top: 6px; }
+.meter { margin-top: 6px; }
 progress { display: block; width: 100%; height: 6px; }
-.metrics { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 2px; }
+.metrics { display: flex; gap: 12px; font-size: 12px; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums; }
+.metrics b { color: var(--ink); font-weight: 600; min-width: 38px; }
+.metrics span:last-child { margin-left: auto; }
 details { font-size: 13px; }
 summary { cursor: pointer; width: fit-content; padding-block: 2px; color: var(--muted); }
 summary:hover { color: var(--ink); }
@@ -240,19 +242,32 @@ summary:hover { color: var(--ink); }
 .about-card { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 
 /* ---------- The bottom panel: one panel, two views ---------- */
+/* The header names the views; the body below belongs to the selected one. */
 #dock {
-  display: grid; grid-template-columns: 116px minmax(0, 1fr);
+  display: grid; grid-template-rows: auto minmax(0, 1fr);
   height: var(--dock);
   border-top: 1px solid var(--line); background: var(--panel);
 }
-.dock-tabs { display: grid; align-content: center; gap: 2px; padding: 0 8px; border-right: 1px solid var(--line); }
-.dock-tabs button {
-  justify-content: flex-start; min-height: 30px; padding: 4px 10px;
-  border: 0; border-radius: 7px; background: transparent; color: var(--muted);
+.dock-head {
+  display: flex; align-items: stretch; justify-content: space-between; gap: 12px;
+  padding: 0 16px; border-bottom: 1px solid var(--line);
 }
-.dock-tabs button:hover:not(:disabled) { color: var(--ink); background: var(--control); }
-.dock-tabs button.active { color: var(--ink); background: var(--control-hover); }
-.dock-body { min-width: 0; padding: 0 24px; display: grid; align-content: center; }
+.dock-tabs { display: flex; gap: 4px; }
+.dock-tabs button {
+  position: relative; min-height: 36px; padding: 0 10px;
+  border: 0; border-radius: 0; background: transparent; color: var(--muted);
+  font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+}
+.dock-tabs button:hover:not(:disabled) { color: var(--ink); background: transparent; }
+.dock-tabs button.active { color: var(--ink); }
+.dock-tabs button.active::after {
+  content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px;
+  height: 2px; border-radius: 2px; background: var(--ink);
+}
+.pager { display: flex; align-items: center; gap: 2px; }
+.pager span { font-size: 12px; margin-right: 6px; font-variant-numeric: tabular-nums; }
+.pager button { min-height: 26px; width: 28px; padding: 0; font-size: 17px; line-height: 1; }
+.dock-body { min-width: 0; padding: 0 26px; display: grid; align-content: center; }
 
 .settings-grid {
   width: min(100%, 860px);
@@ -276,17 +291,14 @@ label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; whi
 .lyrics-grid .span-note { grid-column: 1 / 5; grid-row: 2; font-size: 12px; }
 .lyrics-grid #aeScripts { grid-column: 5; grid-row: 1 / span 2; }
 
-/* Recent: a sideways strip. Scroll (or swipe) to go further back. */
-.strip {
-  display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden;
-  padding-block: 4px; scroll-snap-type: x proximity; overscroll-behavior-x: contain;
-}
-.strip .recent {
-  flex: 0 0 210px; scroll-snap-align: start;
-  display: flex; gap: 10px; padding: 9px 12px; justify-content: flex-start; text-align: left;
+/* Recent: one row of cards, as many as fit. The arrows in the header turn the page. */
+.recent-grid { display: grid; grid-template-columns: repeat(var(--per, 4), minmax(0, 1fr)); gap: 8px; }
+.recent-grid .recent {
+  min-width: 0; display: flex; gap: 10px; padding: 9px 12px; justify-content: flex-start; text-align: left;
   background: var(--card); border: 1px solid var(--line); border-radius: 10px;
 }
-.strip .recent:hover:not(:disabled) { background: var(--control); }
+.recent-grid .recent:hover:not(:disabled) { background: var(--control); border-color: var(--line-strong); }
+.recent-grid .recent-empty { grid-column: 1 / -1; }
 .recent img { width: 14px; height: 14px; margin-top: 3px; align-self: flex-start; opacity: .6; }
 .recent span { min-width: 0; display: block; }
 .recent strong, .recent small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -304,8 +316,8 @@ dialog .row { display: flex; align-items: center; justify-content: space-between
   .brand strong { display: none; }
   .tabs button { padding-inline: 12px; }
   .page { padding-inline: 20px; }
-  .dock-body { padding-inline: 16px; }
-  #dock { grid-template-columns: 96px minmax(0, 1fr); }
+  .dock-body { padding-inline: 18px; }
+  .dock-head { padding-inline: 8px; }
   .toggle button { min-width: 0; }
 }
 /* Short windows: tighten the spacing so the video keeps its room. */

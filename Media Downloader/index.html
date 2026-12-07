@@ -82,9 +82,9 @@
           <div class="job-status">
             <b id="exportSummary"></b>
             <div id="message" role="status"></div>
-            <div id="jobMetrics" class="hidden">
-              <progress id="progress" max="100" aria-label="Job progress"></progress>
-              <div class="metrics"><span id="percentage"></span><span id="elapsed"></span></div>
+            <div id="jobMetrics" class="meter hidden">
+              <progress id="jobProgress" max="100" aria-label="Job progress"></progress>
+              <div class="metrics"><b id="jobPercent"></b><span id="jobElapsed"></span><span id="jobEta"></span></div>
             </div>
           </div>
           <div class="job-actions">
@@ -115,7 +115,7 @@
           <div class="job-status">
             <b id="lyricHeadline"></b>
             <div id="lyricMessage" role="status"></div>
-            <div id="lyricMetrics" class="hidden"><progress id="lyricProgress" max="100" aria-label="Lyrics progress"></progress><div class="metrics"><span id="lyricPercent"></span><span id="lyricElapsed"></span></div></div>
+            <div id="lyricMetrics" class="meter hidden"><progress id="lyricProgress" max="100" aria-label="Lyrics progress"></progress><div class="metrics"><b id="lyricPercent"></b><span id="lyricElapsed"></span><span id="lyricEta"></span></div></div>
           </div>
           <div class="job-actions">
             <button id="lyricFinder" class="hidden">Show in Finder</button>
@@ -144,7 +144,7 @@
         <div class="job-controls">
           <div class="job-status">
             <div id="updateMessage" role="status"></div>
-            <div id="updateMetrics" class="hidden"><progress id="updateProgress" max="100" aria-label="Update progress"></progress><div class="metrics"><span id="updatePercent"></span><span id="updateElapsed"></span></div></div>
+            <div id="updateMetrics" class="meter hidden"><progress id="updateProgress" max="100" aria-label="Update progress"></progress><div class="metrics"><b id="updatePercent"></b><span id="updateElapsed"></span><span id="updateEta"></span></div></div>
           </div>
           <div class="job-actions">
             <button id="updateCheck">Check again</button>
@@ -165,10 +165,17 @@
 
   <!-- One bottom panel: the current page's settings, or its recent downloads. -->
   <section id="dock" aria-label="Panel">
-    <div class="dock-tabs" role="tablist">
-      <button id="settingsPaneTab" data-pane="settings" role="tab" class="active" aria-selected="true">Export</button>
-      <button data-pane="recent" role="tab" aria-selected="false">Recent</button>
-    </div>
+    <header class="dock-head">
+      <div class="dock-tabs" role="tablist">
+        <button id="settingsPaneTab" data-pane="settings" role="tab" class="active" aria-selected="true">Export</button>
+        <button data-pane="recent" role="tab" aria-selected="false">Recent</button>
+      </div>
+      <div id="pager" class="pager hidden">
+        <span id="pageLabel" class="muted"></span>
+        <button id="pagePrev" class="ghost" aria-label="Newer">‹</button>
+        <button id="pageNext" class="ghost" aria-label="Older">›</button>
+      </div>
+    </header>
 
     <div data-pane-body="download-settings" id="exportPane" class="dock-body settings-grid">
       <label for="kind">Format</label>
@@ -189,7 +196,7 @@
       <select id="subtitle"><option value="">Off</option></select>
     </div>
     <div data-pane-body="download-recent" class="dock-body hidden">
-      <div id="recentList" class="strip"></div>
+      <div id="recentList" class="recent-grid"></div>
     </div>
 
     <div data-pane-body="lyrics-settings" class="dock-body settings-grid lyrics-grid hidden">
@@ -201,7 +208,7 @@
       <button id="aeScripts">Show After Effects scripts</button>
     </div>
     <div data-pane-body="lyrics-recent" class="dock-body hidden">
-      <div id="lyricRecent" class="strip"></div>
+      <div id="lyricRecent" class="recent-grid"></div>
     </div>
   </section>
 </div>

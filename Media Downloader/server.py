@@ -2,7 +2,7 @@
 """Local single-user media downloader. No remote UI access or shell interpolation."""
 import json, os, re, secrets, signal, subprocess, sys, threading, time, uuid, webbrowser, shutil, base64, math, platform
 from pathlib import Path
-import lyrics, updater
+import lyrics, updater, progress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 ROOT=Path(__file__).resolve().parent
@@ -154,6 +154,32 @@ def run(job, args, env=None):
         with LOCK:
             if line.startswith('VFSTAGE '):
                 job['stage']=line[len('VFSTAGE '):].strip()[:120]
+            elif line.startswith('VFPHASE '):
+                # VFPHASE lo hi expected-seconds stage text (expected 0 = the phase reports fractions)
+                fields=line.split(None,4)
+                try:
+                    lo,hi,expected=float(fields[1]),float(fields[2]),float(fields[3])
+                    if 0<=lo<=hi<=100:
+                        progress.phase(job,lo,hi,(fields[4].strip()[:120] if len(fields)>4 else None),expected or None)
+                except (IndexError,ValueError): pass
+            elif line.startswith('VFFRACTION '):
+                try: progress.fraction(job,float(line.split()[1]))
+                except (IndexError,ValueError): pass
+            elif line.startswith('VFPARTS '):
+                # Sizes of each part (video, audio) before the transfer starts, so the
+                # bar counts the whole download from the first byte.
+                try:
+                    parts=json.loads(line[len('VFPARTS '):])
+                    if isinstance(parts,list) and not job.get('is_section'):
+                        length=float(job.get('media_duration') or 0)
+                        totals={}
+                        for part in parts:
+                            if not isinstance(part,dict) or not part.get('format_id'): continue
+                            size=float(part.get('filesize') or part.get('filesize_approx') or 0)
+                            if not size and part.get('tbr') and length: size=float(part['tbr'])*125*length
+                            totals[str(part['format_id'])]=size
+                        if totals and all(totals.values()): job['totals']=totals
+                except (TypeError,ValueError): pass
             elif line.startswith('VFRESULT '):
                 try:
                     result=json.loads(line[len('VFRESULT '):])
@@ -169,8 +195,8 @@ def run(job, args, env=None):
                         job['selected_source'] = source
                         ids = str(source.get('format_id') or '').split('+')
                         size = float(source.get('filesize') or source.get('filesize_approx') or 0)
-                        if not job.get('is_section'):
-                            job['totals'] = {part: size if len(ids) == 1 else 0 for part in ids if part}
+                        if not job.get('is_section') and len(ids) == 1 and size and not job.get('totals'):
+                            job['totals'] = {ids[0]: size}
                 except (TypeError, ValueError):
                     pass
             elif line.startswith('VFPROGRESS '):
@@ -180,29 +206,30 @@ def run(job, args, env=None):
                     fid=fields[1]
                     try: received=float(fields[2])
                     except ValueError: received=0
-                    totals=job.get('totals',{})
+                    totals=job.setdefault('totals',{})
                     for raw_total in fields[3:5]:
                         try:
-                            totals[fid]=float(raw_total); break
+                            # The live total from yt-dlp is better than the estimate made before the start.
+                            if float(raw_total)>0: totals[fid]=float(raw_total); break
                         except ValueError: pass
                     job.setdefault('received',{})[fid]=received
                     if totals and all(x>0 for x in totals.values()):
-                        job['percent']=min(99.9,100*sum(min(job['received'].get(k,0),v) for k,v in totals.items())/sum(totals.values()))
-                    else: job['percent']=None
+                        progress.fraction(job,sum(min(job['received'].get(k,0),v) for k,v in totals.items())/sum(totals.values()))
                 if job.get('stage') != 'Processing':
                     job['stage']='Downloading'
             elif line.startswith(('out_time_us=', 'out_time_ms=')):
                 if job.get('direct_transfer'):
                     mark_transfer(job)
-                try: job['percent']=min(99.9,int(line.split('=')[1])/1000000/job['process_duration']*100)
+                try: progress.fraction(job,int(line.split('=')[1])/1000000/job['process_duration'])
                 except (ValueError,KeyError,ZeroDivisionError): pass
             elif 'time=' in line and job.get('process_duration'):
                 match=re.search(r'time=(\d+):(\d+):([\d.]+)',line)
                 if match:
                     elapsed=int(match[1])*3600+int(match[2])*60+float(match[3])
-                    job['percent']=min(99.9,elapsed/job['process_duration']*100)
-            elif line.startswith(('[Merger]','[VideoRemuxer]','[ExtractAudio]')):
-                job.update(stage='Processing',percent=None)
+                    progress.fraction(job,elapsed/job['process_duration'])
+            elif line.startswith(('[Merger]','[VideoRemuxer]','[ExtractAudio]')) and job.get('stage')!='Processing':
+                lo,hi,expected=job.get('after_transfer',(90,95,5))
+                progress.phase(job,lo,hi,'Processing',expected)
             if not line.startswith(('{', 'VFSOURCE ', 'VFRESULT ')): job['log']=(job.get('log','')+line)[-12000:]
     proc.stdout.close()
     code=proc.wait()
@@ -224,6 +251,8 @@ def read_info(raw):
 def metadata(job, request):
     url = validate_url(request['url'])
     started = time.monotonic()
+    # yt-dlp can't report how far along it is in reading a page; most links take a few seconds.
+    progress.phase(job, 0, 97, 'Reading video information', expected=4)
     raw = run(job, base()+['--dump-single-json','--skip-download',url])
     job['inspection_ms'] = round((time.monotonic()-started)*1000)
     data = read_info(raw)
@@ -337,7 +366,8 @@ def direct_cut(job, req, folder, source):
         codecs = prores_options() if kind == 'mov' else [
             '-c:v','libx264','-crf','18','-preset','fast','-pix_fmt','yuv420p','-c:a','aac','-b:a','320k',
         ]
-    job.update(stage='Processing section', process_duration=end-start, percent=None, direct_transfer=True)
+    job.update(process_duration=end-start, direct_transfer=True)
+    progress.phase(job, 8, 92, 'Processing section')
     try:
         run(job,[str(FFMPEG),'-nostdin','-n',*inputs,*maps,'-t',str(end-start),*codecs,
                  '-progress','pipe:1',str(folder/('media.'+ext))])
@@ -361,8 +391,9 @@ def download(job,req):
     folder.mkdir(parents=True,mode=0o700)
     is_section = start > 0 or end < duration-.01
     audio_only = kind in ('mp3','m4a','wav','original')
-    job.update(stage='Preparing download', percent=None, folder=str(folder),
-               download_started_at=time.monotonic(), is_section=is_section)
+    job.update(folder=str(folder), download_started_at=time.monotonic(), is_section=is_section,
+               media_duration=end-start)
+    progress.phase(job, 0, 2, 'Preparing download', expected=1)
     source_input = cached_input(url,folder)
     if is_section and (audio_only or req.get('precise')):
         cap = '' if quality == 'best' else '[height<='+quality+']'
@@ -370,6 +401,7 @@ def download(job,req):
         inspect = base()+['-f',fmt,'--dump-single-json','--skip-download']
         source = None
         try:
+            progress.phase(job, 2, 8, 'Finding the source', expected=3)
             source = read_info(run(job,inspect+source_input))
             direct_cut(job,req,folder,source)
         except (RuntimeError, ValueError) as error:
@@ -383,7 +415,8 @@ def download(job,req):
                 raise
             for path in folder.glob('media.*'):
                 path.unlink()
-            job.update(stage='Refreshing source', percent=None)
+            # Starting over: the figure holds where it is while the source is fetched again.
+            progress.phase(job, job.get('percent') or 8, 92, 'Refreshing source', expected=30)
             source = read_info(run(job,inspect+[url]))
             direct_cut(job,req,folder,source)
     else:
@@ -391,9 +424,17 @@ def download(job,req):
         command = media_args(req,folder)[:-1]
         # Limit the emitted metadata to the selected format's codec, title and size.
         report = 'before_dl:VFSOURCE %(.{title,acodec,format_id,filesize,filesize_approx})j'
-        job.update(stage='Starting transfer',process_duration=end-start)
+        parts = 'before_dl:VFPARTS %(requested_formats.:.{format_id,filesize,filesize_approx,tbr})j'
+        job.update(process_duration=end-start)
+        # The transfer is measured. What follows (joining video and audio, converting) is not, so it
+        # gets a time estimate from the media length: about a second per minute, more for MP3/WAV.
+        length = end-start
+        after = (max(3, length/60) if not audio_only else max(3, length/25))
+        transfer_end = 55 if kind == 'mov' else 88
+        job['after_transfer'] = (transfer_end, transfer_end+5 if kind == 'mov' else 95, after)
+        progress.phase(job, 2, transfer_end, 'Starting transfer')
         try:
-            run(job,command+['--print',report,'--no-simulate','--progress']+source_input)
+            run(job,command+['--print',report,'--print',parts,'--no-simulate','--progress']+source_input)
         except RuntimeError as error:
             if kind == 'mp4' and re.search(r'(incompatible|remux|merg|requested format|mp4.*error)', str(error),re.I):
                 raise RuntimeError('Could not save this source as MP4 at the selected quality. Try a different quality or MKV.') from error
@@ -409,9 +450,11 @@ def download(job,req):
         raise RuntimeError('Could not save this source as MP4 at the selected quality. Try a different quality or MKV.')
     if kind == 'mov' and final.suffix != '.mov':
         converted = folder/'converted.mov'
-        job.update(stage='Processing',percent=None,process_duration=end-start)
+        job.update(process_duration=end-start)
+        progress.phase(job,60,95,'Converting to ProRes')
         run(job,[str(FFMPEG),'-nostdin','-n','-i',str(final),*prores_options(),'-progress','pipe:1',str(converted)])
         final = converted
+    progress.phase(job,95,96,'Checking the file',expected=1)
     probe=json.loads(run(job,[str(RUNTIME/'bin'/'ffprobe'),'-v','error','-show_format','-show_streams','-of','json',str(final)]))
     if float(probe.get('format',{}).get('duration',0))<=0 or not probe.get('streams'): raise RuntimeError('The output could not be verified.')
     if kind in ('mp4','mov','mkv') and not any(x.get('codec_type')=='video' for x in probe['streams']): raise RuntimeError('The output has no video stream.')
@@ -420,6 +463,7 @@ def download(job,req):
     title=re.sub(r'[/\x00-\x1f:]','_',str(req.get('title','Video'))).strip().strip('.') or 'Video'
     while len(title.encode())>210: title=title[:-1]
     output.mkdir(exist_ok=True)
+    progress.phase(job,96,98,'Saving',expected=max(1,final.stat().st_size/200e6))
     target=output/('VF - '+title+final.suffix); n=2
     publish=output/('.vf-'+uuid.uuid4().hex+'.tmp')
     try:
@@ -435,7 +479,7 @@ def download(job,req):
                 target=output/(f'VF - {title} ({n})'+final.suffix); n+=1
     finally: publish.unlink(missing_ok=True)
     job['file']=str(target)
-    job.update(stage='Finishing',percent=None)
+    progress.phase(job,98,99.9,'Finishing',expected=4 if req.get('subtitle') else 1)
 
     warnings=[]
     actual=float(probe['format']['duration'])
@@ -482,7 +526,7 @@ def worker(job,fn,req):
 def start_job(fn,req):
     with LOCK:
         if any(j['state']=='running' for j in JOBS.values()): raise ValueError('Wait for the current job or cancel it first.')
-        key=uuid.uuid4().hex; job={'state':'running','message':'Starting…','stage':'Preparing','percent':None,'started':time.time()}; JOBS[key]=job
+        key=uuid.uuid4().hex; job={'state':'running','message':'Starting…','stage':'Preparing','percent':0.0,'started':time.time()}; JOBS[key]=job
     threading.Thread(target=worker,args=(job,fn,req),daemon=True).start()
     return {'job':key}
 
@@ -558,7 +602,8 @@ class Handler(BaseHTTPRequestHandler):
         elif p.path=='/job' and self.headers.get('X-Token')==TOKEN:
             with LOCK:
                 job=JOBS.get(parse_qs(p.query).get('id',[''])[0],{})
-                self.reply(200,{k:v for k,v in job.items() if k not in ('proc','totals','received','selected_source','download_started_at','swap')})
+                hidden=('proc','totals','received','selected_source','download_started_at','swap','after_transfer','media_duration')
+                self.reply(200,progress.public({k:v for k,v in job.items() if k not in hidden}) if job else {})
         else: self.reply(403,{'error':'Open the app using its launcher.'})
     def do_POST(self):
         if self.headers.get('X-Token')!=TOKEN: return self.reply(403,{'error':'Not authorized'})

@@ -15,6 +15,8 @@ import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 
+import progress
+
 REPO = 'media954/church-media-tools'
 BRANCH = 'main'
 LATEST_URL = f'https://api.github.com/repos/{REPO}/commits/{BRANCH}'
@@ -113,13 +115,16 @@ def download(job, url, target):
     try:
         with urllib.request.urlopen(request, timeout=120) as response, open(target, 'wb') as out:
             total = int(response.headers.get('Content-Length') or 0)
+            if total:
+                job['expected'] = None  # measured from here on, not estimated
             received = 0
             while chunk := response.read(1 << 16):
                 if job.get('cancel'):
                     raise InterruptedError('Cancelled')
                 out.write(chunk)
                 received += len(chunk)
-                job['percent'] = min(99.9, 100 * received / total) if total else None
+                if total:
+                    progress.fraction(job, received / total)
     except OSError as error:
         raise RuntimeError(f'Could not download the update: {error}') from error
 
@@ -173,7 +178,7 @@ def update(job, req, run, root, storage):
     bundle = app_bundle(root)
     if bundle is None:
         raise ValueError(DEV_REASON)
-    job.update(stage='Checking GitHub', percent=None)
+    progress.phase(job, 0, 3, 'Checking GitHub', expected=2)
     target = latest()
     if target['sha'] == build_info(root).get('commit'):
         raise ValueError('Media Tools is already up to date.')
@@ -196,22 +201,24 @@ def update(job, req, run, root, storage):
 
 def build_update(job, run, bundle, target, work):
     updates = work.parent
-    job.update(stage='Downloading update')
+    # GitHub doesn't always say how big the archive is; then the time estimate stands in.
+    progress.phase(job, 3, 20, 'Downloading update', expected=8)
     archive = work / 'source.zip'
     download(job, ARCHIVE_URL.format(sha=target['sha']), archive)
-    job.update(stage='Unpacking', percent=None)
+    progress.phase(job, 20, 24, 'Unpacking', expected=2)
     source = safe_extract(archive, work / 'source')
     builder = source / 'Media Downloader' / 'build_app.py'
     if not builder.is_file():
         raise RuntimeError('The downloaded version has no build script.')
-    job.update(stage='Checking build tools')
+    progress.phase(job, 24, 26, 'Checking build tools', expected=2)
     if subprocess.run(['xcrun', '--find', 'swiftc'], capture_output=True).returncode:
         raise RuntimeError(TOOLS_MESSAGE)
     new_app = work / bundle.name
-    job.update(stage='Building the new app (about a minute)')
+    # The build can't report its own progress; it usually takes about a minute.
+    progress.phase(job, 26, 94, 'Building the new app', expected=60)
     run(job, [sys.executable, str(builder), '--output', str(new_app), '--runtime-from', str(bundle),
               '--deps-from', str(bundle), '--commit', target['sha']], dict(os.environ))
-    job.update(stage='Checking the new app')
+    progress.phase(job, 94, 99.9, 'Checking the new app', expected=4)
     verify(new_app, target['sha'])
     if job.get('cancel'):
         raise InterruptedError('Cancelled')

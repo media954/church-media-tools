@@ -198,6 +198,8 @@ def refine_audio(audio, data, aligner):
         return cache[key]
 
     for i, segment in enumerate(segments):
+        # Progress for the Media Tools app; harmless in Terminal.
+        print(f'VFFRACTION {i / max(1, len(segments)):.4f}', flush=True)
         old = segment.get('words', [])
         if not old:
             continue

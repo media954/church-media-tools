@@ -18,9 +18,13 @@ from lyric_paths import ffmpeg, output_root
 ROOT = Path(__file__).resolve().parent
 
 
-def stage(text):
-    """Progress line read by the Media Tools app; harmless in Terminal."""
-    print('VFSTAGE ' + text, flush=True)
+def stage(text, lo, hi, expected=0):
+    """Progress line read by the Media Tools app; harmless in Terminal.
+
+    The step owns lo..hi percent of the whole job. expected is its usual length in
+    seconds when it can't report its own progress; 0 means it prints VFFRACTION lines.
+    """
+    print(f'VFPHASE {lo} {hi} {expected} {text}', flush=True)
 
 
 def stamp(ms):
@@ -225,7 +229,8 @@ def main():
         parser.error('Choose an existing recording.')
     if not math.isfinite(args.lead) or not 0 <= args.lead <= 5:
         parser.error('Reading lead must be between 0 and 5 seconds.')
-    stage('Reading recording')
+    trial = args.mode == 'timing-trial'
+    stage('Reading recording', 2, 3, 1)
     duration = audio_duration(args.source)
     stem = re.sub(r'[/\x00-\x1f:]', '-', args.source.stem)[:110]
     output = output_root() / (stem + ' - ' + datetime.now().strftime('%Y-%m-%d %H-%M-%S-%f'))
@@ -237,7 +242,8 @@ def main():
         if raw_srt.is_file():
             shutil.copy2(raw_srt, output / 'lyrics.srt')
     else:
-        stage('Transcribing (this takes a few minutes)')
+        # transcribe.py reports the share of the recording it has worked through.
+        stage('Transcribing', 3, 70 if trial else 94)
         command = [sys.executable, str(ROOT / 'transcribe.py'), str(args.source.resolve()), str(output)]
         if args.mode == 'timing-trial':
             command.append('--english')
@@ -246,7 +252,8 @@ def main():
     raw_data = data
     timing_status = 'Original word timestamps'
     if args.mode == 'timing-trial':
-        stage('Aligning timing')
+        # timing_refine reports each phrase it has aligned.
+        stage('Aligning timing', 70, 94)
         try:
             from timing_refine import refine
             from copy import deepcopy
@@ -270,7 +277,7 @@ def main():
     if args.mode == 'timing-trial':
         from timing_review import write_review
         write_review(output, args.source, raw_data, data, report)
-    stage('Grouping lyrics')
+    stage('Grouping lyrics', 94 if not trial else 96, 99.9, 2)
     count = write_outputs(output, data, args.lead, duration)
     with (output / 'START HERE.txt').open('a', encoding='utf-8') as notes:
         notes.write('\nPROCESSING MODE\n' + timing_status + '\n')

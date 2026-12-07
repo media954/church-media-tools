@@ -12,6 +12,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import progress
+
 MODES = ('original', 'timing-trial')
 STAMP = '.requirements-sha256'
 
@@ -91,7 +93,8 @@ def prepare(job, req, run, p):
         raise ValueError('Finish the lyrics setup first.')
     args = command(p, req.get('source'), req.get('mode', 'original'), req.get('lead', 0.5))
     p['output'].mkdir(parents=True, exist_ok=True)
-    job.update(stage='Starting', percent=None)
+    # prepare_lyrics.py announces its own phases (VFPHASE) and reports transcription progress.
+    progress.phase(job, 0, 2, 'Starting', expected=2)
     run(job, args, environment(p))
     if not job.get('result'):
         raise RuntimeError('Lyrics finished without a result. Check Details.')
@@ -108,7 +111,7 @@ def environment_works(python):
 
 def setup(job, req, run, p, base_python):
     env = environment(p)
-    job.update(stage='Creating Python environment', percent=None)
+    progress.phase(job, 0, 4, 'Creating Python environment', expected=8)
     p['env'].parent.mkdir(parents=True, exist_ok=True)
     # The venv links to the app's Python, so moving the app or an interrupted
     # setup can leave it broken; rebuild it rather than reuse it.
@@ -116,10 +119,12 @@ def setup(job, req, run, p, base_python):
         shutil.rmtree(p['env'])
     if not p['env'].exists():
         run(job, [str(base_python), '-m', 'venv', str(p['env'])], dict(os.environ))
-    job.update(stage='Installing lyrics packages (several minutes)')
+    # pip can't say how far along it is; a typical install takes two to three minutes.
+    progress.phase(job, 4, 30, 'Installing lyrics packages', expected=150)
     run(job, [str(p['python']), '-m', 'pip', 'install', '--disable-pip-version-check',
               '-r', str(p['requirements'])], env)
-    job.update(stage='Downloading models (about 3.5 GB)')
+    # fetch_models.py reports the bytes it has downloaded (VFFRACTION).
+    progress.phase(job, 30, 99, 'Downloading models (about 3.5 GB)')
     fetch = p['scripts'] / 'fetch_models.py'
     if not fetch.is_file():
         fetch = p['scripts'].parent / 'scripts' / 'fetch_models.py'

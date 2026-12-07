@@ -16,8 +16,9 @@
     window.downloadActive = vf.toolsActive || vf.downloadLocked === true;
   }
 
-  // ui = {message, metrics, progress, percent, elapsed, details, log}
+  // ui = {message, metrics, meter, details, log}
   async function follow(id, ui) {
+    ui.meter.reset();
     show(ui.metrics, true);
     show(ui.details, true);
     let misses = 0;
@@ -34,10 +35,7 @@
       misses = 0;
       if (!s.state) throw new Error('This job is no longer known to the app. Check again.');
       $(ui.message).textContent = s.state === 'running' ? (s.stage || 'Working…') : s.message;
-      if (s.percent == null) $(ui.progress).removeAttribute('value');
-      else $(ui.progress).value = s.percent;
-      $(ui.percent).textContent = s.percent == null ? '' : Math.floor(s.percent) + '%';
-      $(ui.elapsed).textContent = 'Elapsed ' + vf.time(Date.now() / 1000 - s.started, false);
+      ui.meter.update(s);
       $(ui.log).textContent = s.log || '';
       if (s.state === 'running') { await sleep(500); continue; }
       show(ui.metrics, false);
@@ -47,8 +45,8 @@
   }
 
   // ---------- Prepare lyrics ----------
-  const lyricUI = {message: 'lyricMessage', metrics: 'lyricMetrics', progress: 'lyricProgress',
-    percent: 'lyricPercent', elapsed: 'lyricElapsed', details: 'lyricDetails', log: 'lyricLog'};
+  const lyricUI = {message: 'lyricMessage', metrics: 'lyricMetrics', meter: new vf.Meter('lyric'),
+    details: 'lyricDetails', log: 'lyricLog'};
   let lyricState = null, lyricSource = '', lyricJob = null, lyricFile = null;
 
   function lyricControls(disabled) {
@@ -101,6 +99,7 @@
       items.push(empty);
     }
     $('lyricRecent').replaceChildren(...items);
+    if (vf.currentPage() === 'lyrics' && vf.dockPane.lyrics === 'recent') vf.pagers.lyrics.render();
   }
 
   async function refreshLyrics() {
@@ -202,8 +201,8 @@
   };
 
   // ---------- Updates ----------
-  const updateUI = {message: 'updateMessage', metrics: 'updateMetrics', progress: 'updateProgress',
-    percent: 'updatePercent', elapsed: 'updateElapsed', details: 'updateDetails', log: 'updateLog'};
+  const updateUI = {message: 'updateMessage', metrics: 'updateMetrics', meter: new vf.Meter('update'),
+    details: 'updateDetails', log: 'updateLog'};
   let updateJob = null, readyJob = null, checking = false;
   const build = initial.build || {};
 
