@@ -130,7 +130,10 @@ class Handler(BaseHTTPRequestHandler):
         if p.path == '/preferences':
             return self.reply(PREFERENCES)
         if p.path == '/history':
-            return self.reply(HISTORY)
+            # The oldest pretend file shows how History looks when a file was moved away.
+            return self.reply([dict(r, missing=(i == len(HISTORY) - 1)) for i, r in enumerate(HISTORY)])
+        if p.path == '/active':
+            return self.reply({})
         if p.path == '/lyrics/status':
             recent = [{'file': r['file'], 'title': r['title']} for r in HISTORY]
             if lyrics_ready:
@@ -147,7 +150,7 @@ class Handler(BaseHTTPRequestHandler):
         req = json.loads(self.rfile.read(size) or b'{}')
         path = self.path
         if path == '/preferences':
-            PREFERENCES.update({k: v for k, v in req.items() if k in ('kind', 'destination', 'appearance')})
+            PREFERENCES.update({k: v for k, v in req.items() if k in ('kind', 'destination')})
             return self.reply(PREFERENCES)
         if path == '/frame':
             return self.reply({'image': frame(float(req.get('time', 0))), 'time': req.get('time', 0)})
@@ -187,7 +190,7 @@ class Handler(BaseHTTPRequestHandler):
                 if req.get('job') in JOBS:
                     JOBS[req['job']]['cancelled'] = True
             return self.reply({'ok': True})
-        if path in ('/folder', '/lyrics/scripts', '/update/restart'):
+        if path in ('/folder', '/open-folder', '/lyrics/scripts', '/update/restart'):
             return self.reply({'ok': True})
         self.reply({'error': 'Unknown request'}, 400)
 

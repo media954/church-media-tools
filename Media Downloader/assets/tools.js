@@ -17,37 +17,26 @@
   }
 
   // ui = {message, metrics, meter, details, log}
+  // Uses the shared tracker: a lost status check shows "Reconnecting" and keeps the job, its
+  // progress and its Cancel button; only the server saying the job ended stops it.
   async function follow(id, ui) {
     ui.meter.reset();
     show(ui.metrics, true);
     show(ui.details, true);
-    let misses = 0;
-    while (true) {
-      let s;
-      try {
-        s = await vf.api('/job?id=' + id);
-      } catch (error) {
-        // A missed poll doesn't mean the job failed; it keeps running on the server.
-        if (++misses > 10) throw new Error('Lost contact with the app’s background service. ' + error.message);
-        await sleep(1000);
-        continue;
-      }
-      misses = 0;
-      if (!s.state) throw new Error('This job is no longer known to the app. Check again.');
+    const s = await vf.track(id, s => {
       $(ui.message).textContent = s.state === 'running' ? (s.stage || 'Working…') : s.message;
       ui.meter.update(s);
       $(ui.log).textContent = s.log || '';
-      if (s.state === 'running') { await sleep(500); continue; }
-      show(ui.metrics, false);
-      if (s.state === 'error') throw new Error(s.message);
-      return s.state === 'cancelled' ? null : s;
-    }
+    }, ms => { $(ui.message).textContent = vf.reconnecting(ms); }, 500);
+    show(ui.metrics, false);
+    if (s.state === 'error') throw new Error(s.message);
+    return s.state === 'cancelled' ? null : s;
   }
 
   // ---------- Prepare lyrics ----------
   const lyricUI = {message: 'lyricMessage', metrics: 'lyricMetrics', meter: new vf.Meter('lyric'),
     details: 'lyricDetails', log: 'lyricLog'};
-  let lyricState = null, lyricSource = '', lyricJob = null, lyricFile = null;
+  let lyricState = null, lyricSource = '', lyricJob = null, lyricFile = null, lyricFolder = null, lastOutcome = null;
 
   function lyricControls(disabled) {
     for (const id of ['chooseRecording', 'lyricMode', 'lyricLead']) $(id).disabled = disabled;
@@ -57,7 +46,7 @@
   function renderLyricButton() {
     const state = lyricState?.state;
     const label = {ready: 'Prepare lyrics', 'needs-setup': 'Set up lyrics',
-      'needs-update': 'Update lyrics setup'}[state] || 'Prepare lyrics';
+      'needs-update': 'Update lyrics setup', 'needs-repair': 'Repair lyrics setup'}[state] || 'Prepare lyrics';
     $('lyricStart').textContent = label;
     $('lyricStart').disabled = !!lyricJob || !state || state === 'unsupported' ||
       (state === 'ready' && !lyricSource);
@@ -68,7 +57,9 @@
     lyricSource = path;
     $('lyricSource').value = path.split('/').filter(Boolean).pop() || path;
     $('lyricSource').title = path;
+    lastOutcome = null;
     show('lyricFinder', false);
+    show('lyricFolder', false);
     if (lyricState?.state === 'ready') {
       $('lyricHeadline').textContent = 'Ready to prepare lyrics';
       $('lyricMessage').textContent = '';
@@ -107,11 +98,16 @@
     try {
       lyricState = await vf.api('/lyrics/status');
       renderRecent(lyricState.recent);
-      if (lyricState.state === 'ready') {
+      $('lyricSetupNote').textContent = lyricState.details || '';
+      if (lastOutcome) {
+        $('lyricHeadline').textContent = lastOutcome.headline;
+        $('lyricMessage').textContent = lastOutcome.message;
+      } else if (lyricState.state === 'ready') {
         $('lyricHeadline').textContent = lyricSource ? 'Ready to prepare lyrics' : 'Choose a recording to begin';
         $('lyricMessage').textContent = '';
       } else {
-        $('lyricHeadline').textContent = lyricState.state === 'unsupported' ? 'Not available on this Mac' : 'One-time setup needed';
+        $('lyricHeadline').textContent = {unsupported: 'Not available on this Mac', 'needs-repair': 'The lyrics setup needs a repair',
+          'needs-update': 'The lyrics setup needs an update'}[lyricState.state] || 'One-time setup needed';
         $('lyricMessage').textContent = lyricState.message +
           (lyricState.state === 'unsupported' ? '' : ' Keep the app open until it finishes.');
       }
@@ -144,15 +140,27 @@
       $('lyricLead').removeAttribute('aria-invalid');
       request = {source: lyricSource, mode: $('lyricMode').value, lead};
     }
+    let response;
+    try {
+      response = await vf.api(setup ? '/lyrics/setup' : '/lyrics', request);
+    } catch (error) {
+      $('lyricMessage').textContent = error.message;
+      return;
+    }
+    await runLyrics(response.job, setup);
+  };
+
+  // Follows a lyrics or setup job to the end; also used to pick one up again after a reload.
+  async function runLyrics(id, setup) {
     show('lyricFinder', false);
+    show('lyricFolder', false);
     $('lyricLog').textContent = '';
     $('lyricHeadline').textContent = setup ? 'Setting up lyrics' : 'Preparing lyrics';
     $('lyricMessage').textContent = 'Starting…';
     lyricControls(true);
     setActive(true);
     try {
-      const response = await vf.api(setup ? '/lyrics/setup' : '/lyrics', request);
-      lyricJob = response.job;
+      lyricJob = id;
       renderLyricButton();
       show('lyricCancel', true);
       const result = await follow(lyricJob, lyricUI);
@@ -165,7 +173,9 @@
         lyricFile = result.file;
         $('lyricHeadline').textContent = `Ready: ${result.result?.screens ?? ''} lyric screens`;
         $('lyricMessage').textContent = 'Import “IMPORT - Grouped Lyrics.srt” into After Effects. Review wording and timing first.';
+        lyricFolder = result.result?.folder || null;
         show('lyricFinder', !!lyricFile);
+        show('lyricFolder', !!lyricFolder);
       }
     } catch (error) {
       $('lyricHeadline').textContent = setup ? 'Setup stopped' : 'Lyrics stopped';
@@ -177,12 +187,11 @@
       lyricControls(false);
       setActive(false);
       // Refresh the setup state and recent list, but keep this run's outcome on screen.
-      const message = $('lyricMessage').textContent, headline = $('lyricHeadline').textContent;
+      // It stays visible when you switch tabs and come back, until you choose another recording.
+      lastOutcome = {headline: $('lyricHeadline').textContent, message: $('lyricMessage').textContent};
       await refreshLyrics();
-      $('lyricHeadline').textContent = headline;
-      $('lyricMessage').textContent = message;
     }
-  };
+  }
 
   $('lyricCancel').onclick = async () => {
     if (!lyricJob) return;
@@ -192,6 +201,7 @@
     finally { $('lyricCancel').disabled = false; }
   };
   $('lyricFinder').onclick = () => vf.reveal(lyricFile).catch(error => { $('lyricMessage').textContent = error.message; });
+  $('lyricFolder').onclick = () => vf.api('/open-folder', {folder: lyricFolder}).catch(error => { $('lyricMessage').textContent = error.message; });
   $('aeScripts').onclick = () => vf.api('/lyrics/scripts', {}).catch(error => { $('lyricMessage').textContent = error.message; });
 
   // A finished download can go straight into lyric preparation.
@@ -212,7 +222,12 @@
     return build.commit ? `Version ${build.commit}${date ? ' · built ' + date : ''}` : 'Version unknown';
   }
   $('versionLine').textContent = versionText();
-  $('updateCurrent').textContent = 'You have: ' + versionText() + '.';
+  let lastChecked = 0;
+  function showChecked() {
+    $('updateCurrent').textContent = lastChecked
+      ? 'Last checked ' + new Date(lastChecked).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) + '.'
+      : '';
+  }
 
   async function checkUpdates() {
     if (checking || updateJob || readyJob) return;
@@ -247,6 +262,8 @@
       $('updateDetail').textContent = error.message;
     } finally {
       checking = false;
+      lastChecked = Date.now();
+      showChecked();
       $('updateCheck').disabled = false;
     }
   }
@@ -254,13 +271,26 @@
   $('updateCheck').onclick = checkUpdates;
   $('updateNow').onclick = async () => {
     if (updateJob) return;
+    let id;
+    try {
+      id = (await vf.api('/update', {})).job;
+    } catch (error) {
+      $('updateMessage').textContent = error.message;
+      return;
+    }
+    await runUpdate(id);
+  };
+
+  // Follows an update to the end; also used to pick one up again after a reload.
+  async function runUpdate(id) {
     show('updateNow', false);
     $('updateCheck').disabled = true;
     $('updateLog').textContent = '';
     $('updateMessage').textContent = 'Starting…';
+    $('updateHeadline').textContent = 'Updating Media Tools';
     setActive(true);
     try {
-      updateJob = (await vf.api('/update', {})).job;
+      updateJob = id;
       show('updateCancel', true);
       const result = await follow(updateJob, updateUI);
       if (!result) {
@@ -283,7 +313,7 @@
       $('updateCheck').disabled = !!readyJob;
       setActive(false);
     }
-  };
+  }
   $('updateCancel').onclick = async () => {
     if (!updateJob) return;
     try { await vf.api('/cancel', {job: updateJob}); }
@@ -313,6 +343,16 @@
   $('updatesNav').onclick = () => vf.tab('updates');
   vf.onTab = name => {
     if (name === 'lyrics') refreshLyrics();
-    if (name === 'updates') checkUpdates();
+    // Settings checks GitHub on the first visit, then only when asked or after 15 minutes.
+    if (name === 'updates' && Date.now() - lastChecked > 15 * 60 * 1000) checkUpdates();
+  };
+  // A lyrics, setup or update job was running when the page reloaded: follow it again.
+  vf.onActive = active => {
+    if (active.kind === 'update') { vf.tab('updates'); lastChecked = Date.now(); runUpdate(active.job); }
+    else if (active.kind === 'lyrics' || active.kind === 'lyrics-setup') {
+      vf.tab('lyrics');
+      if (active.request?.source) setSource(active.request.source);
+      runLyrics(active.job, active.kind === 'lyrics-setup');
+    }
   };
 })();

@@ -40,13 +40,42 @@ def requirements_hash(p):
     return hashlib.sha256(Path(p['requirements']).read_bytes()).hexdigest()
 
 
+# Every file the lyric scripts load (the same list scripts/fetch_models.py downloads).
+MODEL_FILES = {
+    'whisper-large-v3': ('config.json', 'weights.npz'),
+    'wav2vec2-base-960h': ('config.json', 'model.safetensors', 'vocab.json',
+                           'preprocessor_config.json', 'tokenizer_config.json',
+                           'special_tokens_map.json'),
+}
+
+
+def missing_parts(p):
+    """What a finished setup should have but doesn't, in words for the Lyrics page."""
+    missing = []
+    # The venv's python links to the app's Python; is_file() is False when that link broke
+    # (for example after the app was moved or replaced).
+    if not p['python'].is_file():
+        missing.append('the Python environment')
+    for folder, names in MODEL_FILES.items():
+        gone = [n for n in names if not (p['models'] / folder / n).is_file()]
+        if gone:
+            missing.append(f'{folder} ({", ".join(gone)})')
+    return missing
+
+
 def status(p, machine):
     if machine != 'arm64':
         return {'state': 'unsupported',
                 'message': 'Prepare Lyrics needs an Apple silicon Mac.'}
-    if not p['python'].is_file() or not (p['models'] / 'whisper-large-v3' / 'weights.npz').is_file():
+    missing = missing_parts(p)
+    started = p['env'].exists() or p['models'].exists()
+    if missing and not started:
         return {'state': 'needs-setup',
                 'message': 'Lyrics need a one-time setup (about 4 GB download).'}
+    if missing:
+        return {'state': 'needs-repair',
+                'message': 'Part of the lyrics setup is missing. Repair downloads only what is missing.',
+                'details': 'Missing: ' + '; '.join(missing) + '.'}
     stamp = p['env'] / STAMP
     if not stamp.exists() and not p.get('bundled'):
         # A checkout set up by Setup Tools.command has no stamp; trust it as before.

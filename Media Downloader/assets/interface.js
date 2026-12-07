@@ -32,18 +32,19 @@ function fail(error) {
 const TABS = ['download', 'lyrics', 'history', 'updates'];
 // The bottom panel belongs to the Download and Lyrics pages. Each keeps its own choice of
 // Settings or Recent.
-const DOCK_PAGES = { download: 'Export', lyrics: 'Lyrics' };
+const DOCK_PAGES = { download: ['Export', 'Recent'], lyrics: ['Options', 'Recent recordings'] };
 const dockPane = { download: 'recent', lyrics: 'settings' };
 let page = 'download';
 function renderDock() {
   show('dock', page in DOCK_PAGES);
   if (!(page in DOCK_PAGES)) return;
-  $('settingsPaneTab').textContent = DOCK_PAGES[page];
+  [$('settingsPaneTab').textContent, $('recentPaneTab').textContent] = DOCK_PAGES[page];
   const pane = dockPane[page];
   for (const button of document.querySelectorAll('[data-pane]')) {
     const selected = button.dataset.pane === pane;
     button.classList.toggle('active', selected);
     button.setAttribute('aria-selected', String(selected));
+    button.tabIndex = selected ? 0 : -1;
   }
   for (const body of document.querySelectorAll('[data-pane-body]')) body.classList.toggle('hidden', body.dataset.paneBody !== page+'-'+pane);
   if (pane === 'recent') pagers[page].render();
@@ -54,6 +55,18 @@ function setPane(name, forPage = page) {
   renderDock();
 }
 for (const button of document.querySelectorAll('[data-pane]')) button.onclick = () => setPane(button.dataset.pane);
+// Panel tabs follow the usual keyboard pattern: arrows, Home and End move and select.
+document.querySelector('.dock-tabs').addEventListener('keydown', event => {
+  const tabs = Array.from(document.querySelectorAll('[data-pane]'));
+  const at = tabs.indexOf(document.activeElement);
+  if (at < 0) return;
+  const to = {ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1}[event.key];
+  if (to === undefined) return;
+  event.preventDefault();
+  const next = tabs[(to + tabs.length) % tabs.length];
+  setPane(next.dataset.pane);
+  next.focus();
+});
 $('pagePrev').onclick = () => pagers[page]?.turn(-1);
 $('pageNext').onclick = () => pagers[page]?.turn(1);
 function tab(name) {
@@ -246,7 +259,12 @@ function seek(t) {
   frameWanted = { url: info.url, time: current, serial: ++frameSerial };
   $('frameStatus').textContent = 'Fetching still frame · '+time(current);
   clearTimeout(frameTimer);
-  frameTimer = setTimeout(fetchFrame, 160);
+  frameTimer = setTimeout(() => {
+    // A frame still loading for an older position is no longer wanted: drop it and ask
+    // for the new one (the server stops the old work when the newer request arrives).
+    if (frameRequest) frameRequest.abort();
+    else fetchFrame();
+  }, 160);
 }
 async function fetchFrame() {
   if (frameRequest || !frameWanted) return;
@@ -422,29 +440,51 @@ function lock(on) {
   $('download').disabled = on || !info;
   show('cancel',on && !!job);
 }
+// One tracker for every job (download, lyrics, setup, update). A failed status check means the
+// page lost contact for a moment, not that the job stopped: the job keeps its ID, its last known
+// progress and its Cancel button while the tracker reconnects. Only the server saying the job has
+// ended (or no longer exists) ends tracking.
+async function track(id, onState, onLost, every = 400) {
+  let lostSince = null;
+  while (true) {
+    let state;
+    try {
+      state = await api('/job?id='+encodeURIComponent(id));
+    } catch (error) {
+      lostSince ??= Date.now();
+      onLost?.(Date.now() - lostSince);
+      await new Promise(resolve => setTimeout(resolve, Math.min(3000, 500 + (Date.now() - lostSince) / 4)));
+      continue;
+    }
+    lostSince = null;
+    if (!state.state) throw new Error('The app no longer knows about this job; it may have been restarted. Check your folder or History.');
+    onState(state);
+    if (state.state !== 'running') return state;
+    await new Promise(resolve => setTimeout(resolve, every));
+  }
+}
+function reconnecting(ms) {
+  return 'Reconnecting to the app’s background service…' +
+    (ms > 20000 ? ' If this doesn’t clear, quit and reopen Media Tools; your job may still finish.' : '');
+}
 async function watch(id, operation) {
   job = id;
   show('cancel',true);
-  let first = true;
-  while (true) {
-    if (!first) await new Promise(resolve => setTimeout(resolve,operation === 'inspect' ? 220 : 350));
-    first = false;
-    const state = await api('/job?id='+id);
+  const state = await track(id, state => {
     $('message').textContent = state.state === 'running' ? state.stage : state.message;
     jobMeter.update(state);
     $('log').textContent = state.log || '';
     if (Number.isFinite(state.transfer_ms)) metrics.transferMs = state.transfer_ms + (metrics.downloadRequestMs || 0);
     if (Number.isFinite(state.inspection_ms)) metrics.inspectionMs = state.inspection_ms;
     updateTiming();
-    if (state.state === 'running') continue;
-    if (state.file) {
-      lastFile = state.file;
-      show('finder',true);
-      refreshHistory();
-    }
-    if (state.state === 'error') throw new Error(state.message);
-    return state.state === 'cancelled' ? null : state.result;
+  }, ms => { $('message').textContent = reconnecting(ms); }, operation === 'inspect' ? 220 : 350);
+  if (state.file) {
+    lastFile = state.file;
+    show('finder',true);
+    refreshHistory();
   }
+  if (state.state === 'error') throw new Error(state.message);
+  return state.state === 'cancelled' ? null : state.result;
 }
 function finishJob() {
   job = null;
@@ -534,7 +574,7 @@ $('download').onclick = async () => {
     const response = await api('/download',request);
     metrics.downloadRequestMs = Math.round(performance.now()-pressed);
     const result = await watch(response.job,'download');
-    if (result?.warnings?.length) $('message').textContent = 'Saved. '+result.warnings.join(' ');
+    if (result?.warnings?.length) $('message').textContent = 'Saved with warnings: '+result.warnings.join(' ');
     if (result && lastFile) window.vf.onDownloaded?.(lastFile);
   } catch (error) {
     fail(error);
@@ -603,7 +643,15 @@ function renderHistory() {
     again.onclick = () => reloadRecord(record);
     const finder = document.createElement('button');
     finder.textContent = 'Show in Finder';
-    finder.onclick = () => reveal(record.file).catch(error => { tab('download'); fail(error); });
+    // Problems are explained on the row itself; History stays open.
+    const note = document.createElement('small');
+    note.className = 'row-note';
+    if (record.missing) {
+      note.textContent = 'This file has been moved or deleted.';
+      finder.disabled = true;
+    }
+    finder.onclick = () => reveal(record.file).catch(error => { note.textContent = error.message; });
+    text.append(note);
     row.append(text,again,finder);
     $('historyList').append(row);
   });
@@ -611,9 +659,36 @@ function renderHistory() {
 }
 async function refreshHistory() {
   try { historyRows = await api('/history'); renderHistory(); }
-  catch { $('historyList').textContent = 'Could not read download history.'; }
+  catch (error) { $('historyList').textContent = error.message || 'Could not read download history.'; }
 }
-Object.assign(window.vf, { api, show, tab, time, reveal, refreshHistory, Meter, pagers, dockPane, currentPage: () => page });
+// After the page reloads (or the web view restarts) while a job runs, pick that job up again.
+async function reattachDownload(active) {
+  if (busy || pending) return;
+  busy = true;
+  tab('download');
+  show('emptyState', false);
+  show('jobFooter', true);
+  show('jobMetrics', true);
+  jobMeter.reset();
+  $('exportSummary').textContent = active.request?.title || 'Download in progress';
+  lock(true);
+  try {
+    const result = await watch(active.job, 'download');
+    if (result?.warnings?.length) $('message').textContent = 'Saved with warnings: ' + result.warnings.join(' ');
+  } catch (error) {
+    fail(error);
+  } finally {
+    finishJob();
+    if (!info) show('emptyState', true);
+  }
+}
+addEventListener('DOMContentLoaded', async () => {
+  let active = {};
+  try { active = await api('/active'); } catch { return; }
+  if (active.kind === 'download') reattachDownload(active);
+  else if (active.job) window.vf.onActive?.(active);
+});
+Object.assign(window.vf, { api, show, tab, time, reveal, refreshHistory, Meter, pagers, dockPane, track, reconnecting, currentPage: () => page });
 const initialState = JSON.parse($('initialState').textContent);
 const saved = initialState.preferences;
 if (Array.from($('kind').options).some(option => option.value === saved.kind)) $('kind').value = saved.kind;

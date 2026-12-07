@@ -143,7 +143,9 @@ work={q(work)}
 for i in {{1..75}}; do kill -0 {int(pid)} 2>/dev/null || break; sleep 0.2; done
 # The user chose to keep the app open: change nothing. Restart can be pressed again.
 kill -0 {int(pid)} 2>/dev/null && exit 0
-rm -rf -- "$backup"
+# The last update's backup is kept until this one is safely in place.
+rm -rf -- "$backup.old"
+if [[ -e "$backup" ]]; then mv -- "$backup" "$backup.old" || exit 1; fi
 mkdir -p -- "$backup"
 if ! error=$(mv -- "$old" "$backup/" 2>&1); then
   print -r -- "Could not move the current app: $error" > {failed}
@@ -151,10 +153,14 @@ if ! error=$(mv -- "$old" "$backup/" 2>&1); then
   exit 1
 fi
 if error=$(mv -- "$new" "$old" 2>&1); then
-  rm -rf -- "$work"
+  rm -rf -- "$work" "$backup.old"
 else
   rm -rf -- "$old"
-  mv -- "$backup/"{name} "$old"
+  if ! undo=$(mv -- "$backup/"{name} "$old" 2>&1); then
+    print -r -- "Could not put the new app in place: $error. Putting the previous version back also failed: $undo. It is in $backup." > {failed}
+    open -- "$backup"
+    exit 1
+  fi
   print -r -- "Could not put the new app in place: $error" > {failed}
 fi
 open -- "$old"
@@ -201,8 +207,12 @@ def update(job, req, run, root, storage):
 
 def build_update(job, run, bundle, target, work):
     updates = work.parent
+    # Missing build tools are found before the download, not after it.
+    progress.phase(job, 3, 4, 'Checking build tools', expected=2)
+    if subprocess.run(['xcrun', '--find', 'swiftc'], capture_output=True).returncode:
+        raise RuntimeError(TOOLS_MESSAGE)
     # GitHub doesn't always say how big the archive is; then the time estimate stands in.
-    progress.phase(job, 3, 20, 'Downloading update', expected=8)
+    progress.phase(job, 4, 20, 'Downloading update', expected=8)
     archive = work / 'source.zip'
     download(job, ARCHIVE_URL.format(sha=target['sha']), archive)
     progress.phase(job, 20, 24, 'Unpacking', expected=2)
@@ -210,12 +220,9 @@ def build_update(job, run, bundle, target, work):
     builder = source / 'Media Downloader' / 'build_app.py'
     if not builder.is_file():
         raise RuntimeError('The downloaded version has no build script.')
-    progress.phase(job, 24, 26, 'Checking build tools', expected=2)
-    if subprocess.run(['xcrun', '--find', 'swiftc'], capture_output=True).returncode:
-        raise RuntimeError(TOOLS_MESSAGE)
     new_app = work / bundle.name
     # The build can't report its own progress; it usually takes about a minute.
-    progress.phase(job, 26, 94, 'Building the new app', expected=60)
+    progress.phase(job, 24, 94, 'Building the new app', expected=60)
     run(job, [sys.executable, str(builder), '--output', str(new_app), '--runtime-from', str(bundle),
               '--deps-from', str(bundle), '--commit', target['sha']], dict(os.environ))
     progress.phase(job, 94, 99.9, 'Checking the new app', expected=4)

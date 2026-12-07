@@ -61,6 +61,7 @@
                 <button id="zoom" class="ghost">Zoom to selection</button>
                 <button id="resetZoom" class="ghost">Show full video</button>
                 <button id="play" class="ghost"><img src="/assets/play.png" alt="">Play selection</button>
+                <label id="loopOption" class="check loop"><input type="checkbox" id="loop"> Loop</label>
               </div>
             </div>
             <div class="rail" id="rail">
@@ -108,17 +109,19 @@
       </div>
       <div class="card">
         <div class="field"><label for="lyricSource">Recording</label><div class="destination"><input id="lyricSource" readonly placeholder="No recording chosen"><button id="chooseRecording">Choose file…</button></div></div>
-        <p class="muted hint">Or pick one of your downloads under Recent in the panel below.</p>
+        <p class="muted hint">Or pick one of your downloads under Recent recordings in the panel below.</p>
       </div>
       <footer class="job-footer card">
         <div class="job-controls">
           <div class="job-status">
             <b id="lyricHeadline"></b>
             <div id="lyricMessage" role="status"></div>
+            <small id="lyricSetupNote" class="muted"></small>
             <div id="lyricMetrics" class="meter hidden"><progress id="lyricProgress" max="100" aria-label="Lyrics progress"></progress><div class="metrics"><b id="lyricPercent"></b><span id="lyricElapsed"></span><span id="lyricEta"></span></div></div>
           </div>
           <div class="job-actions">
-            <button id="lyricFinder" class="hidden">Show in Finder</button>
+            <button id="lyricFinder" class="hidden">Reveal grouped SRT</button>
+            <button id="lyricFolder" class="hidden">Show output folder</button>
             <button id="lyricCancel" class="hidden">Cancel</button>
             <button id="lyricStart" class="primary" disabled>Prepare lyrics</button>
           </div>
@@ -147,7 +150,7 @@
             <div id="updateMetrics" class="meter hidden"><progress id="updateProgress" max="100" aria-label="Update progress"></progress><div class="metrics"><b id="updatePercent"></b><span id="updateElapsed"></span><span id="updateEta"></span></div></div>
           </div>
           <div class="job-actions">
-            <button id="updateCheck">Check again</button>
+            <button id="updateCheck">Check for updates</button>
             <button id="updateCancel" class="hidden">Cancel</button>
             <button id="updateNow" class="primary hidden">Update now</button>
             <button id="updateRestart" class="primary hidden">Restart to finish updating</button>
@@ -168,12 +171,12 @@
     <header class="dock-head">
       <div class="dock-tabs" role="tablist">
         <button id="settingsPaneTab" data-pane="settings" role="tab" class="active" aria-selected="true">Export</button>
-        <button data-pane="recent" role="tab" aria-selected="false">Recent</button>
+        <button id="recentPaneTab" data-pane="recent" role="tab" aria-selected="false" tabindex="-1">Recent</button>
       </div>
       <div id="pager" class="pager hidden">
         <span id="pageLabel" class="muted"></span>
-        <button id="pagePrev" class="ghost" aria-label="Newer">‹</button>
-        <button id="pageNext" class="ghost" aria-label="Older">›</button>
+        <button id="pagePrev" class="ghost" aria-label="Previous page of recent items" title="Newer">‹</button>
+        <button id="pageNext" class="ghost" aria-label="Next page of recent items" title="Older">›</button>
       </div>
     </header>
 
@@ -188,8 +191,7 @@
       <div class="with-note"><select id="quality"></select><span id="qualityNote" class="note-dot" role="note"></span></div>
       <div class="checks">
         <label id="preciseOption" class="check"><input type="checkbox" id="precise" checked> Precise cut</label>
-        <label id="loopOption" class="check"><input type="checkbox" id="loop"> Loop playback</label>
-      </div>
+     </div>
       <label for="destination">Save to</label>
       <div class="destination"><input id="destination" readonly value="Downloads"><button id="chooseFolder">Change…</button></div>
       <label for="subtitle">Captions</label>

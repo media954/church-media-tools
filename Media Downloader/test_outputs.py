@@ -65,22 +65,6 @@ class OutputTests(unittest.TestCase):
   result=self.download(self.request())
   self.assertEqual(Path(result['file']).parent,self.dir.resolve())
   with self.assertRaises(ValueError):server.save_preferences({'destination':str(self.dir/'missing')})
- def test_appearance_preferences(self):
-  theme={'glass':100,'tintAmount':40,'tint':'#aabbcc','accent':'#000000','buttons':'glass'}
-  server.save_preferences({'kind':'mov','appearance':theme})
-  server.save_preferences({'destination':str(self.dir)})
-  self.assertEqual(server.preferences()['appearance'],theme)
-  for bad in [{'glass':float('nan')},{'tint':'red'},{'buttons':'other'},{'glass':101}]:
-   with self.assertRaises(ValueError):server.save_preferences({'appearance':bad})
-  self.assertEqual(server.preferences()['appearance'],theme)
- def test_editor_roundtrip(self):
-  theme={'theme':'editor','background':'#101010','backgroundEnd':'#ffffff','panel':'#202020','panelEnd':'#000000','brightness':140,'backgroundGradient':True,'panelGradient':False,'panelStrength':70,'angle':120,'edge':30,'timeline':'#22aaff','panelFinish':'shine','tabFinish':'flat','shine':70}
-  server.save_preferences({'appearance':theme})
-  saved=server.preferences()['appearance']
-  for key,value in theme.items():self.assertEqual(saved[key],value)
-  for bad in [{'brightness':201},{'background':'bad'},{'panelGradient':'yes'},{'timeline':'oops'},{'panelFinish':'bad'},{'shine':101}]:
-   with self.assertRaises(ValueError):server.save_preferences({'appearance':dict(theme,**bad)})
-  self.assertEqual(server.preferences()['appearance'],saved)
  def test_silent_frame(self):
   import time
   url='https://youtube.com/watch?v=fixture'

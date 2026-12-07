@@ -17,21 +17,30 @@ class LyricsTests(unittest.TestCase):
   self.assertEqual(d['scripts'],scripts);self.assertEqual(d['env'],scripts/'.venv');self.assertEqual(d['models'],scripts/'models')
   self.assertEqual(d['output'],scripts/'Transcripts');self.assertEqual(d['bin'],scripts/'.venv'/'bin')
   self.assertEqual(d['requirements'],scripts/'requirements.txt')
+ def install(self,p):
+  p['python'].parent.mkdir(parents=True,exist_ok=True);p['python'].write_text('')
+  for folder,names in lyrics.MODEL_FILES.items():
+   (p['models']/folder).mkdir(parents=True,exist_ok=True)
+   for name in names:(p['models']/folder/name).write_text('')
  def test_status_states(self):
   p=self.bundled()
   self.assertEqual(lyrics.status(p,'x86_64')['state'],'unsupported')
   self.assertEqual(lyrics.status(p,'arm64')['state'],'needs-setup')
-  p['python'].parent.mkdir(parents=True);p['python'].write_text('')
-  weights=p['models']/'whisper-large-v3'/'weights.npz';weights.parent.mkdir(parents=True);weights.write_text('')
+  self.install(p)
   p['requirements'].parent.mkdir(parents=True);p['requirements'].write_bytes(b'mlx-whisper==1\n')
   (p['env']/'.requirements-sha256').write_text('stale')
   self.assertEqual(lyrics.status(p,'arm64')['state'],'needs-update')
   (p['env']/'.requirements-sha256').write_text(hashlib.sha256(b'mlx-whisper==1\n').hexdigest())
   self.assertEqual(lyrics.status(p,'arm64')['state'],'ready')
+ def test_missing_pieces_need_repair(self):
+  p=self.bundled();self.install(p)
+  (p['models']/'wav2vec2-base-960h'/'vocab.json').unlink();p['python'].unlink()
+  state=lyrics.status(p,'arm64')
+  self.assertEqual(state['state'],'needs-repair')
+  self.assertIn('Python environment',state['details']);self.assertIn('vocab.json',state['details'])
  def test_dev_checkout_without_stamp_is_ready(self):
   p=lyrics.paths(self.base/'repo'/'Media Downloader',self.base/'storage',self.base/'Downloads',False)
-  p['python'].parent.mkdir(parents=True);p['python'].write_text('')
-  weights=p['models']/'whisper-large-v3'/'weights.npz';weights.parent.mkdir(parents=True);weights.write_text('')
+  self.install(p)
   p['requirements'].write_bytes(b'x\n')
   self.assertEqual(lyrics.status(p,'arm64')['state'],'ready')
  def test_setup_rebuilds_broken_environment(self):

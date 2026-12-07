@@ -60,6 +60,12 @@ class UpdaterTests(unittest.TestCase):
   script=updater.swap_script(1,PurePosixPath('/A/Media Tools.app'),PurePosixPath('/tmp/u/Media Tools.app'),PurePosixPath('/tmp/b'))
   rollback=script.index('else');self.assertLess(script.index('rm -rf -- "$old"',rollback),script.index('mv -- "$backup/"',rollback))
   self.assertIn('swap-failed.txt',script)
+ def test_swap_script_keeps_previous_backup_until_success(self):
+  script=updater.swap_script(1,PurePosixPath('/A/Media Tools.app'),PurePosixPath('/tmp/u/Media Tools.app'),PurePosixPath('/tmp/b'))
+  self.assertNotIn('rm -rf -- "$backup"\n',script)
+  aside=script.index('mv -- "$backup" "$backup.old"');placed=script.index('mv -- "$new" "$old"')
+  self.assertLess(aside,placed);self.assertGreater(script.index('rm -rf -- "$work" "$backup.old"'),placed)
+  self.assertIn('if ! undo=$(mv -- "$backup/"',script)
  def test_check_reports_last_swap_failure_once(self):
   root=self.tool('a'*40);storage=self.base/'storage';(storage/'updates').mkdir(parents=True)
   (storage/'updates'/'swap-failed.txt').write_text('mv: Permission denied')

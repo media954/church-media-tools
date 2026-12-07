@@ -10,6 +10,7 @@ TOKEN=secrets.token_urlsafe(32)
 JOBS={}; LOCK=threading.RLock()
 PREVIEW_SOURCES = {}
 FRAME_CACHE = {}
+FRAME_LATEST = {}
 INSPECTION_CACHE = {}
 INSPECTION_TTL = 300
 FRAME_LOCK = threading.Lock()
@@ -17,11 +18,9 @@ FRAME_WORKERS = threading.BoundedSemaphore(2)
 ASSET_TYPES = {
     'interface.js': 'text/javascript; charset=utf-8',
     'tools.js': 'text/javascript; charset=utf-8',
-    'lyrics.svg': 'image/svg+xml',
-    'update.svg': 'image/svg+xml',
     'interface.css': 'text/css; charset=utf-8',
     'DM-Sans.ttf': 'font/ttf',
-    **dict.fromkeys(('victory-faith-white.png','compose.png','history.png','appearance.png','sidebar.png','link.png','play.png'), 'image/png'),
+    **dict.fromkeys(('victory-faith-white.png','link.png','play.png'), 'image/png'),
 }
 OUTPUT=Path(os.environ.get('VF_OUTPUT',str(Path.home()/'Downloads')))
 STORAGE=Path(os.environ.get('VF_STORAGE',str(Path.home()/'Library'/'Application Support'/'Victory Faith Media Downloader')))
@@ -61,40 +60,7 @@ def save_preferences(req):
             if not path.is_absolute() or not path.is_dir(): raise ValueError('Choose an existing folder.')
             if not os.access(path,os.W_OK): raise ValueError('That folder is not writable.')
             data['destination']=str(path.resolve())
-        if 'appearance' in req:
-            appearance=req['appearance']
-            if not isinstance(appearance,dict): raise ValueError('Invalid appearance settings.')
-            clean={}
-            for key in ('glass','tintAmount'):
-                value=appearance.get(key,65 if key=='glass' else 25)
-                if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or not 0<=value<=100: raise ValueError('Invalid appearance level.')
-                clean[key]=value
-            for key,default in [('tint','#9abce0'),('accent','#007aff')]:
-                value=appearance.get(key,default)
-                if not isinstance(value,str) or not re.fullmatch(r'#[0-9a-fA-F]{6}',value): raise ValueError('Invalid appearance colour.')
-                clean[key]=value
-            if appearance.get('buttons','solid') not in ('solid','glass'): raise ValueError('Invalid button style.')
-            clean['buttons']=appearance.get('buttons','solid')
-            if appearance.get('theme')=='smoke': clean['theme']='smoke'
-            if appearance.get('theme')=='editor':
-                clean['theme']='editor'
-                for key,default in [('background','#090909'),('backgroundEnd','#202020'),('panel','#171717'),('panelEnd','#090909'),('timeline',appearance.get('accent','#d2ceca'))]:
-                    value=appearance.get(key,default)
-                    if not isinstance(value,str) or not re.fullmatch(r'#[0-9a-fA-F]{6}',value): raise ValueError('Invalid appearance colour.')
-                    clean[key]=value
-                for key,default,maximum in [('brightness',100,200),('panelStrength',65,100),('angle',180,360),('edge',20,100),('shine',35,100)]:
-                    value=appearance.get(key,default)
-                    if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or not 0<=value<=maximum: raise ValueError('Invalid appearance level.')
-                    clean[key]=value
-                for key,default in [('panelFinish','soft'),('tabFinish','flat')]:
-                    value=appearance.get(key,default)
-                    if value not in ('flat','soft','shine'): raise ValueError('Invalid surface finish.')
-                    clean[key]=value
-                for key,default in [('backgroundGradient',False),('panelGradient',True)]:
-                    value=appearance.get(key,default)
-                    if not isinstance(value,bool): raise ValueError('Invalid gradient setting.')
-                    clean[key]=value
-            data['appearance']=clean
+        data.pop('appearance',None)  # left over from the old appearance settings
         temp=PREFERENCES.with_suffix('.tmp');temp.write_text(json.dumps(data));temp.replace(PREFERENCES)
     return data
 
@@ -114,17 +80,23 @@ def preview_frame(req):
     with FRAME_LOCK:
         cached = FRAME_CACHE.get(key)
     if cached is None:
-        if not FRAME_WORKERS.acquire(timeout=1):
-            raise ValueError('Preview is busy. Try another position.')
+        # Only the newest position asked for a video is worth finishing: an older request
+        # that is still waiting or decoding gives up so it doesn't hold a preview slot.
+        with FRAME_LOCK:
+            mine=FRAME_LATEST[url]=FRAME_LATEST.get(url,0)+1
+        stale=lambda: FRAME_LATEST.get(url)!=mine
+        deadline=time.time()+1
+        while not FRAME_WORKERS.acquire(timeout=0.1):
+            if stale(): raise ValueError('A newer position was requested.')
+            if time.time()>deadline: raise ValueError('Preview is busy. Try another position.')
         try:
+            if stale(): raise ValueError('A newer position was requested.')
             f=source['format'];headers=''.join(f'{k}: {v}\r\n' for k,v in f.get('http_headers',{}).items() if '\r' not in str(v) and '\n' not in str(v))
             args=[str(FFMPEG),'-v','error','-nostdin','-ss',str(t)]
             if headers: args+=['-headers',headers]
             args+=['-i',f['url'],'-an','-frames:v','1','-vf','scale=640:-2','-f','image2pipe','-vcodec','mjpeg','pipe:1']
-            try: result=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=25,env=ENV)
-            except subprocess.TimeoutExpired: raise ValueError('Frame preview timed out. Try another position.')
-            if result.returncode or not result.stdout.startswith(b'\xff\xd8'): raise ValueError('Frame unavailable. Reload the video or use Open original.')
-            cached = 'data:image/jpeg;base64,'+base64.b64encode(result.stdout).decode()
+            image=frame_image(args,stale)
+            cached = 'data:image/jpeg;base64,'+base64.b64encode(image).decode()
             with FRAME_LOCK:
                 if PREVIEW_SOURCES.get(url) is source:
                     FRAME_CACHE[key] = cached
@@ -132,6 +104,21 @@ def preview_frame(req):
         finally:
             FRAME_WORKERS.release()
     return {'image':cached,'time':t}
+
+def frame_image(args,stale,limit=25):
+    """Run ffmpeg for one frame; stop it early if a newer position is wanted or it takes too long."""
+    proc=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env=ENV)
+    started=time.time()
+    while True:
+        try:
+            out,_=proc.communicate(timeout=0.2); break
+        except subprocess.TimeoutExpired:
+            if stale() or time.time()-started>limit:
+                proc.kill(); proc.communicate()
+                if stale(): raise ValueError('A newer position was requested.')
+                raise ValueError('Frame preview timed out. Try another position.')
+    if proc.returncode or not out.startswith(b'\xff\xd8'): raise ValueError('Frame unavailable. Reload the video or use Open original.')
+    return out
 
 def validate_url(value):
     p=urlparse(str(value)); host=(p.hostname or '').lower()
@@ -387,6 +374,8 @@ def download(job,req):
     url = validate_url(req['url'])
     req.pop('compatible',None)
     output = destination()
+    check_destination(output)
+    clean_staging()
     folder = STORAGE/'staging'/uuid.uuid4().hex
     folder.mkdir(parents=True,mode=0o700)
     is_section = start > 0 or end < duration-.01
@@ -463,25 +452,18 @@ def download(job,req):
     title=re.sub(r'[/\x00-\x1f:]','_',str(req.get('title','Video'))).strip().strip('.') or 'Video'
     while len(title.encode())>210: title=title[:-1]
     output.mkdir(exist_ok=True)
-    progress.phase(job,96,98,'Saving',expected=max(1,final.stat().st_size/200e6))
-    target=output/('VF - '+title+final.suffix); n=2
-    publish=output/('.vf-'+uuid.uuid4().hex+'.tmp')
-    try:
-        if job.get('cancel'): raise InterruptedError('Cancelled')
-        shutil.copyfile(final,publish)
-        if job.get('cancel'): raise InterruptedError('Cancelled')
-        while True:
-            if req.get('subtitle') and target.with_suffix('.srt').exists():
-                target=output/(f'VF - {title} ({n})'+final.suffix); n+=1; continue
-            try:
-                os.link(publish,target); break
-            except FileExistsError:
-                target=output/(f'VF - {title} ({n})'+final.suffix); n+=1
-    finally: publish.unlink(missing_ok=True)
+    progress.phase(job,96,98,'Saving')
+    target=publish_file(job,final,output,title,with_captions=bool(req.get('subtitle')))
     job['file']=str(target)
+    # The file is in your folder now: record it straight away, so cancelling captions or a
+    # problem with History can't leave a real file unlisted or reported as a failure.
+    warnings=[]
+    try:
+        add_history({'file':str(target),'title':req.get('title'),'date':time.strftime('%Y-%m-%d %H:%M'),'request':req})
+    except OSError as error:
+        warnings.append(f'Saved, but it could not be added to History: {error}')
     progress.phase(job,98,99.9,'Finishing',expected=4 if req.get('subtitle') else 1)
 
-    warnings=[]
     actual=float(probe['format']['duration'])
     if (start>0 or end<duration-.01) and abs(actual-(end-start))>0.5:
         warnings.append(f'Fast cut is {actual:.1f}s instead of {end-start:.1f}s due to keyframes. Choose Precise cut for exact boundaries.')
@@ -504,11 +486,86 @@ def download(job,req):
         except Exception as e: warnings.append('Media saved, but subtitles failed: '+str(e))
     (folder/'Download details.json').write_text(json.dumps({**req,'warnings':warnings},indent=2))
     job['result']={'file':str(target),'warnings':warnings}
-    records=json.loads(HISTORY.read_text()) if HISTORY.exists() else []
-    records.insert(0,{'file':str(target),'title':req.get('title'),'date':time.strftime('%Y-%m-%d %H:%M'),'request':req})
-    temp=HISTORY.with_suffix('.tmp'); temp.write_text(json.dumps(records[:200])); temp.replace(HISTORY)
     shutil.rmtree(folder)
     job.update(percent=100,stage='Complete')
+
+def check_destination(output):
+    """Fail at the start, not after a long download, if the chosen folder can't take new files."""
+    probe=output/('.vf-check-'+uuid.uuid4().hex)
+    try:
+        with open(probe,'xb') as handle: handle.write(b'ok')
+    except OSError as error:
+        raise ValueError(f'Media Tools can’t save to “{output}”: {error.strerror or error}. Choose another folder.') from None
+    finally:
+        probe.unlink(missing_ok=True)
+
+def publish_file(job,final,output,title,with_captions=False):
+    """Copy the finished file into the folder under a name that is never already taken.
+
+    The copy goes to a hidden temporary name first and is measured and cancellable; only a
+    complete copy takes the real name. Hard links make that last step atomic, and on drives
+    without them (exFAT and some network volumes) the name is reserved first, then filled.
+    """
+    publish=output/('.vf-'+uuid.uuid4().hex+'.tmp')
+    total=max(1,final.stat().st_size); done=0
+    try:
+        with open(final,'rb') as source, open(publish,'xb') as out:
+            while chunk:=source.read(4<<20):
+                if job.get('cancel'): raise InterruptedError('Cancelled')
+                out.write(chunk); done+=len(chunk)
+                progress.fraction(job,done/total)
+        if job.get('cancel'): raise InterruptedError('Cancelled')
+        n=1
+        while True:
+            name=f'VF - {title}'+(f' ({n})' if n>1 else '')
+            target=output/(name+final.suffix); n+=1
+            if with_captions and target.with_suffix('.srt').exists(): continue
+            try:
+                os.link(publish,target); return target
+            except FileExistsError:
+                continue
+            except OSError:
+                pass
+            try:
+                with open(target,'xb'): pass   # reserve the name; fails if someone else has it
+            except FileExistsError:
+                continue
+            try:
+                os.replace(publish,target); return target
+            except OSError:
+                target.unlink(missing_ok=True); raise
+    finally:
+        publish.unlink(missing_ok=True)
+
+def add_history(record):
+    """Put a saved file at the top of History. A damaged History file is kept aside, not overwritten."""
+    try:
+        records=history_records()
+        if not isinstance(records,list): raise ValueError('History is not a list')
+    except ValueError:
+        HISTORY.replace(HISTORY.with_name(f'history.damaged-{time.strftime("%Y%m%d-%H%M%S")}.json'))
+        records=[]
+    records.insert(0,record)
+    temp=HISTORY.with_suffix('.tmp'); temp.write_text(json.dumps(records[:200])); temp.replace(HISTORY)
+
+def clean_staging(max_age=24*3600):
+    """Remove leftover working folders from jobs that ended long ago (failed runs, crashes)."""
+    staging=STORAGE/'staging'
+    if not staging.is_dir(): return
+    running={j.get('folder') for j in JOBS.values() if j.get('state')=='running'}
+    for item in staging.iterdir():
+        try:
+            if str(item) not in running and time.time()-item.stat().st_mtime>max_age:
+                shutil.rmtree(item,ignore_errors=True) if item.is_dir() else item.unlink()
+        except OSError:
+            pass
+
+def keep_log(job):
+    """A failed job keeps a small text log (last 20 kept) instead of its large working files."""
+    logs=STORAGE/'logs'; logs.mkdir(exist_ok=True)
+    name=time.strftime('%Y%m%d-%H%M%S')+'-'+str(job.get('kind','job'))+'.txt'
+    (logs/name).write_text(f"{job.get('stage','')}\n{job.get('message','')}\n\n{job.get('log','')}")
+    for old in sorted(logs.glob('*.txt'))[:-20]: old.unlink(missing_ok=True)
 
 def worker(job,fn,req):
     try:
@@ -518,15 +575,34 @@ def worker(job,fn,req):
         job.update(state='cancelled',message='Media was saved; remaining work cancelled.' if job.get('file') else 'Cancelled. No unfinished media was added to your folder.')
         folder=job.get('folder')
         if folder and Path(folder).parent==STORAGE/'staging': shutil.rmtree(folder,ignore_errors=True)
-    except Exception as e: job.update(state='error',message=str(e))
+    except Exception as e:
+        job.update(state='error',message=str(e))
+        try: keep_log(job)
+        except OSError: pass
+        folder=job.get('folder')
+        if folder and Path(folder).parent==STORAGE/'staging': shutil.rmtree(folder,ignore_errors=True)
     finally:
         if job.get('folder'):
             (Path(job['folder'])/'source.info.json').unlink(missing_ok=True)
 
+JOB_KINDS={'metadata':'inspect','download':'download','lyrics_job':'lyrics','lyrics_setup_job':'lyrics-setup','update_job':'update'}
+
+def active_job():
+    """The running job, so a reloaded page can pick it up again instead of losing track of it."""
+    with LOCK:
+        for key,job in JOBS.items():
+            if job['state']=='running':
+                return {'job':key,'kind':job.get('kind'),'request':job.get('request_summary')}
+    return {}
+
 def start_job(fn,req):
     with LOCK:
         if any(j['state']=='running' for j in JOBS.values()): raise ValueError('Wait for the current job or cancel it first.')
-        key=uuid.uuid4().hex; job={'state':'running','message':'Starting…','stage':'Preparing','percent':0.0,'started':time.time()}; JOBS[key]=job
+        key=uuid.uuid4().hex
+        job={'state':'running','message':'Starting…','stage':'Preparing','percent':0.0,'started':time.time(),
+             'kind':JOB_KINDS.get(fn.__name__,fn.__name__),
+             'request_summary':{k:req.get(k) for k in ('title','kind','source','mode') if isinstance(req.get(k),(str,int,float))}}
+        JOBS[key]=job
     threading.Thread(target=worker,args=(job,fn,req),daemon=True).start()
     return {'job':key}
 
@@ -540,7 +616,8 @@ def lyrics_state():
     try: records=history_records()
     except (OSError, ValueError): records=[]
     recent=[]
-    for record in records:
+    for record in records if isinstance(records,list) else []:
+        if not isinstance(record,dict): continue
         path=record.get('file')
         if isinstance(path,str) and path.lower().endswith(MEDIA_SUFFIXES) and Path(path).is_file():
             recent.append({'file':path,'title':record.get('title') or Path(path).stem})
@@ -595,14 +672,19 @@ class Handler(BaseHTTPRequestHandler):
         elif p.path=='/preferences' and self.headers.get('X-Token')==TOKEN:
             self.reply(200,client_preferences())
         elif p.path=='/history' and self.headers.get('X-Token')==TOKEN:
-            try: self.reply(200,history_records())
-            except (OSError, ValueError): self.reply(500,{'error':'Could not read download history.'})
+            try:
+                records=[r for r in history_records() if isinstance(r,dict) and isinstance(r.get('file'),str)]
+                # Each row says whether its file is still there, so History can say so in place.
+                self.reply(200,[dict(r,missing=not Path(r['file']).exists()) for r in records])
+            except (OSError, ValueError): self.reply(500,{'error':'History could not be read. It will start again with your next download; the old file is kept.'})
         elif p.path=='/lyrics/status' and self.headers.get('X-Token')==TOKEN:
             self.reply(200,lyrics_state())
+        elif p.path=='/active' and self.headers.get('X-Token')==TOKEN:
+            self.reply(200,active_job())
         elif p.path=='/job' and self.headers.get('X-Token')==TOKEN:
             with LOCK:
                 job=JOBS.get(parse_qs(p.query).get('id',[''])[0],{})
-                hidden=('proc','totals','received','selected_source','download_started_at','swap','after_transfer','media_duration')
+                hidden=('proc','totals','received','selected_source','download_started_at','swap','after_transfer','media_duration','request_summary')
                 self.reply(200,progress.public({k:v for k,v in job.items() if k not in hidden}) if job else {})
         else: self.reply(403,{'error':'Open the app using its launcher.'})
     def do_POST(self):
@@ -636,10 +718,18 @@ class Handler(BaseHTTPRequestHandler):
                     if proc and proc.poll() is None: os.killpg(proc.pid,signal.SIGTERM)
                 result={'ok':True}
             elif self.path=='/folder':
-                records=json.loads(HISTORY.read_text()) if HISTORY.exists() else []
+                try: records=history_records()
+                except ValueError: records=[]
                 path=req.get('file') or JOBS.get(req.get('job'),{}).get('file')
-                if not path or not (any(r['file']==path for r in records) or any(j.get('file')==path for j in JOBS.values())): raise ValueError('Choose a completed download.')
+                if not path or not (any(isinstance(r,dict) and r.get('file')==path for r in records) or any(j.get('file')==path for j in JOBS.values())): raise ValueError('Choose a completed download.')
+                if not Path(path).exists(): raise ValueError('This file has been moved or deleted.')
                 subprocess.run(['open','-R',path],check=True); result={'ok':True}
+            elif self.path=='/open-folder':
+                # Only a folder a finished job produced (a lyrics result), never an arbitrary path.
+                path=req.get('folder')
+                if not path or not any((j.get('result') or {}).get('folder')==path for j in JOBS.values()): raise ValueError('Choose a finished result.')
+                if not Path(path).is_dir(): raise ValueError('This folder has been moved or deleted.')
+                subprocess.run(['open',path],check=True); result={'ok':True}
             else: raise ValueError('Unknown request')
             self.reply(200,result)
         except Exception as e: self.reply(400,{'error':str(e)})
@@ -658,6 +748,8 @@ if __name__=='__main__':
     signal.signal(signal.SIGTERM,stop_app)
     signal.signal(signal.SIGHUP,stop_app)
     signal.signal(signal.SIGINT,stop_app)
+    try: clean_staging()
+    except OSError: pass
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
     url=f'http://127.0.0.1:{server.server_port}/?token={TOKEN}'
     print(url,flush=True)
