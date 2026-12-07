@@ -4,9 +4,12 @@ import json
 import os
 from pathlib import Path
 
+from lyric_paths import bin_dir, models_dir
+
 ROOT = Path(__file__).resolve().parent
-os.environ['PATH'] = str(ROOT / '.venv/bin') + os.pathsep + os.environ['PATH']
-os.environ['NUMBA_CACHE_DIR'] = str(ROOT / '.numba-cache')
+# mlx-whisper decodes audio by running `ffmpeg` from PATH.
+os.environ['PATH'] = str(bin_dir()) + os.pathsep + os.environ['PATH']
+os.environ.setdefault('NUMBA_CACHE_DIR', str(models_dir().parent / '.numba-cache'))
 import mlx_whisper
 
 def timestamp(seconds):
@@ -28,7 +31,7 @@ def main():
     print('Transcribing locally with Large v3...', flush=True)
     options = {'language': 'en', 'temperature': (0.0, 0.2, 0.4)} if args.english else {}
     result = mlx_whisper.transcribe(str(args.source),
-        path_or_hf_repo=str(ROOT / 'models/whisper-large-v3'),
+        path_or_hf_repo=str(models_dir() / 'whisper-large-v3'),
         word_timestamps=True, verbose=False, condition_on_previous_text=False, **options)
     (args.output / 'transcript.json').write_text(json.dumps(result, ensure_ascii=False, indent=2))
     cues = []

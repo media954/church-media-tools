@@ -13,7 +13,14 @@ import shutil
 import subprocess
 import sys
 
+from lyric_paths import ffmpeg, output_root
+
 ROOT = Path(__file__).resolve().parent
+
+
+def stage(text):
+    """Progress line read by the Media Tools app; harmless in Terminal."""
+    print('VFSTAGE ' + text, flush=True)
 
 
 def stamp(ms):
@@ -182,7 +189,7 @@ def write_outputs(output, data, lead, duration):
 
 
 def audio_duration(source):
-    result = subprocess.run([str(ROOT / '.venv/bin/ffmpeg'), '-hide_banner', '-i', str(source)],
+    result = subprocess.run([str(ffmpeg()), '-hide_banner', '-i', str(source)],
                             capture_output=True, text=True)
     match = re.search(r'Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)', result.stderr)
     if not match:
@@ -218,9 +225,10 @@ def main():
         parser.error('Choose an existing recording.')
     if not math.isfinite(args.lead) or not 0 <= args.lead <= 5:
         parser.error('Reading lead must be between 0 and 5 seconds.')
+    stage('Reading recording')
     duration = audio_duration(args.source)
     stem = re.sub(r'[/\x00-\x1f:]', '-', args.source.stem)[:110]
-    output = ROOT / 'Transcripts' / (stem + ' - ' + datetime.now().strftime('%Y-%m-%d %H-%M-%S-%f'))
+    output = output_root() / (stem + ' - ' + datetime.now().strftime('%Y-%m-%d %H-%M-%S-%f'))
     print('Preparing locally. No assistant or cloud API is used.\nKeep this window open until finished.', flush=True)
     if args.transcript:
         output.mkdir(parents=True, exist_ok=False)
@@ -229,6 +237,7 @@ def main():
         if raw_srt.is_file():
             shutil.copy2(raw_srt, output / 'lyrics.srt')
     else:
+        stage('Transcribing (this takes a few minutes)')
         command = [sys.executable, str(ROOT / 'transcribe.py'), str(args.source.resolve()), str(output)]
         if args.mode == 'timing-trial':
             command.append('--english')
@@ -237,6 +246,7 @@ def main():
     raw_data = data
     timing_status = 'Original word timestamps'
     if args.mode == 'timing-trial':
+        stage('Aligning timing')
         try:
             from timing_refine import refine
             from copy import deepcopy
@@ -260,11 +270,14 @@ def main():
     if args.mode == 'timing-trial':
         from timing_review import write_review
         write_review(output, args.source, raw_data, data, report)
+    stage('Grouping lyrics')
     count = write_outputs(output, data, args.lead, duration)
     with (output / 'START HERE.txt').open('a', encoding='utf-8') as notes:
         notes.write('\nPROCESSING MODE\n' + timing_status + '\n')
     (output / 'source.json').write_text(json.dumps({'source': str(args.source.resolve()), 'reused_transcript': str(args.transcript) if args.transcript else None, 'mode': args.mode, 'lead_seconds': args.lead, 'grouping_version': 3}, indent=2))
     print(f'Finished: {count} screens.\n{output / "IMPORT - Grouped Lyrics.srt"}', flush=True)
+    print('VFRESULT ' + json.dumps({'folder': str(output), 'srt': str(output / 'IMPORT - Grouped Lyrics.srt'),
+                                    'screens': count}), flush=True)
     if args.gui:
         subprocess.run(['/usr/bin/open', str(output)], check=True)
         dialog('on run argv\ndisplay dialog ("Ready! Import IMPORT - Grouped Lyrics.srt into AE with layout 2. Review wording and timing first.\n\n" & item 1 of argv) buttons {"OK"} default button "OK" with title "Prepare Lyrics"\nend run', output)

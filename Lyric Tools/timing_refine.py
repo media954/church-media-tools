@@ -8,8 +8,9 @@ import re
 import subprocess
 import numpy as np
 
+from lyric_paths import ffmpeg, models_dir
+
 ROOT = Path(__file__).resolve().parent
-MODEL = ROOT / 'models/wav2vec2-base-960h'
 
 
 def ctc_path(emissions, tokens, blank=0):
@@ -62,8 +63,9 @@ class Aligner:
         from transformers import Wav2Vec2ForCTC
         self.torch = torch
         torch.set_num_threads(min(4, torch.get_num_threads()))
-        self.model = Wav2Vec2ForCTC.from_pretrained(str(MODEL), local_files_only=True).eval()
-        self.vocab = json.loads((MODEL / 'vocab.json').read_text())
+        model = models_dir() / 'wav2vec2-base-960h'
+        self.model = Wav2Vec2ForCTC.from_pretrained(str(model), local_files_only=True).eval()
+        self.vocab = json.loads((model / 'vocab.json').read_text())
         self.blank = self.model.config.pad_token_id
 
     def align(self, audio, words, offset):
@@ -162,7 +164,7 @@ def reconcile(segments, proposals, reasons):
 def refine(source, data):
     if data.get('language', 'en') != 'en':
         return deepcopy(data), {'status': 'skipped', 'reason': 'English alignment only.'}
-    decoded = subprocess.run([str(ROOT / '.venv/bin/ffmpeg'), '-v', 'error', '-i', str(source),
+    decoded = subprocess.run([str(ffmpeg()), '-v', 'error', '-i', str(source),
                               '-f', 'f32le', '-ac', '1', '-ar', '16000', '-'], capture_output=True, check=True)
     audio = np.frombuffer(decoded.stdout, dtype='<f4').copy()
     return refine_audio(audio, data, Aligner())
