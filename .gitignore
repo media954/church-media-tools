@@ -1,0 +1,14 @@
+.DS_Store
+__pycache__/
+.venv/
+*.py[cod]
+.numba-cache/
+.pip-cache/
+.build-cache/
+*.app/
+Lyric Tools/models/
+Lyric Tools/Transcripts/*
+!Lyric Tools/Transcripts/.gitkeep
+Media Downloader/vendor/
+Media Downloader/bin/
+dist/

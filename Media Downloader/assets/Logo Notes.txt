@@ -1,0 +1,4 @@
+Generated using the built-in image-generation tool, November 6, 2026.
+Design prompt: an original solid-white abstract download mark combining two opposing organic curved lobes around a clear downward arrow, centred on an edge-to-edge black-to-dark-charcoal gradient. Flat vector-like silhouette, no lettering, face, coloured glow or shading within the symbol.
+Download Mark.png is the generated master. Header and ICNS sizes were packaged with macOS sips and iconutil.
+DM Sans is bundled locally with its OFL licence in this folder.

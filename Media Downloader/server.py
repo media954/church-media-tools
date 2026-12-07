@@ -1,0 +1,555 @@
+#!/usr/bin/env python3
+"""Local single-user media downloader. No remote UI access or shell interpolation."""
+import json, os, re, secrets, signal, subprocess, sys, threading, time, uuid, webbrowser, shutil, base64, math
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+ROOT=Path(__file__).resolve().parent
+TOKEN=secrets.token_urlsafe(32)
+JOBS={}; LOCK=threading.RLock()
+PREVIEW_SOURCES = {}
+FRAME_CACHE = {}
+INSPECTION_CACHE = {}
+INSPECTION_TTL = 300
+FRAME_LOCK = threading.Lock()
+FRAME_WORKERS = threading.BoundedSemaphore(2)
+ASSET_TYPES = {
+    'interface.js': 'text/javascript; charset=utf-8',
+    'interface.css': 'text/css; charset=utf-8',
+    'DM-Sans.ttf': 'font/ttf',
+    **dict.fromkeys(('victory-faith-white.png','compose.png','history.png','appearance.png','sidebar.png','link.png','play.png'), 'image/png'),
+}
+OUTPUT=Path(os.environ.get('VF_OUTPUT',str(Path.home()/'Downloads')))
+STORAGE=Path(os.environ.get('VF_STORAGE',str(Path.home()/'Library'/'Application Support'/'Victory Faith Media Downloader')))
+STORAGE.mkdir(parents=True,exist_ok=True)
+HISTORY=STORAGE/'history.json'
+PREFERENCES=STORAGE/'preferences.json'
+RUNTIME=Path(os.environ.get('VF_RUNTIME',str(ROOT)))
+FFMPEG=RUNTIME/'bin'/'ffmpeg'
+NODE=RUNTIME/'bin'/'node'
+ENV=dict(os.environ, PYTHONPATH=str(RUNTIME/'vendor'))
+
+def preferences():
+    try: return json.loads(PREFERENCES.read_text())
+    except (OSError, ValueError): return {}
+
+def client_preferences():
+    saved = preferences()
+    return dict(saved, destination=saved.get('destination',str(OUTPUT)))
+
+def history_records():
+    try:
+        return json.loads(HISTORY.read_text())
+    except FileNotFoundError:
+        return []
+
+def save_preferences(req):
+    with LOCK:
+        data=preferences()
+        if 'kind' in req:
+            if req['kind'] not in ('mp4','mov','mkv','mp3','m4a','wav','original'): raise ValueError('Invalid format')
+            data['kind']=req['kind']
+        if 'destination' in req:
+            path=Path(str(req['destination'])).expanduser()
+            if not path.is_absolute() or not path.is_dir(): raise ValueError('Choose an existing folder.')
+            if not os.access(path,os.W_OK): raise ValueError('That folder is not writable.')
+            data['destination']=str(path.resolve())
+        if 'appearance' in req:
+            appearance=req['appearance']
+            if not isinstance(appearance,dict): raise ValueError('Invalid appearance settings.')
+            clean={}
+            for key in ('glass','tintAmount'):
+                value=appearance.get(key,65 if key=='glass' else 25)
+                if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or not 0<=value<=100: raise ValueError('Invalid appearance level.')
+                clean[key]=value
+            for key,default in [('tint','#9abce0'),('accent','#007aff')]:
+                value=appearance.get(key,default)
+                if not isinstance(value,str) or not re.fullmatch(r'#[0-9a-fA-F]{6}',value): raise ValueError('Invalid appearance colour.')
+                clean[key]=value
+            if appearance.get('buttons','solid') not in ('solid','glass'): raise ValueError('Invalid button style.')
+            clean['buttons']=appearance.get('buttons','solid')
+            if appearance.get('theme')=='smoke': clean['theme']='smoke'
+            if appearance.get('theme')=='editor':
+                clean['theme']='editor'
+                for key,default in [('background','#090909'),('backgroundEnd','#202020'),('panel','#171717'),('panelEnd','#090909'),('timeline',appearance.get('accent','#d2ceca'))]:
+                    value=appearance.get(key,default)
+                    if not isinstance(value,str) or not re.fullmatch(r'#[0-9a-fA-F]{6}',value): raise ValueError('Invalid appearance colour.')
+                    clean[key]=value
+                for key,default,maximum in [('brightness',100,200),('panelStrength',65,100),('angle',180,360),('edge',20,100),('shine',35,100)]:
+                    value=appearance.get(key,default)
+                    if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or not 0<=value<=maximum: raise ValueError('Invalid appearance level.')
+                    clean[key]=value
+                for key,default in [('panelFinish','soft'),('tabFinish','flat')]:
+                    value=appearance.get(key,default)
+                    if value not in ('flat','soft','shine'): raise ValueError('Invalid surface finish.')
+                    clean[key]=value
+                for key,default in [('backgroundGradient',False),('panelGradient',True)]:
+                    value=appearance.get(key,default)
+                    if not isinstance(value,bool): raise ValueError('Invalid gradient setting.')
+                    clean[key]=value
+            data['appearance']=clean
+        temp=PREFERENCES.with_suffix('.tmp');temp.write_text(json.dumps(data));temp.replace(PREFERENCES)
+    return data
+
+def destination():
+    path=Path(preferences().get('destination',str(OUTPUT)))
+    if not path.is_dir():
+        if path==OUTPUT: path.mkdir(parents=True,exist_ok=True)
+        else: raise ValueError('Your chosen download folder is unavailable. Choose another folder.')
+    return path
+
+def preview_frame(req):
+    url=validate_url(req['url']);t=float(req.get('time',0))
+    source=PREVIEW_SOURCES.get(url)
+    if not source or time.time()-source['loaded']>3600: raise ValueError('Reload the video to refresh its preview.')
+    if not math.isfinite(t) or not 0<=t<source['duration']: raise ValueError('Preview time is outside the video.')
+    t=round(t,2);key=(url,t)
+    with FRAME_LOCK:
+        cached = FRAME_CACHE.get(key)
+    if cached is None:
+        if not FRAME_WORKERS.acquire(timeout=1):
+            raise ValueError('Preview is busy. Try another position.')
+        try:
+            f=source['format'];headers=''.join(f'{k}: {v}\r\n' for k,v in f.get('http_headers',{}).items() if '\r' not in str(v) and '\n' not in str(v))
+            args=[str(FFMPEG),'-v','error','-nostdin','-ss',str(t)]
+            if headers: args+=['-headers',headers]
+            args+=['-i',f['url'],'-an','-frames:v','1','-vf','scale=640:-2','-f','image2pipe','-vcodec','mjpeg','pipe:1']
+            try: result=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=25,env=ENV)
+            except subprocess.TimeoutExpired: raise ValueError('Frame preview timed out. Try another position.')
+            if result.returncode or not result.stdout.startswith(b'\xff\xd8'): raise ValueError('Frame unavailable. Reload the video or use Open original.')
+            cached = 'data:image/jpeg;base64,'+base64.b64encode(result.stdout).decode()
+            with FRAME_LOCK:
+                if PREVIEW_SOURCES.get(url) is source:
+                    FRAME_CACHE[key] = cached
+                    while len(FRAME_CACHE) > 60: FRAME_CACHE.pop(next(iter(FRAME_CACHE)))
+        finally:
+            FRAME_WORKERS.release()
+    return {'image':cached,'time':t}
+
+def validate_url(value):
+    p=urlparse(str(value)); host=(p.hostname or '').lower()
+    allowed=('youtube.com','youtu.be','tiktok.com','instagram.com','facebook.com','fb.watch')
+    if p.scheme!='https' or not any(host==d or host.endswith('.'+d) for d in allowed) or p.username or p.password:
+        raise ValueError('Use an HTTPS YouTube, TikTok, Instagram or Facebook video link.')
+    return value
+
+def base():
+    return [sys.executable,'-m','yt_dlp','--ignore-config','--no-playlist','--no-colors','--newline','--socket-timeout','30','--retries','3','--concurrent-fragments','4','--extractor-args','youtube:skip=translated_subs','--progress-template','download:VFPROGRESS %(info.format_id)s %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s','--progress-delta','0.3','--ffmpeg-location',str(FFMPEG),'--js-runtimes','node:'+str(NODE)]
+
+def run(job, args):
+    with LOCK:
+        if job.get('cancel'): raise InterruptedError('Cancelled')
+        proc=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env=ENV,start_new_session=True)
+        job['proc']=proc
+    lines=[]
+    for line in proc.stdout:
+        lines.append(line)
+        with LOCK:
+            if line.startswith('VFSOURCE '):
+                try:
+                    source = json.loads(line[len('VFSOURCE '):])
+                    if isinstance(source, dict):
+                        job['selected_source'] = source
+                        ids = str(source.get('format_id') or '').split('+')
+                        size = float(source.get('filesize') or source.get('filesize_approx') or 0)
+                        if not job.get('is_section'):
+                            job['totals'] = {part: size if len(ids) == 1 else 0 for part in ids if part}
+                except (TypeError, ValueError):
+                    pass
+            elif line.startswith('VFPROGRESS '):
+                mark_transfer(job)
+                fields=line.split()
+                if len(fields)>=5:
+                    fid=fields[1]
+                    try: received=float(fields[2])
+                    except ValueError: received=0
+                    totals=job.get('totals',{})
+                    for raw_total in fields[3:5]:
+                        try:
+                            totals[fid]=float(raw_total); break
+                        except ValueError: pass
+                    job.setdefault('received',{})[fid]=received
+                    if totals and all(x>0 for x in totals.values()):
+                        job['percent']=min(99.9,100*sum(min(job['received'].get(k,0),v) for k,v in totals.items())/sum(totals.values()))
+                    else: job['percent']=None
+                if job.get('stage') != 'Processing':
+                    job['stage']='Downloading'
+            elif line.startswith(('out_time_us=', 'out_time_ms=')):
+                if job.get('direct_transfer'):
+                    mark_transfer(job)
+                try: job['percent']=min(99.9,int(line.split('=')[1])/1000000/job['process_duration']*100)
+                except (ValueError,KeyError,ZeroDivisionError): pass
+            elif 'time=' in line and job.get('process_duration'):
+                match=re.search(r'time=(\d+):(\d+):([\d.]+)',line)
+                if match:
+                    elapsed=int(match[1])*3600+int(match[2])*60+float(match[3])
+                    job['percent']=min(99.9,elapsed/job['process_duration']*100)
+            elif line.startswith(('[Merger]','[VideoRemuxer]','[ExtractAudio]')):
+                job.update(stage='Processing',percent=None)
+            if not line.startswith(('{', 'VFSOURCE ')): job['log']=(job.get('log','')+line)[-12000:]
+    proc.stdout.close()
+    code=proc.wait()
+    with LOCK: job.pop('proc',None)
+    if job.get('cancel'): raise InterruptedError('Cancelled')
+    if code: raise RuntimeError(''.join(lines)[-2000:] or 'Download failed. Try loading the link again.')
+    return ''.join(lines)
+
+def mark_transfer(job):
+    if 'transfer_ms' not in job and 'download_started_at' in job:
+        job['transfer_ms'] = round((time.monotonic() - job['download_started_at']) * 1000)
+
+def read_info(raw):
+    for line in reversed(raw.splitlines()):
+        if line.startswith('{'):
+            return json.loads(line)
+    raise RuntimeError('Could not read the video information. Try loading the link again.')
+
+def metadata(job, request):
+    url = validate_url(request['url'])
+    started = time.monotonic()
+    raw = run(job, base()+['--dump-single-json','--skip-download',url])
+    job['inspection_ms'] = round((time.monotonic()-started)*1000)
+    data = read_info(raw)
+    if data.get('is_live'): raise ValueError('This stream is still live. Use a finished video.')
+    if not data.get('duration'): raise ValueError('Could not read this video’s duration.')
+    if data.get('formats') and data.get('webpage_url'):
+        with LOCK:
+            INSPECTION_CACHE.pop(url, None)
+            INSPECTION_CACHE[url] = (time.monotonic(), raw)
+            while len(INSPECTION_CACHE) > 8:
+                INSPECTION_CACHE.pop(next(iter(INSPECTION_CACHE)))
+    with FRAME_LOCK:
+        PREVIEW_SOURCES.pop(url, None)
+        for key in list(FRAME_CACHE):
+            if key[0] == url: del FRAME_CACHE[key]
+    candidates=[f for f in data.get('formats',[]) if f.get('vcodec','none')!='none' and f.get('url') and f.get('height')]
+    if candidates:
+        f=min(candidates,key=lambda f:(abs(f['height']-360),f.get('protocol')!='https'))
+        f=dict(f);f.setdefault('http_headers',data.get('http_headers',{}))
+        with FRAME_LOCK:
+            PREVIEW_SOURCES[url] = {'format':f,'duration':data['duration'],'loaded':time.time()}
+            while len(PREVIEW_SOURCES)>10: PREVIEW_SOURCES.pop(next(iter(PREVIEW_SOURCES)))
+    langs=[]
+    for source, kind in [('subtitles','Uploaded'),('automatic_captions','YouTube auto-captions')]:
+        for code, tracks in data.get(source,{}).items():
+            tracks=[t for t in tracks if 'tlang' not in parse_qs(urlparse(t.get('url','')).query)]
+            if code=='live_chat' or not tracks: continue
+            if source=='automatic_captions' and code+'-orig' in data.get(source,{}): continue
+            langs.append({'value':kind+'|'+code,'label':f'{tracks[0].get("name",code)} — {kind}'})
+    langs.sort(key=lambda x:(not x['value'].split('|')[1].startswith('en'),x['label']))
+    job['result']={'site':data.get('extractor_key',''),'thumbnail':data.get('thumbnail'),'id':data['id'],'url':request['url'],'title':data.get('title','Video'),'duration':data['duration'], 'heights':sorted({f['height'] for f in data.get('formats',[]) if f.get('height') and f.get('vcodec','none')!='none'},reverse=True),'subtitles':langs}
+
+def selection(req):
+    start=float(req.get('start',0)); end=float(req['end']); duration=float(req['duration'])
+    if not (0<=start<end<=duration and duration<864000): raise ValueError('Choose a valid start and end inside the video.')
+    kind=req.get('kind'); quality=str(req.get('quality'))
+    if kind not in ('mp4','mov','mkv','mp3','original','m4a','wav'): raise ValueError('Invalid format.')
+    if kind=='mp3' and quality not in {'320','256','192','160','128','96','64'}: raise ValueError('Invalid MP3 quality.')
+    if kind in ('mp4','mov','mkv') and quality!='best' and (not quality.isdigit() or not 1<=int(quality)<=16384): raise ValueError('Invalid video quality.')
+    return start,end,duration,kind,quality
+
+def media_args(req, folder):
+    start,end,duration,kind,quality=selection(req)
+    cmd=base()+['--no-overwrites','-o',str(folder/'media.%(ext)s')]
+    if kind in ('mp3','original','m4a','wav'):
+        cmd+=['-f','bestaudio/best','-x','--audio-format','best' if kind=='original' else kind]
+        if kind=='mp3': cmd+=['--audio-quality',quality+'K']
+    else:
+        cap='' if quality=='best' else '[height<='+quality+']'
+        cmd+=['-f','bestvideo'+cap+'+bestaudio/best'+cap,'--merge-output-format','mkv' if kind in ('mkv','mov') else 'mp4','--remux-video','mkv' if kind in ('mkv','mov') else 'mp4']
+    if start>0 or end<duration-.01:
+        cmd+=['--download-sections',f'*{start:.3f}-{end:.3f}']
+        if req.get('precise'): cmd+=['--force-keyframes-at-cuts']
+    return cmd+[validate_url(req['url'])]
+
+def stamp(seconds):
+    ms=round(seconds*1000); h,ms=divmod(ms,3600000); m,ms=divmod(ms,60000); s,ms=divmod(ms,1000)
+    return f'{h:02}:{m:02}:{s:02},{ms:03}'
+
+def trim_srt(text,start,end):
+    cues=[]
+    pattern=r'(\d+):(\d+):(\d+)[,.](\d+)\s+-->\s+(\d+):(\d+):(\d+)[,.](\d+)'
+    for block in re.split(r'\n\s*\n',text.strip()):
+        match=re.search(pattern,block)
+        if not match: continue
+        n=list(map(int,match.groups())); a=n[0]*3600+n[1]*60+n[2]+n[3]/1000; b=n[4]*3600+n[5]*60+n[6]+n[7]/1000
+        if b<=start or a>=end: continue
+        body=block[match.end():].split('\n',1)
+        if len(body)<2: continue
+        cues.append(f'{len(cues)+1}\n{stamp(max(a,start)-start)} --> {stamp(min(b,end)-start)}\n{body[1].strip()}\n')
+    return '\n'.join(cues)
+
+def cached_input(url, folder):
+    with LOCK:
+        saved = INSPECTION_CACHE.get(url)
+        if saved is None or time.monotonic()-saved[0] > INSPECTION_TTL:
+            return [url]
+        raw = saved[1]
+    # Use only metadata obtained locally from our own extractor.
+    info = read_info(raw)
+    info['webpage_url'] = url
+    path = folder/'source.info.json'
+    path.write_text(json.dumps(info))
+    path.chmod(0o600)
+    return ['--load-info-json',str(path)]
+
+def direct_cut(job, req, folder, source):
+    start, end, _, kind, quality = selection(req)
+    if kind in ('mp3','m4a','wav','original'):
+        inputs = input_args(source, start)
+        audio_opts = {
+            'mp3':['-c:a','libmp3lame','-b:a',quality+'k'],
+            'm4a':['-c:a','aac','-b:a','256k'],
+            'wav':['-c:a','pcm_s24le'],
+            'original':['-c:a','copy'],
+        }[kind]
+        ext = source.get('ext','m4a') if kind == 'original' else kind
+        maps = ['-vn']
+        codecs = audio_opts
+    else:
+        formats = source.get('requested_formats') or [source]
+        inputs = []
+        for stream in formats:
+            inputs.extend(input_args(stream,start,source.get('http_headers',{})))
+        video_index = next(i for i,f in enumerate(formats) if f.get('vcodec','none') != 'none')
+        audio_index = next((i for i,f in enumerate(formats) if f.get('acodec','none') != 'none'),None)
+        maps = ['-map',f'{video_index}:v:0']
+        if audio_index is not None:
+            maps.extend(['-map',f'{audio_index}:a:0'])
+        ext = kind
+        codecs = prores_options() if kind == 'mov' else [
+            '-c:v','libx264','-crf','18','-preset','fast','-pix_fmt','yuv420p','-c:a','aac','-b:a','320k',
+        ]
+    job.update(stage='Processing section', process_duration=end-start, percent=None, direct_transfer=True)
+    try:
+        run(job,[str(FFMPEG),'-nostdin','-n',*inputs,*maps,'-t',str(end-start),*codecs,
+                 '-progress','pipe:1',str(folder/('media.'+ext))])
+    finally:
+        job.pop('direct_transfer',None)
+
+def input_args(stream, start, fallback=None):
+    headers = ''.join(f'{k}: {v}\r\n' for k,v in stream.get('http_headers',fallback or {}).items()
+                      if all(c not in str(k) and c not in str(v) for c in '\r\n'))
+    return ['-ss',str(start),*(['-headers',headers] if headers else []),'-i',stream['url']]
+
+def prores_options():
+    return ['-c:v','prores_ks','-profile:v','3','-pix_fmt','yuv422p10le','-c:a','pcm_s24le']
+
+def download(job,req):
+    start,end,duration,kind,quality = selection(req)
+    url = validate_url(req['url'])
+    req.pop('compatible',None)
+    output = destination()
+    folder = STORAGE/'staging'/uuid.uuid4().hex
+    folder.mkdir(parents=True,mode=0o700)
+    is_section = start > 0 or end < duration-.01
+    audio_only = kind in ('mp3','m4a','wav','original')
+    job.update(stage='Preparing download', percent=None, folder=str(folder),
+               download_started_at=time.monotonic(), is_section=is_section)
+    source_input = cached_input(url,folder)
+    if is_section and (audio_only or req.get('precise')):
+        cap = '' if quality == 'best' else '[height<='+quality+']'
+        fmt = 'bestaudio/best' if audio_only else 'bestvideo'+cap+'+bestaudio/best'+cap
+        inspect = base()+['-f',fmt,'--dump-single-json','--skip-download']
+        source = None
+        try:
+            source = read_info(run(job,inspect+source_input))
+            direct_cut(job,req,folder,source)
+        except (RuntimeError, ValueError) as error:
+            # A stale signed URL can survive format selection and fail only when FFmpeg opens it.
+            if len(source_input) == 1:
+                raise
+            if source is not None and not re.search(
+                r'(HTTP (?:error )?(?:401|403|404|410)|Unauthorized|Forbidden|expired|access denied|Not Found)',
+                str(error),re.I
+            ):
+                raise
+            for path in folder.glob('media.*'):
+                path.unlink()
+            job.update(stage='Refreshing source', percent=None)
+            source = read_info(run(job,inspect+[url]))
+            direct_cut(job,req,folder,source)
+    else:
+        # yt-dlp refreshes the validated webpage URL if cached metadata fails to download.
+        command = media_args(req,folder)[:-1]
+        # Limit the emitted metadata to the selected format's codec, title and size.
+        report = 'before_dl:VFSOURCE %(.{title,acodec,format_id,filesize,filesize_approx})j'
+        job.update(stage='Starting transfer',process_duration=end-start)
+        try:
+            run(job,command+['--print',report,'--no-simulate','--progress']+source_input)
+        except RuntimeError as error:
+            if kind == 'mp4' and re.search(r'(incompatible|remux|merg|requested format|mp4.*error)', str(error),re.I):
+                raise RuntimeError('Could not save this source as MP4 at the selected quality. Try a different quality or MKV.') from error
+            raise
+        source = job.pop('selected_source',{})
+    req['title'] = source.get('title') or req.get('title') or 'Video'
+    formats = source.get('requested_formats') or [source]
+    expect_audio = any(f.get('acodec') not in (None,'none') for f in formats)
+    media=[f for f in folder.iterdir() if f.is_file() and f.suffix in ('.mp4','.mov','.mkv','.mp3','.m4a','.wav','.opus','.ogg','.webm','.aac','.flac')]
+    if len(media)!=1: raise RuntimeError('Could not identify the completed media file. Details are retained for troubleshooting.')
+    final=media[0]
+    if kind == 'mp4' and final.suffix != '.mp4':
+        raise RuntimeError('Could not save this source as MP4 at the selected quality. Try a different quality or MKV.')
+    if kind == 'mov' and final.suffix != '.mov':
+        converted = folder/'converted.mov'
+        job.update(stage='Processing',percent=None,process_duration=end-start)
+        run(job,[str(FFMPEG),'-nostdin','-n','-i',str(final),*prores_options(),'-progress','pipe:1',str(converted)])
+        final = converted
+    probe=json.loads(run(job,[str(RUNTIME/'bin'/'ffprobe'),'-v','error','-show_format','-show_streams','-of','json',str(final)]))
+    if float(probe.get('format',{}).get('duration',0))<=0 or not probe.get('streams'): raise RuntimeError('The output could not be verified.')
+    if kind in ('mp4','mov','mkv') and not any(x.get('codec_type')=='video' for x in probe['streams']): raise RuntimeError('The output has no video stream.')
+    if (audio_only or expect_audio) and not any(x.get('codec_type')=='audio' for x in probe['streams']):
+        raise RuntimeError('The output is missing its audio stream. Try loading the source again.')
+    title=re.sub(r'[/\x00-\x1f:]','_',str(req.get('title','Video'))).strip().strip('.') or 'Video'
+    while len(title.encode())>210: title=title[:-1]
+    output.mkdir(exist_ok=True)
+    target=output/('VF - '+title+final.suffix); n=2
+    publish=output/('.vf-'+uuid.uuid4().hex+'.tmp')
+    try:
+        if job.get('cancel'): raise InterruptedError('Cancelled')
+        shutil.copyfile(final,publish)
+        if job.get('cancel'): raise InterruptedError('Cancelled')
+        while True:
+            if req.get('subtitle') and target.with_suffix('.srt').exists():
+                target=output/(f'VF - {title} ({n})'+final.suffix); n+=1; continue
+            try:
+                os.link(publish,target); break
+            except FileExistsError:
+                target=output/(f'VF - {title} ({n})'+final.suffix); n+=1
+    finally: publish.unlink(missing_ok=True)
+    job['file']=str(target)
+    job.update(stage='Finishing',percent=None)
+
+    warnings=[]
+    actual=float(probe['format']['duration'])
+    if (start>0 or end<duration-.01) and abs(actual-(end-start))>0.5:
+        warnings.append(f'Fast cut is {actual:.1f}s instead of {end-start:.1f}s due to keyframes. Choose Precise cut for exact boundaries.')
+    sub=req.get('subtitle','')
+    if sub:
+        try:
+            kind,code=sub.split('|',1)
+            if kind not in ('Uploaded','YouTube auto-captions') or not re.fullmatch(r'[\w.-]+',code): raise ValueError('Invalid caption selection')
+            subdir=folder/'YouTube subtitles'; subdir.mkdir()
+            run(job,base()+['--skip-download','--write-subs' if kind=='Uploaded' else '--write-auto-subs','--sub-langs','^'+re.escape(code)+'$','--sub-format','srt/vtt/best','--convert-subs','srt','-o',str(subdir/'%(title).150B.%(ext)s'),req['url']])
+            files=list(subdir.glob('*.srt'))
+            if not files: warnings.append('YouTube did not return subtitles. The media download succeeded.')
+            start,end,duration,_,_=selection(req)
+            if start>0 or end<duration-.01:
+                for file in files:
+                    target.with_suffix('.srt').write_text(trim_srt(file.read_text(),start,end))
+            else:
+                for file in files: shutil.copyfile(file,target.with_suffix('.srt'))
+        except InterruptedError: raise
+        except Exception as e: warnings.append('Media saved, but subtitles failed: '+str(e))
+    (folder/'Download details.json').write_text(json.dumps({**req,'warnings':warnings},indent=2))
+    job['result']={'file':str(target),'warnings':warnings}
+    records=json.loads(HISTORY.read_text()) if HISTORY.exists() else []
+    records.insert(0,{'file':str(target),'title':req.get('title'),'date':time.strftime('%Y-%m-%d %H:%M'),'request':req})
+    temp=HISTORY.with_suffix('.tmp'); temp.write_text(json.dumps(records[:200])); temp.replace(HISTORY)
+    shutil.rmtree(folder)
+    job.update(percent=100,stage='Complete')
+
+def worker(job,fn,req):
+    try:
+        fn(job,req)
+        job.update(state='done',message='Saved to your chosen folder' if fn==download else 'Ready')
+    except InterruptedError:
+        job.update(state='cancelled',message='Media was saved; remaining work cancelled.' if job.get('file') else 'Cancelled. No unfinished media was added to your folder.')
+        folder=job.get('folder')
+        if folder and Path(folder).parent==STORAGE/'staging': shutil.rmtree(folder,ignore_errors=True)
+    except Exception as e: job.update(state='error',message=str(e))
+    finally:
+        if job.get('folder'):
+            (Path(job['folder'])/'source.info.json').unlink(missing_ok=True)
+
+def start_job(fn,req):
+    with LOCK:
+        if any(j['state']=='running' for j in JOBS.values()): raise ValueError('Wait for the current job or cancel it first.')
+        key=uuid.uuid4().hex; job={'state':'running','message':'Starting…','stage':'Preparing','percent':None,'started':time.time()}; JOBS[key]=job
+    threading.Thread(target=worker,args=(job,fn,req),daemon=True).start()
+    return {'job':key}
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self,*args): pass
+    def reply(self,status,data):
+        body=json.dumps(data).encode(); self.send_response(status); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_GET(self):
+        p=urlparse(self.path)
+        if p.path=='/' and parse_qs(p.query).get('token')==[TOKEN]:
+            try:
+                recent = history_records()[:7]
+            except (OSError, ValueError):
+                recent = []
+            # JSON stays inert inside the script element, including user-controlled media titles.
+            initial = json.dumps({'preferences':client_preferences(),'history':recent}).replace('<','\\u003c')
+            body = (ROOT/'index.html').read_text().replace('__BOOTSTRAP__',initial).encode()
+            self.send_response(200)
+            self.send_header('Content-Type','text/html; charset=utf-8')
+            self.send_header('Cache-Control','no-store')
+            self.send_header('Referrer-Policy','origin')
+            self.send_header('Content-Length',str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif p.path.startswith('/assets/') and p.path[8:] in ASSET_TYPES:
+            name = p.path[8:]
+            body = (ROOT/'assets'/name).read_bytes()
+            self.send_response(200)
+            self.send_header('Content-Type',ASSET_TYPES[name])
+            self.send_header('Content-Length',str(len(body)))
+            self.send_header('X-Content-Type-Options','nosniff')
+            self.end_headers()
+            self.wfile.write(body)
+        elif p.path=='/preferences' and self.headers.get('X-Token')==TOKEN:
+            self.reply(200,client_preferences())
+        elif p.path=='/history' and self.headers.get('X-Token')==TOKEN:
+            try: self.reply(200,history_records())
+            except (OSError, ValueError): self.reply(500,{'error':'Could not read download history.'})
+        elif p.path=='/job' and self.headers.get('X-Token')==TOKEN:
+            with LOCK:
+                job=JOBS.get(parse_qs(p.query).get('id',[''])[0],{})
+                self.reply(200,{k:v for k,v in job.items() if k not in ('proc','totals','received','selected_source','download_started_at')})
+        else: self.reply(403,{'error':'Open the app using its launcher.'})
+    def do_POST(self):
+        if self.headers.get('X-Token')!=TOKEN: return self.reply(403,{'error':'Not authorized'})
+        try:
+            size=int(self.headers.get('Content-Length','0'))
+            if not 0<size<20000: raise ValueError('Invalid request')
+            req=json.loads(self.rfile.read(size))
+            if self.path=='/preferences':
+                result=save_preferences(req)
+            elif self.path=='/frame': result=preview_frame(req)
+            elif self.path=='/inspect': result=start_job(metadata,req)
+            elif self.path=='/download': result=start_job(download,req)
+            elif self.path=='/cancel':
+                with LOCK:
+                    job=JOBS[req['job']]; job['cancel']=True; proc=job.get('proc')
+                    if proc and proc.poll() is None: os.killpg(proc.pid,signal.SIGTERM)
+                result={'ok':True}
+            elif self.path=='/folder':
+                records=json.loads(HISTORY.read_text()) if HISTORY.exists() else []
+                path=req.get('file') or JOBS.get(req.get('job'),{}).get('file')
+                if not path or not (any(r['file']==path for r in records) or any(j.get('file')==path for j in JOBS.values())): raise ValueError('Choose a completed download.')
+                subprocess.run(['open','-R',path],check=True); result={'ok':True}
+            else: raise ValueError('Unknown request')
+            self.reply(200,result)
+        except Exception as e: self.reply(400,{'error':str(e)})
+
+def stop_app(*_):
+    with LOCK:
+        for job in JOBS.values():
+            proc=job.get('proc')
+            if proc and proc.poll() is None:
+                job['cancel']=True
+                try: os.killpg(proc.pid,signal.SIGTERM)
+                except ProcessLookupError: pass
+    raise SystemExit(0)
+
+if __name__=='__main__':
+    signal.signal(signal.SIGTERM,stop_app)
+    signal.signal(signal.SIGHUP,stop_app)
+    signal.signal(signal.SIGINT,stop_app)
+    server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+    url=f'http://127.0.0.1:{server.server_port}/?token={TOKEN}'
+    print(url,flush=True)
+    if '--no-browser' not in sys.argv: webbrowser.open(url)
+    server.serve_forever()

@@ -1,0 +1,5 @@
+mlx-whisper==0.4.3
+huggingface-hub==1.32.0
+numpy==2.5.3
+torch==2.14.0
+transformers==5.17.0
