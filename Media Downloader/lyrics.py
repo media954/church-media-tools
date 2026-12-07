@@ -1,0 +1,112 @@
+"""Prepare Lyrics inside Media Tools: locations, readiness, and the two jobs.
+
+The lyric scripts run in their own Python environment (mlx-whisper, torch)
+so the app bundle stays small. In the app, that environment and the models
+live in Application Support; from a repository checkout they stay in
+Lyric Tools/ exactly as Prepare Lyrics.command expects.
+"""
+import hashlib
+import math
+import os
+from pathlib import Path
+
+MODES = ('original', 'timing-trial')
+STAMP = '.requirements-sha256'
+
+
+def paths(root, storage, destination, bundled):
+    root, storage, destination = Path(root), Path(storage), Path(destination)
+    if bundled:
+        scripts = root / 'lyrics'
+        env = storage / 'lyrics' / 'venv'
+        p = {'scripts': scripts, 'env': env, 'models': storage / 'lyrics' / 'models',
+             'output': destination / 'Lyrics', 'bin': root / 'bin'}
+    else:
+        scripts = root.parent / 'Lyric Tools'
+        env = scripts / '.venv'
+        p = {'scripts': scripts, 'env': env, 'models': scripts / 'models',
+             'output': scripts / 'Transcripts', 'bin': env / 'bin'}
+    p['python'] = p['env'] / 'bin' / 'python'
+    p['requirements'] = p['scripts'] / 'requirements.txt'
+    return p
+
+
+def requirements_hash(p):
+    return hashlib.sha256(Path(p['requirements']).read_bytes()).hexdigest()
+
+
+def status(p, machine):
+    if machine != 'arm64':
+        return {'state': 'unsupported',
+                'message': 'Prepare Lyrics needs an Apple silicon Mac.'}
+    if not p['python'].is_file() or not (p['models'] / 'whisper-large-v3' / 'weights.npz').is_file():
+        return {'state': 'needs-setup',
+                'message': 'Lyrics need a one-time setup (about 4 GB download).'}
+    stamp = p['env'] / STAMP
+    try:
+        current = stamp.read_text().strip() == requirements_hash(p)
+    except OSError:
+        current = False
+    if not current:
+        return {'state': 'needs-update',
+                'message': 'This version needs an update to the lyrics setup.'}
+    return {'state': 'ready', 'message': 'Ready.'}
+
+
+def command(p, source, mode, lead):
+    path = Path(str(source))
+    if not path.is_absolute() or not path.is_file():
+        raise ValueError('Choose an existing recording.')
+    if mode not in MODES:
+        raise ValueError('Choose Original or Timing trial.')
+    try:
+        lead = float(lead)
+    except (TypeError, ValueError):
+        raise ValueError('Reading lead must be a number of seconds.') from None
+    if not math.isfinite(lead) or not 0 <= lead <= 5:
+        raise ValueError('Reading lead must be between 0 and 5 seconds.')
+    return [str(p['python']), str(p['scripts'] / 'prepare_lyrics.py'), str(path),
+            '--mode', mode, '--lead', f'{lead:g}']
+
+
+def environment(p):
+    env = dict(os.environ)
+    env.update(VF_LYRICS_MODELS=str(p['models']), VF_LYRICS_BIN=str(p['bin']),
+               VF_LYRICS_OUTPUT=str(p['output']),
+               PATH=str(p['bin']) + os.pathsep + env.get('PATH', ''),
+               PYTHONDONTWRITEBYTECODE='1')
+    env.pop('PYTHONHOME', None)
+    env.pop('PYTHONPATH', None)
+    return env
+
+
+def prepare(job, req, run, p):
+    if status(p, req.get('machine', 'arm64'))['state'] != 'ready':
+        raise ValueError('Finish the lyrics setup first.')
+    args = command(p, req.get('source'), req.get('mode', 'original'), req.get('lead', 0.5))
+    p['output'].mkdir(parents=True, exist_ok=True)
+    job.update(stage='Starting', percent=None)
+    run(job, args, environment(p))
+    if not job.get('result'):
+        raise RuntimeError('Lyrics finished without a result. Check Details.')
+    job.update(stage='Complete', percent=100)
+
+
+def setup(job, req, run, p, base_python):
+    env = environment(p)
+    job.update(stage='Creating Python environment', percent=None)
+    p['env'].parent.mkdir(parents=True, exist_ok=True)
+    if not p['python'].is_file():
+        # The app's own Python creates the environment; the venv then stands alone.
+        run(job, [str(base_python), '-m', 'venv', str(p['env'])], dict(os.environ))
+    job.update(stage='Installing lyrics packages (several minutes)')
+    run(job, [str(p['python']), '-m', 'pip', 'install', '--disable-pip-version-check',
+              '-r', str(p['requirements'])], env)
+    job.update(stage='Downloading models (about 3.5 GB)')
+    fetch = p['scripts'] / 'fetch_models.py'
+    if not fetch.is_file():
+        fetch = p['scripts'].parent / 'scripts' / 'fetch_models.py'
+    run(job, [str(p['python']), str(fetch), str(p['models'])], env)
+    (p['env'] / STAMP).write_text(requirements_hash(p))
+    job['result'] = {'setup': True}
+    job.update(stage='Complete', percent=100)

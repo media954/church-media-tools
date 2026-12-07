@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Local single-user media downloader. No remote UI access or shell interpolation."""
-import json, os, re, secrets, signal, subprocess, sys, threading, time, uuid, webbrowser, shutil, base64, math
+import json, os, re, secrets, signal, subprocess, sys, threading, time, uuid, webbrowser, shutil, base64, math, platform
 from pathlib import Path
+import lyrics
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 ROOT=Path(__file__).resolve().parent
@@ -28,6 +29,9 @@ RUNTIME=Path(os.environ.get('VF_RUNTIME',str(ROOT)))
 FFMPEG=RUNTIME/'bin'/'ffmpeg'
 NODE=RUNTIME/'bin'/'node'
 ENV=dict(os.environ, PYTHONPATH=str(RUNTIME/'vendor'))
+# Inside Media Tools.app the server lives at Contents/Resources/tool.
+BUNDLED = ROOT.name == 'tool' and ROOT.parent.name == 'Resources'
+MEDIA_SUFFIXES = ('.mp4','.mov','.mkv','.mp3','.m4a','.wav','.aac','.flac','.ogg','.opus','.webm')
 
 def preferences():
     try: return json.loads(PREFERENCES.read_text())
@@ -136,16 +140,26 @@ def validate_url(value):
 def base():
     return [sys.executable,'-m','yt_dlp','--ignore-config','--no-playlist','--no-colors','--newline','--socket-timeout','30','--retries','3','--concurrent-fragments','4','--extractor-args','youtube:skip=translated_subs','--progress-template','download:VFPROGRESS %(info.format_id)s %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s','--progress-delta','0.3','--ffmpeg-location',str(FFMPEG),'--js-runtimes','node:'+str(NODE)]
 
-def run(job, args):
+def run(job, args, env=None):
     with LOCK:
         if job.get('cancel'): raise InterruptedError('Cancelled')
-        proc=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env=ENV,start_new_session=True)
+        proc=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env=env or ENV,start_new_session=True)
         job['proc']=proc
     lines=[]
     for line in proc.stdout:
         lines.append(line)
         with LOCK:
-            if line.startswith('VFSOURCE '):
+            if line.startswith('VFSTAGE '):
+                job['stage']=line[len('VFSTAGE '):].strip()[:120]
+            elif line.startswith('VFRESULT '):
+                try:
+                    result=json.loads(line[len('VFRESULT '):])
+                    if isinstance(result,dict):
+                        job['result']=result
+                        if isinstance(result.get('srt'),str): job['file']=result['srt']
+                except ValueError:
+                    pass
+            elif line.startswith('VFSOURCE '):
                 try:
                     source = json.loads(line[len('VFSOURCE '):])
                     if isinstance(source, dict):
@@ -186,7 +200,7 @@ def run(job, args):
                     job['percent']=min(99.9,elapsed/job['process_duration']*100)
             elif line.startswith(('[Merger]','[VideoRemuxer]','[ExtractAudio]')):
                 job.update(stage='Processing',percent=None)
-            if not line.startswith(('{', 'VFSOURCE ')): job['log']=(job.get('log','')+line)[-12000:]
+            if not line.startswith(('{', 'VFSOURCE ', 'VFRESULT ')): job['log']=(job.get('log','')+line)[-12000:]
     proc.stdout.close()
     code=proc.wait()
     with LOCK: job.pop('proc',None)
@@ -469,6 +483,30 @@ def start_job(fn,req):
     threading.Thread(target=worker,args=(job,fn,req),daemon=True).start()
     return {'job':key}
 
+def lyrics_paths():
+    try: folder=destination()
+    except ValueError: folder=OUTPUT
+    return lyrics.paths(ROOT,STORAGE,folder,BUNDLED)
+
+def lyrics_state():
+    state=lyrics.status(lyrics_paths(),platform.machine())
+    try: records=history_records()
+    except (OSError, ValueError): records=[]
+    recent=[]
+    for record in records:
+        path=record.get('file')
+        if isinstance(path,str) and path.lower().endswith(MEDIA_SUFFIXES) and Path(path).is_file():
+            recent.append({'file':path,'title':record.get('title') or Path(path).stem})
+        if len(recent)==7: break
+    return dict(state,recent=recent)
+
+def lyrics_job(job,req):
+    lyrics.prepare(job,dict(req,machine=platform.machine()),run,lyrics_paths())
+
+def lyrics_setup_job(job,req):
+    if platform.machine()!='arm64': raise ValueError('Prepare Lyrics needs an Apple silicon Mac.')
+    lyrics.setup(job,req,run,lyrics_paths(),sys.executable)
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def reply(self,status,data):
@@ -504,6 +542,8 @@ class Handler(BaseHTTPRequestHandler):
         elif p.path=='/history' and self.headers.get('X-Token')==TOKEN:
             try: self.reply(200,history_records())
             except (OSError, ValueError): self.reply(500,{'error':'Could not read download history.'})
+        elif p.path=='/lyrics/status' and self.headers.get('X-Token')==TOKEN:
+            self.reply(200,lyrics_state())
         elif p.path=='/job' and self.headers.get('X-Token')==TOKEN:
             with LOCK:
                 job=JOBS.get(parse_qs(p.query).get('id',[''])[0],{})
@@ -520,6 +560,12 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/frame': result=preview_frame(req)
             elif self.path=='/inspect': result=start_job(metadata,req)
             elif self.path=='/download': result=start_job(download,req)
+            elif self.path=='/lyrics': result=start_job(lyrics_job,req)
+            elif self.path=='/lyrics/setup': result=start_job(lyrics_setup_job,req)
+            elif self.path=='/lyrics/scripts':
+                script=lyrics_paths()['scripts']/'Import Editable Lyrics.jsx'
+                if not script.is_file(): raise ValueError('The After Effects scripts are missing from this copy of the app.')
+                subprocess.run(['open','-R',str(script)],check=True); result={'ok':True}
             elif self.path=='/cancel':
                 with LOCK:
                     job=JOBS[req['job']]; job['cancel']=True; proc=job.get('proc')

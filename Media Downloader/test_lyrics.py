@@ -1,0 +1,60 @@
+import hashlib,math,os,tempfile,threading,time,unittest
+from pathlib import Path
+import lyrics
+class LyricsTests(unittest.TestCase):
+ def setUp(self):
+  self.tmp=tempfile.TemporaryDirectory();self.base=Path(self.tmp.name)
+ def tearDown(self):self.tmp.cleanup()
+ def bundled(self):
+  return lyrics.paths(self.base/'App.app'/'Contents'/'Resources'/'tool',self.base/'storage',self.base/'Downloads',True)
+ def test_paths_bundled_and_dev(self):
+  p=self.bundled();tool=self.base/'App.app'/'Contents'/'Resources'/'tool'
+  self.assertEqual(p['scripts'],tool/'lyrics');self.assertEqual(p['env'],self.base/'storage'/'lyrics'/'venv')
+  self.assertEqual(p['models'],self.base/'storage'/'lyrics'/'models');self.assertEqual(p['output'],self.base/'Downloads'/'Lyrics')
+  self.assertEqual(p['bin'],tool/'bin');self.assertEqual(p['python'],p['env']/'bin'/'python')
+  self.assertEqual(p['requirements'],tool/'lyrics'/'requirements.txt')
+  d=lyrics.paths(self.base/'repo'/'Media Downloader',self.base/'storage',self.base/'Downloads',False);scripts=self.base/'repo'/'Lyric Tools'
+  self.assertEqual(d['scripts'],scripts);self.assertEqual(d['env'],scripts/'.venv');self.assertEqual(d['models'],scripts/'models')
+  self.assertEqual(d['output'],scripts/'Transcripts');self.assertEqual(d['bin'],scripts/'.venv'/'bin')
+  self.assertEqual(d['requirements'],scripts/'requirements.txt')
+ def test_status_states(self):
+  p=self.bundled()
+  self.assertEqual(lyrics.status(p,'x86_64')['state'],'unsupported')
+  self.assertEqual(lyrics.status(p,'arm64')['state'],'needs-setup')
+  p['python'].parent.mkdir(parents=True);p['python'].write_text('')
+  weights=p['models']/'whisper-large-v3'/'weights.npz';weights.parent.mkdir(parents=True);weights.write_text('')
+  p['requirements'].parent.mkdir(parents=True);p['requirements'].write_bytes(b'mlx-whisper==1\n')
+  (p['env']/'.requirements-sha256').write_text('stale')
+  self.assertEqual(lyrics.status(p,'arm64')['state'],'needs-update')
+  (p['env']/'.requirements-sha256').write_text(hashlib.sha256(b'mlx-whisper==1\n').hexdigest())
+  self.assertEqual(lyrics.status(p,'arm64')['state'],'ready')
+ def test_command_keeps_path_as_one_argument(self):
+  p=self.bundled();song=self.base/"It's “Grace” – Live.mp3";song.write_text('')
+  cmd=lyrics.command(p,str(song),'timing-trial',0.5)
+  self.assertEqual(cmd,[str(p['python']),str(p['scripts']/'prepare_lyrics.py'),str(song),'--mode','timing-trial','--lead','0.5'])
+ def test_command_rejects(self):
+  p=self.bundled();song=self.base/'song.mp3';song.write_text('')
+  for source,mode,lead in [(str(self.base/'missing.mp3'),'original',.5),(str(song),'fast',.5),(str(song),'original',-1),(str(song),'original',6),(str(song),'original',math.nan),(str(song),'original','abc')]:
+   with self.assertRaises(ValueError):lyrics.command(p,source,mode,lead)
+ def test_environment_sets_paths(self):
+  p=self.bundled();env=lyrics.environment(p)
+  self.assertEqual(env['VF_LYRICS_MODELS'],str(p['models']));self.assertEqual(env['VF_LYRICS_BIN'],str(p['bin']))
+  self.assertEqual(env['VF_LYRICS_OUTPUT'],str(p['output']));self.assertTrue(env['PATH'].startswith(str(p['bin'])+os.pathsep))
+ def test_run_reads_stage_and_result_markers(self):
+  import server,sys
+  job={}
+  server.run(job,[sys.executable,'-c','print("VFSTAGE Grouping lyrics");print(\'VFRESULT {"srt": "/x/IMPORT.srt", "screens": 3}\')'])
+  self.assertEqual(job['stage'],'Grouping lyrics');self.assertEqual(job['result']['screens'],3);self.assertEqual(job['file'],'/x/IMPORT.srt')
+  self.assertNotIn('VFRESULT',job['log'])
+ def test_second_job_refused(self):
+  import server
+  gate=threading.Event()
+  server.start_job(lambda job,req:gate.wait(5),{})
+  try:
+   with self.assertRaisesRegex(ValueError,'Wait for the current job'):server.start_job(lambda job,req:None,{})
+  finally:
+   gate.set()
+   for _ in range(50):
+    if not any(j['state']=='running' for j in server.JOBS.values()):break
+    time.sleep(.02)
+if __name__=='__main__':unittest.main()
