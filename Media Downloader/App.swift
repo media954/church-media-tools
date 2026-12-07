@@ -1,10 +1,11 @@
 import Cocoa
+import UniformTypeIdentifiers
 import WebKit
 class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScriptMessageHandler {
  var window:NSWindow!; var web:WKWebView!; var process:Process?; var pipe:Pipe?; var initialPageLoaded=false
  func applicationDidFinishLaunching(_ notification:Notification) {
   let menu=NSMenu(); let appItem=NSMenuItem(); menu.addItem(appItem); let appMenu=NSMenu(); appItem.submenu=appMenu
-  appMenu.addItem(withTitle:"Quit Media Downloader",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+  appMenu.addItem(withTitle:"Quit Media Tools",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
   let editItem=NSMenuItem();menu.addItem(editItem);let edit=NSMenu(title:"Edit");editItem.submenu=edit
   for (title,action,key) in [("Copy","copy:","c"),("Paste","paste:","v"),("Cut","cut:","x"),("Select All","selectAll:","a")] {edit.addItem(withTitle:title,action:Selector(action),keyEquivalent:key)}
   let viewItem = NSMenuItem()
@@ -14,10 +15,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
   let fullScreen = viewMenu.addItem(withTitle:"Toggle Full Screen",action:#selector(NSWindow.toggleFullScreen(_:)),keyEquivalent:"f")
   fullScreen.keyEquivalentModifierMask = [.command,.control]
   NSApp.mainMenu=menu
-  let config=WKWebViewConfiguration();config.mediaTypesRequiringUserActionForPlayback=[];config.userContentController.add(self,name:"chooseFolder")
+  let config=WKWebViewConfiguration();config.mediaTypesRequiringUserActionForPlayback=[];config.userContentController.add(self,name:"chooseFolder");config.userContentController.add(self,name:"chooseFile");config.userContentController.add(self,name:"quitForUpdate")
   web=WKWebView(frame:.zero,configuration:config); web.navigationDelegate=self; web.underPageBackgroundColor=NSColor(white:0.13,alpha:1)
   window=NSWindow(contentRect:NSRect(x:0,y:0,width:1200,height:820),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
-  window.appearance=NSAppearance(named:.darkAqua);window.title="Media Downloader";window.minSize=NSSize(width:760,height:620);window.collectionBehavior.insert(.fullScreenPrimary);window.contentView=web;window.center();window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
+  window.appearance=NSAppearance(named:.darkAqua);window.title="Media Tools";window.minSize=NSSize(width:760,height:620);window.collectionBehavior.insert(.fullScreenPrimary);window.contentView=web;window.center();window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
   guard let root=Bundle.main.resourceURL else{return}
   let p=Process();process=p;p.executableURL=root.appendingPathComponent("python/bin/python3");p.arguments=[root.appendingPathComponent("tool/server.py").path,"--no-browser"]
   var env=ProcessInfo.processInfo.environment;env["PYTHONHOME"]=root.appendingPathComponent("python").path;env["PYTHONDONTWRITEBYTECODE"]="1";p.environment=env
@@ -52,7 +53,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
  }
  func showStartupError(_ message: String) {
   let alert = NSAlert()
-  alert.messageText = "Could not start Media Downloader"
+  alert.messageText = "Could not start Media Tools"
   alert.informativeText = message
   alert.runModal()
  }
@@ -72,11 +73,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
   decisionHandler(.allow)
  }
  func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage) {
-  guard message.name == "chooseFolder",message.frameInfo.isMainFrame,message.frameInfo.request.url?.host == "127.0.0.1" else{return}
-  let panel=NSOpenPanel();panel.canChooseDirectories=true;panel.canChooseFiles=false;panel.allowsMultipleSelection=false;panel.canCreateDirectories=true;panel.prompt="Choose folder"
+  guard message.frameInfo.isMainFrame,message.frameInfo.request.url?.host == "127.0.0.1" else{return}
+  switch message.name {
+  case "chooseFolder":
+   let panel=NSOpenPanel();panel.canChooseDirectories=true;panel.canChooseFiles=false;panel.allowsMultipleSelection=false;panel.canCreateDirectories=true;panel.prompt="Choose folder"
+   present(panel,callback:"folderChosen")
+  case "chooseFile":
+   let panel=NSOpenPanel();panel.canChooseDirectories=false;panel.canChooseFiles=true;panel.allowsMultipleSelection=false;panel.allowedContentTypes=[.audio,.movie];panel.prompt="Choose recording"
+   present(panel,callback:"fileChosen")
+  case "quitForUpdate":
+   NSApp.terminate(nil)
+  default:
+   return
+  }
+ }
+ func present(_ panel:NSOpenPanel,callback:String) {
   panel.beginSheetModal(for:window){ response in
    guard response == .OK,let path=panel.url?.path,let data=try? JSONSerialization.data(withJSONObject:[path]),let json=String(data:data,encoding:.utf8) else{return}
-   self.web.evaluateJavaScript("window.folderChosen("+json+"[0])",completionHandler:nil)
+   self.web.evaluateJavaScript("window."+callback+"("+json+"[0])",completionHandler:nil)
   }
  }
  func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{return true}

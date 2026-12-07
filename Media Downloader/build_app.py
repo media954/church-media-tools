@@ -1,5 +1,12 @@
-"""Build a new, self-contained macOS bundle at an explicit destination."""
+"""Build a new, self-contained Media Tools.app at an explicit destination.
+
+The in-app updater runs this script from freshly downloaded source with
+--runtime-from and --deps-from pointing at the installed app, so the Python
+runtime, FFmpeg, Node and yt-dlp carry over without Homebrew.
+"""
 import argparse
+import datetime
+import json
 import os
 import plistlib
 import shutil
@@ -12,6 +19,9 @@ parser.add_argument('--output', required=True, type=Path, help='New .app bundle 
 runtimes = parser.add_mutually_exclusive_group(required=True)
 runtimes.add_argument('--runtime-dir', type=Path, help='Relocatable standalone CPython 3.12 installation')
 runtimes.add_argument('--runtime-from', type=Path, help='Existing Mac app with a bundled Python runtime')
+parser.add_argument('--deps-from', type=Path,
+                    help='Existing Mac app whose bin/ and vendor/ to reuse instead of this folder')
+parser.add_argument('--commit', help='Source commit to record; defaults to the Git checkout HEAD')
 args = parser.parse_args()
 app = args.output.expanduser().resolve()
 runtime = (args.runtime_dir.expanduser().resolve() if args.runtime_dir else
@@ -22,23 +32,60 @@ if not (runtime/'bin'/'python3').is_file():
     parser.error('The source app does not have a bundled Python runtime.')
 
 source = Path(__file__).resolve().parent
+repo = source.parent
+deps = (args.deps_from.expanduser().resolve()/'Contents'/'Resources'/'tool' if args.deps_from else source)
+for name in ('bin', 'vendor'):
+    if not (deps/name).is_dir():
+        parser.error(f'{deps/name} is missing. Run downloader setup or choose another --deps-from app.')
+
 resources = app/'Contents'/'Resources'
 executables = app/'Contents'/'MacOS'
 executables.mkdir(parents=True)
 tool = resources/'tool'
 tool.mkdir(parents=True)
-for name in ('server.py','index.html'):
+for name in ('server.py', 'lyrics.py', 'updater.py', 'index.html', 'requirements.txt'):
     shutil.copy2(source/name, tool/name)
-for name in ('bin','vendor','assets'):
-    shutil.copytree(source/name, tool/name, ignore=shutil.ignore_patterns('__pycache__'))
+shutil.copytree(source/'assets', tool/'assets', ignore=shutil.ignore_patterns('__pycache__'))
+for name in ('bin', 'vendor'):
+    shutil.copytree(deps/name, tool/name, ignore=shutil.ignore_patterns('__pycache__'))
+
+# yt-dlp changes often; reinstall when this version pins a different one.
+if args.deps_from:
+    old_requirements = deps/'requirements.txt'
+    if not old_requirements.is_file() or old_requirements.read_bytes() != (source/'requirements.txt').read_bytes():
+        shutil.rmtree(tool/'vendor')
+        subprocess.run([str(runtime/'bin'/'python3'), '-m', 'pip', 'install', '--disable-pip-version-check',
+                        '--target', str(tool/'vendor'), '-r', str(source/'requirements.txt')], check=True)
+
+# Lyric scripts run in their own environment (set up from inside the app).
+lyrics = tool/'lyrics'
+lyrics.mkdir()
+for path in (repo/'Lyric Tools').iterdir():
+    if path.is_file() and (path.suffix in ('.py', '.jsx') or path.name == 'requirements.txt'):
+        shutil.copy2(path, lyrics/path.name)
+shutil.copy2(repo/'scripts'/'fetch_models.py', lyrics/'fetch_models.py')
+
+commit = args.commit
+if not commit:
+    try:
+        commit = subprocess.run(['git', '-C', str(repo), 'rev-parse', 'HEAD'], capture_output=True,
+                                text=True, check=True).stdout.strip() or None
+    except (OSError, subprocess.CalledProcessError):
+        commit = None
+(tool/'build-info.json').write_text(json.dumps({
+    'commit': commit,
+    'built': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+    'repository': 'media954/church-media-tools',
+}, indent=2))
+
 shutil.copytree(runtime, resources/'python', symlinks=True)
 shutil.copy2(source/'AppIcon.icns', resources/'AppIcon.icns')
 info = {
-    'CFBundleName':'Media Downloader',
-    'CFBundleDisplayName':'Media Downloader',
+    'CFBundleName':'Media Tools',
+    'CFBundleDisplayName':'Media Tools',
     'CFBundleIdentifier':'ca.victoryfaith.media-downloader.redesign',
-    'CFBundleVersion':'3',
-    'CFBundleShortVersionString':'3.0',
+    'CFBundleVersion':'4',
+    'CFBundleShortVersionString':'4.0',
     'CFBundleExecutable':'MediaDownloader',
     'CFBundlePackageType':'APPL',
     'LSMinimumSystemVersion':'13.0',
