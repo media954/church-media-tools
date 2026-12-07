@@ -573,7 +573,7 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/download': result=start_job(download,req)
             elif self.path=='/lyrics': result=start_job(lyrics_job,req)
             elif self.path=='/lyrics/setup': result=start_job(lyrics_setup_job,req)
-            elif self.path=='/update/check': result=updater.check(ROOT)
+            elif self.path=='/update/check': result=updater.check(ROOT,storage=STORAGE)
             elif self.path=='/update': result=start_job(update_job,req)
             elif self.path=='/update/restart':
                 with LOCK:

@@ -20,8 +20,19 @@
   async function follow(id, ui) {
     show(ui.metrics, true);
     show(ui.details, true);
+    let misses = 0;
     while (true) {
-      const s = await vf.api('/job?id=' + id);
+      let s;
+      try {
+        s = await vf.api('/job?id=' + id);
+      } catch (error) {
+        // A missed poll doesn't mean the job failed; it keeps running on the server.
+        if (++misses > 10) throw new Error('Lost contact with the app’s background service. ' + error.message);
+        await sleep(1000);
+        continue;
+      }
+      misses = 0;
+      if (!s.state) throw new Error('This job is no longer known to the app. Check again.');
       $(ui.message).textContent = s.state === 'running' ? (s.stage || 'Working…') : s.message;
       if (s.percent == null) $(ui.progress).removeAttribute('value');
       else $(ui.progress).value = s.percent;
@@ -215,6 +226,10 @@
       const r = await vf.api('/update/check', {});
       const latest = r.latest;
       const when = new Date(latest.date).toLocaleString();
+      if (r.last_error) {
+        $('updateMessage').textContent = r.last_error;
+        show('updateDetails', true);
+      }
       if (!r.can_update) {
         $('updateHeadline').textContent = 'Updates are off in this copy';
         $('updateDetail').textContent = `${r.reason} Newest on GitHub: ${latest.short} · ${latest.message} (${when}).`;
@@ -276,6 +291,10 @@
   };
   $('updateRestart').onclick = async () => {
     if (!readyJob) return;
+    if (window.downloadActive === true) {
+      $('updateMessage').textContent = 'Finish or cancel the current download or lyrics job, then restart.';
+      return;
+    }
     $('updateRestart').disabled = true;
     try {
       await vf.api('/update/restart', {job: readyJob});
@@ -283,7 +302,9 @@
       else $('updateMessage').textContent = 'Quit and reopen the app to finish.';
     } catch (error) {
       $('updateMessage').textContent = error.message;
-      $('updateRestart').disabled = false;
+    } finally {
+      // Still here after a while: the quit was declined, so the swap stood down. Allow another try.
+      setTimeout(() => { $('updateRestart').disabled = false; }, 20000);
     }
   };
 

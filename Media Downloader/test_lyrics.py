@@ -28,6 +28,22 @@ class LyricsTests(unittest.TestCase):
   self.assertEqual(lyrics.status(p,'arm64')['state'],'needs-update')
   (p['env']/'.requirements-sha256').write_text(hashlib.sha256(b'mlx-whisper==1\n').hexdigest())
   self.assertEqual(lyrics.status(p,'arm64')['state'],'ready')
+ def test_dev_checkout_without_stamp_is_ready(self):
+  p=lyrics.paths(self.base/'repo'/'Media Downloader',self.base/'storage',self.base/'Downloads',False)
+  p['python'].parent.mkdir(parents=True);p['python'].write_text('')
+  weights=p['models']/'whisper-large-v3'/'weights.npz';weights.parent.mkdir(parents=True);weights.write_text('')
+  p['requirements'].write_bytes(b'x\n')
+  self.assertEqual(lyrics.status(p,'arm64')['state'],'ready')
+ def test_setup_rebuilds_broken_environment(self):
+  from unittest import mock
+  p=self.bundled();p['python'].parent.mkdir(parents=True);p['python'].write_text('');(p['env']/'junk').write_text('')
+  p['requirements'].parent.mkdir(parents=True);p['requirements'].write_bytes(b'x\n')
+  calls=[]
+  def run(job,args,env=None):calls.append(args)
+  with mock.patch.object(lyrics,'environment_works',return_value=False):
+   lyrics.setup({},{},run,p,'/app/python3')
+  self.assertFalse((p['env']/'junk').exists())
+  self.assertEqual(calls[0],['/app/python3','-m','venv',str(p['env'])])
  def test_command_keeps_path_as_one_argument(self):
   p=self.bundled();song=self.base/"It's “Grace” – Live.mp3";song.write_text('')
   cmd=lyrics.command(p,str(song),'timing-trial',0.5)

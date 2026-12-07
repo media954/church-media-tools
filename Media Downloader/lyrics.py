@@ -8,6 +8,8 @@ Lyric Tools/ exactly as Prepare Lyrics.command expects.
 import hashlib
 import math
 import os
+import shutil
+import subprocess
 from pathlib import Path
 
 MODES = ('original', 'timing-trial')
@@ -28,6 +30,7 @@ def paths(root, storage, destination, bundled):
              'output': scripts / 'Transcripts', 'bin': env / 'bin'}
     p['python'] = p['env'] / 'bin' / 'python'
     p['requirements'] = p['scripts'] / 'requirements.txt'
+    p['bundled'] = bool(bundled)
     return p
 
 
@@ -43,6 +46,9 @@ def status(p, machine):
         return {'state': 'needs-setup',
                 'message': 'Lyrics need a one-time setup (about 4 GB download).'}
     stamp = p['env'] / STAMP
+    if not stamp.exists() and not p.get('bundled'):
+        # A checkout set up by Setup Tools.command has no stamp; trust it as before.
+        return {'state': 'ready', 'message': 'Ready.'}
     try:
         current = stamp.read_text().strip() == requirements_hash(p)
     except OSError:
@@ -92,12 +98,23 @@ def prepare(job, req, run, p):
     job.update(stage='Complete', percent=100)
 
 
+def environment_works(python):
+    try:
+        return subprocess.run([str(python), '-m', 'pip', '--version'], capture_output=True,
+                              timeout=60).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def setup(job, req, run, p, base_python):
     env = environment(p)
     job.update(stage='Creating Python environment', percent=None)
     p['env'].parent.mkdir(parents=True, exist_ok=True)
-    if not p['python'].is_file():
-        # The app's own Python creates the environment; the venv then stands alone.
+    # The venv links to the app's Python, so moving the app or an interrupted
+    # setup can leave it broken; rebuild it rather than reuse it.
+    if p['env'].exists() and not environment_works(p['python']):
+        shutil.rmtree(p['env'])
+    if not p['env'].exists():
         run(job, [str(base_python), '-m', 'venv', str(p['env'])], dict(os.environ))
     job.update(stage='Installing lyrics packages (several minutes)')
     run(job, [str(p['python']), '-m', 'pip', 'install', '--disable-pip-version-check',
@@ -107,6 +124,7 @@ def setup(job, req, run, p, base_python):
     if not fetch.is_file():
         fetch = p['scripts'].parent / 'scripts' / 'fetch_models.py'
     run(job, [str(p['python']), str(fetch), str(p['models'])], env)
+    p['env'].mkdir(parents=True, exist_ok=True)
     (p['env'] / STAMP).write_text(requirements_hash(p))
     job['result'] = {'setup': True}
     job.update(stage='Complete', percent=100)

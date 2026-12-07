@@ -79,7 +79,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
    let panel=NSOpenPanel();panel.canChooseDirectories=true;panel.canChooseFiles=false;panel.allowsMultipleSelection=false;panel.canCreateDirectories=true;panel.prompt="Choose folder"
    present(panel,callback:"folderChosen")
   case "chooseFile":
-   let panel=NSOpenPanel();panel.canChooseDirectories=false;panel.canChooseFiles=true;panel.allowsMultipleSelection=false;panel.allowedContentTypes=[.audio,.movie];panel.prompt="Choose recording"
+   let panel=NSOpenPanel();panel.canChooseDirectories=false;panel.canChooseFiles=true;panel.allowsMultipleSelection=false;panel.allowedContentTypes=[UTType.audio,UTType.movie]+["mkv","webm","opus"].compactMap{UTType(filenameExtension:$0)};panel.prompt="Choose recording"
    present(panel,callback:"fileChosen")
   case "quitForUpdate":
    NSApp.terminate(nil)

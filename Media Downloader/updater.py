@@ -20,7 +20,8 @@ BRANCH = 'main'
 LATEST_URL = f'https://api.github.com/repos/{REPO}/commits/{BRANCH}'
 ARCHIVE_URL = f'https://codeload.github.com/{REPO}/zip/{{sha}}'
 EXECUTABLE = 'MediaDownloader'
-DEV_REASON = 'Updates work in the installed app, not the development launcher.'
+FAILED = 'swap-failed.txt'
+DEV_REASON ='Updates work in the installed app, not the development launcher.'
 TOOLS_MESSAGE = ("Install Apple's command line tools: open Terminal and run "
                  "xcode-select --install, then try again.")
 
@@ -65,14 +66,29 @@ def latest(fetch=urlopen_json):
         raise RuntimeError(f'Could not reach GitHub: {detail}') from error
 
 
-def check(root, fetch=urlopen_json):
+def last_failure(storage):
+    """Report (once) why the last swap put the old app back."""
+    if storage is None:
+        return ''
+    marker = Path(storage) / 'updates' / FAILED
+    try:
+        text = marker.read_text(errors='replace').strip()
+        marker.unlink()
+    except OSError:
+        return ''
+    return 'The last update could not be installed, so the previous version was kept. ' + text[-500:]
+
+
+def check(root, fetch=urlopen_json, storage=None):
     bundle = app_bundle(root)
     commit = build_info(root).get('commit')
     current = commit[:7] if isinstance(commit, str) and commit else (
         'Development' if bundle is None else 'Unknown')
+    failure = last_failure(storage)
     newest = latest(fetch)
     return {'current': current, 'latest': newest, 'available': commit != newest['sha'],
-            'can_update': bundle is not None, 'reason': '' if bundle else DEV_REASON}
+            'can_update': bundle is not None, 'reason': '' if bundle else DEV_REASON,
+            'last_error': failure}
 
 
 def safe_extract(zip_path, dest):
@@ -111,23 +127,30 @@ def download(job, url, target):
 def swap_script(pid, old_app, new_app, backup_dir):
     q = lambda path: shlex.quote(str(path))
     name = q(PurePosixPath(str(old_app)).name)
+    work = PurePosixPath(str(new_app)).parent
+    failed = q(work.parent / FAILED)
     return f'''#!/bin/zsh
 # Media Tools update: wait for the app to quit, then put the new build in place.
 old={q(old_app)}
 new={q(new_app)}
 backup={q(backup_dir)}
-work={q(PurePosixPath(str(new_app)).parent)}
-for i in {{1..600}}; do kill -0 {int(pid)} 2>/dev/null || break; sleep 0.2; done
+work={q(work)}
+for i in {{1..75}}; do kill -0 {int(pid)} 2>/dev/null || break; sleep 0.2; done
+# The user chose to keep the app open: change nothing. Restart can be pressed again.
+kill -0 {int(pid)} 2>/dev/null && exit 0
 rm -rf -- "$backup"
 mkdir -p -- "$backup"
-if ! mv -- "$old" "$backup/"; then
+if ! error=$(mv -- "$old" "$backup/" 2>&1); then
+  print -r -- "Could not move the current app: $error" > {failed}
   open -- "$old"
   exit 1
 fi
-if mv -- "$new" "$old"; then
+if error=$(mv -- "$new" "$old" 2>&1); then
   rm -rf -- "$work"
 else
+  rm -rf -- "$old"
   mv -- "$backup/"{name} "$old"
+  print -r -- "Could not put the new app in place: $error" > {failed}
 fi
 open -- "$old"
 '''
@@ -154,10 +177,25 @@ def update(job, req, run, root, storage):
     target = latest()
     if target['sha'] == build_info(root).get('commit'):
         raise ValueError('Media Tools is already up to date.')
+    if not (os.access(bundle.parent, os.W_OK) and os.access(bundle, os.W_OK)):
+        raise ValueError(f'Media Tools can’t replace itself in “{bundle.parent}”. Move the app to a folder '
+                         'your account can change (or sign in as an administrator), then try again.')
     updates = Path(storage) / 'updates'
     work = updates / target['sha']
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
+    try:
+        build_update(job, run, bundle, target, work)
+    except BaseException:
+        # A failed or cancelled update leaves nothing behind; the app is unchanged.
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+    job['result'] = {'ready': True, 'sha': target['short'], 'message': target['message']}
+    job.update(stage='Complete', percent=100)
+
+
+def build_update(job, run, bundle, target, work):
+    updates = work.parent
     job.update(stage='Downloading update')
     archive = work / 'source.zip'
     download(job, ARCHIVE_URL.format(sha=target['sha']), archive)
@@ -175,12 +213,12 @@ def update(job, req, run, root, storage):
               '--deps-from', str(bundle), '--commit', target['sha']], dict(os.environ))
     job.update(stage='Checking the new app')
     verify(new_app, target['sha'])
+    if job.get('cancel'):
+        raise InterruptedError('Cancelled')
     script = work / 'swap.zsh'
     # The server's parent process is the app window; the swap waits for it to quit.
     script.write_text(swap_script(os.getppid(), bundle, new_app, updates / 'previous'))
     job['swap'] = str(script)
-    job['result'] = {'ready': True, 'sha': target['short'], 'message': target['message']}
-    job.update(stage='Complete', percent=100)
 
 
 def launch_swap(script):

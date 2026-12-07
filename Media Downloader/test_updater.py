@@ -52,6 +52,19 @@ class UpdaterTests(unittest.TestCase):
   script=updater.swap_script(4242,old,new,backup)
   for path in (old,new,backup):self.assertIn(shlex.quote(str(path)),script)
   self.assertNotIn(f'"{old}"',script);self.assertIn('kill -0 4242',script);self.assertTrue(script.startswith('#!/bin/zsh'))
+ def test_swap_script_gives_up_if_app_stays_open(self):
+  script=updater.swap_script(4242,PurePosixPath('/Applications/Media Tools.app'),PurePosixPath('/tmp/u/Media Tools.app'),PurePosixPath('/tmp/b'))
+  wait=script.index('kill -0 4242 2>/dev/null || break');give_up=script.index('kill -0 4242 2>/dev/null && exit 0');move=script.index('mv -- "$old" "$backup/"')
+  self.assertLess(wait,give_up);self.assertLess(give_up,move)
+ def test_swap_script_clears_partial_copy_before_rollback(self):
+  script=updater.swap_script(1,PurePosixPath('/A/Media Tools.app'),PurePosixPath('/tmp/u/Media Tools.app'),PurePosixPath('/tmp/b'))
+  rollback=script.index('else');self.assertLess(script.index('rm -rf -- "$old"',rollback),script.index('mv -- "$backup/"',rollback))
+  self.assertIn('swap-failed.txt',script)
+ def test_check_reports_last_swap_failure_once(self):
+  root=self.tool('a'*40);storage=self.base/'storage';(storage/'updates').mkdir(parents=True)
+  (storage/'updates'/'swap-failed.txt').write_text('mv: Permission denied')
+  self.assertIn('Permission denied',updater.check(root,lambda url:COMMIT,storage)['last_error'])
+  self.assertEqual(updater.check(root,lambda url:COMMIT,storage)['last_error'],'')
  def test_app_bundle(self):
   self.assertEqual(updater.app_bundle(self.tool()),self.base/'Media Tools.app')
   self.assertIsNone(updater.app_bundle(self.base/'repo'/'Media Downloader'))
