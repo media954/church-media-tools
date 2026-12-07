@@ -30,7 +30,38 @@ function fail(error) {
 }
 
 const TABS = ['download', 'lyrics', 'history', 'updates'];
+// The bottom panel belongs to the Download and Lyrics pages. Each keeps its own choice of
+// Settings or Recent.
+const DOCK_PAGES = { download: 'Export', lyrics: 'Lyrics' };
+const dockPane = { download: 'recent', lyrics: 'settings' };
+let page = 'download';
+function renderDock() {
+  show('dock', page in DOCK_PAGES);
+  if (!(page in DOCK_PAGES)) return;
+  $('settingsPaneTab').textContent = DOCK_PAGES[page];
+  const pane = dockPane[page];
+  for (const button of document.querySelectorAll('[data-pane]')) {
+    const selected = button.dataset.pane === pane;
+    button.classList.toggle('active', selected);
+    button.setAttribute('aria-selected', String(selected));
+  }
+  for (const body of document.querySelectorAll('[data-pane-body]')) body.classList.toggle('hidden', body.dataset.paneBody !== page+'-'+pane);
+}
+function setPane(name, forPage = page) {
+  dockPane[forPage] = name;
+  renderDock();
+}
+for (const button of document.querySelectorAll('[data-pane]')) button.onclick = () => setPane(button.dataset.pane);
+// Recent strips run sideways, so an up/down scroll wheel moves them left and right.
+for (const strip of document.querySelectorAll('.strip')) {
+  strip.addEventListener('wheel', event => {
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    strip.scrollLeft += event.deltaY;
+    event.preventDefault();
+  }, {passive: false});
+}
 function tab(name) {
+  page = name;
   for (const id of TABS) show(id+'Tab', id === name);
   for (const button of document.querySelectorAll('[data-tab]')) {
     const selected = button.dataset.tab === name;
@@ -38,15 +69,7 @@ function tab(name) {
     if (selected) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
-  // The bottom panel shows the settings that belong to the current page, if it has any.
-  let hasSettings = false;
-  for (const row of document.querySelectorAll('[data-settings]')) {
-    const match = row.dataset.settings === name;
-    row.classList.toggle('hidden', !match);
-    hasSettings ||= match;
-  }
-  show('dock', hasSettings);
-  $('workspace').scrollTop = 0;
+  renderDock();
   if (name === 'history') refreshHistory();
   window.vf.onTab?.(name);
 }
@@ -55,9 +78,11 @@ $('newDownload').onclick = () => {
   tab('download');
   if (isLocked) return;
   resetVideo();
+  setPane('recent');
   $('url').value = '';
   $('url').focus();
 };
+renderDock();
 $('downloadNav').onclick = () => tab('download');
 $('historyNav').onclick = () => tab('history');
 
@@ -247,8 +272,11 @@ function qualities() {
   const options = kind === 'mp3' ? ['320','256','192','160','128','96','64']
     : ['mp4','mov','mkv'].includes(kind) ? ['best',...(info?.heights || [])] : ['best'];
   $('quality').replaceChildren(...options.map(value => new Option(value === 'best' ? 'Highest available' : value+(kind === 'mp3' ? ' kbps' : 'p'),value)));
-  $('qualityNote').textContent = kind === 'mov' ? 'ProRes HQ creates larger files for editing.'
+  const note = kind === 'mov' ? 'ProRes HQ creates larger files for editing.'
     : kind === 'mp3' ? '320 kbps is the maximum export setting. Audio quality depends on the source.' : '';
+  $('qualityNote').title = note;
+  $('qualityNote').setAttribute('aria-label', note);
+  show('qualityNote', !!note);
   if (info) mode(section);
   printSummary();
 }
@@ -311,7 +339,7 @@ function lock(on) {
   isLocked = on;
   window.vf.downloadLocked = on;
   window.downloadActive = on || window.vf.toolsActive === true;
-  for (const element of document.querySelectorAll('#mediaWorkspace button,#mediaWorkspace input,#mediaWorkspace select,#url,#load')) element.disabled = on;
+  for (const element of document.querySelectorAll('#mediaWorkspace button,#mediaWorkspace input,#mediaWorkspace select,#exportPane button,#exportPane select,#exportPane input,#recentList button,#url,#load,#newDownload')) element.disabled = on;
   $('download').disabled = on || !info;
   show('cancel',on && !!job);
 }
@@ -381,6 +409,7 @@ async function loadVideo(url, saved) {
       if (saved.end > saved.start && saved.end <= info.duration) { a = saved.start; b = saved.end; }
     }
     show('mediaWorkspace',true);
+    setPane('settings','download');
     show('download',true);
     show('detailsTab',true);
     mode(a > 0 || b < info.duration-.01);
@@ -479,7 +508,7 @@ function renderHistory() {
     title.textContent = record.title || 'Download';
     detail.textContent = historyLabel(record);
     label.append(title,detail);
-    if (index < 7) {
+    if (index < 20) {
       const recent = document.createElement('button');
       recent.className = 'recent';
       const icon = document.createElement('img');

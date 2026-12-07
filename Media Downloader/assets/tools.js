@@ -94,10 +94,11 @@
       button.onclick = () => setSource(item.file);
       return button;
     });
-    if (items.length) {
-      const heading = document.createElement('small');
-      heading.textContent = 'Or pick a recent download:';
-      items.unshift(heading);
+    if (!items.length) {
+      const empty = document.createElement('p');
+      empty.className = 'muted recent-empty';
+      empty.textContent = 'Downloaded songs appear here.';
+      items.push(empty);
     }
     $('lyricRecent').replaceChildren(...items);
   }
