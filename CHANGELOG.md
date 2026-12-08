@@ -2,6 +2,14 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.12.1: The two caption templates are in, and the plugin package builds
+
+- The editor's two exported templates are now in `Premiere Importer/plugin/templates/` as `Gold with black box.mogrt` (Coolvetica) and `White single-word.mogrt` (Bebas Neue). They were pushed under the earlier names on the `premiere-caption-templates` branch.
+- Their definitions confirm what the plugin expects: 1080 × 1350, one text control `TextLayer`, the fonts locked in the template, and no effects. So the glow isn't inside the white template, and is added to the captions after importing, as the panel explains.
+- `build.py` now makes `Import Styled Captions 1.0.0.ccx` with both templates in it.
+
+Not yet run in Premiere: install the `.ccx`, run **Check template**, and try a real import.
+
 ## 1.12.0: Import Styled Captions uses the editor's two styles
 
 From the latest note on [issue #3](https://github.com/media954/church-media-tools/issues/3). Details in [docs/premiere-styled-captions.md](docs/premiere-styled-captions.md).

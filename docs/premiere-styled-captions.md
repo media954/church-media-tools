@@ -30,10 +30,11 @@ one editable text control named `TextLayer`. The plugin places one copy per capt
 
 Both fonts must be installed on the Mac that runs Premiere.
 
-**Glow.** The white style's glow comes from the editor's own **MotionPulse - Text Glow (10%)** effect. If it
-survives in the exported template, the captions have it already. If not, after importing, select every caption on the
-new track and drag **MotionPulse - Text Glow (10%)** from the Effects panel onto them; Premiere applies it to all of
-them at once. The panel says which applies when it finishes, and **Check template** reports it.
+**Glow.** The white style's glow comes from the editor's own **MotionPulse - Text Glow (10%)** effect. The exported
+white template doesn't include it (its definition lists no effects), so add it after importing: select every caption
+on the new track and drag **MotionPulse - Text Glow (10%)** from the Effects panel onto them; Premiere applies it to
+all of them at once. The panel reminds you when it finishes. A later template that includes the glow is used
+automatically, and the reminder goes away.
 
 **Colour.** The templates expose only the text, not a colour, so the plugin keeps each style's own colours and has no
 colour setting. Premiere 2027's text tools can change a caption's font and size but not its colour. For another colour,
@@ -108,8 +109,12 @@ the glow is still there. Delete the test captions and note the result in the iss
 
 ## Checked so far
 
-On Windows, without Premiere (there's no Premiere on the development PC) and without the two templates (they're on the
-editor's Mac):
+The two templates in `Premiere Importer/plugin/templates/` are the editor's exports from Premiere 2027 (made at
+59.94 fps; that doesn't matter, the plugin sets every caption's length). Their definitions confirm: 1080 × 1350, one
+text control `TextLayer` (Premiere's text type), fonts Coolvetica-Regular (gold) and BebasNeue-Regular (white), and no
+effects. Their font and size are locked in the template, which is what keeps the design intact.
+
+On Windows, without Premiere (there's no Premiere on the development PC):
 
 - `Premiere Importer/test/core.test.html`: checks of reading, grouping, frames, the two styles and retries, on files
   made by Media Tools' own exporters (`make_fixtures.py`). Serve the repository folder over http and open the page to
