@@ -9,6 +9,7 @@
   'use strict';
 
   const TICKS_PER_SECOND = 254016000000;   // Premiere's tick, the same at every frame rate
+  const PLUGIN_VERSION = '1.0.1';   // keep in step with manifest.json
   const MAX_WORDS = 12;
   /* The two looks the editor designed in Premiere and exported as Motion Graphics templates (issue #3).
      Each template is 1080 × 1350 (4:5) and has one editable text control, TextLayer. The look (font,
@@ -73,7 +74,7 @@
   function readFile(name, text) {
     const file = String(name || '');
     if (/\.srt$/i.test(file)) {
-      return {kind: 'srt', label: 'Captions SRT', title: file.replace(/\.srt$/i, '').replace(/ - Captions$/, ''),
+      return {kind: 'srt', label: 'Captions SRT', title: file.replace(/\.srt$/i, '').replace(/ - Captions$/, '').replace(/^\d+ - CAPTIONS SRT - /, ''),
               timing: 'cue', lead: 0, duration: null, cues: parseSrt(text)};
     }
     let data;
@@ -83,7 +84,7 @@
     let kind, label, lead, cues;
     if (data.schema === SHORTS_SCHEMA) {
       if ((data.schema_version || 0) > 1) fail('This transcript was made by a newer Media Tools. Update the importer.');
-      kind = 'shorts'; label = 'SEND FOR SHORTS transcript';
+      kind = 'shorts'; label = 'Media Tools transcript';
       lead = finite(data.captions_srt_reading_lead_seconds) ? data.captions_srt_reading_lead_seconds : 0;
       cues = data.cues.map((c, i) => {
         if (!finite(c.start) || !finite(c.end) || c.end < c.start) fail(`Caption ${i + 1} has broken times.`);
@@ -101,12 +102,15 @@
                 words: words && words.length ? words : null};
       });
     } else {
-      fail('This JSON file isn’t from Media Tools. Pick the Captions SRT, SEND FOR SHORTS.json or grouped-timings.json.');
+      fail('This JSON file isn’t from Media Tools. Pick “01 - PREMIERE CAPTIONS” or “02 - CAPTIONS SRT” from a ' +
+           'Media Tools run (an older run’s SEND FOR SHORTS.json or Captions.srt works too).');
     }
     cues = cues.filter(c => c.text);
     if (!cues.length) fail('This file has no caption text in it.');
     const timing = cues.every(c => c.words) ? 'word' : 'cue';
-    return {kind, label, title: clean(data.title) || file.replace(/\.json$/i, ''), timing, lead,
+    const fileTitle = file.replace(/\.json$/i, '').replace(/^\d+ - (PREMIERE CAPTIONS|SEND FOR SHORTS) - /i, '')
+      .replace(/ - SEND FOR SHORTS$/i, '');
+    return {kind, label, title: clean(data.title) || fileTitle, timing, lead,
             duration: finite(data.duration_seconds) ? data.duration_seconds : null, cues};
   }
 
@@ -306,7 +310,7 @@
             fontSize: Math.round(look.fontSize * frameHeight / DESIGN.height)};
   }
 
-  return {TICKS_PER_SECOND, DEFAULTS, MAX_WORDS, PRESETS, DESIGN, TEXT_CONTROL, readFile, parseSrt, groupWords, splitCue,
+  return {PLUGIN_VERSION, TICKS_PER_SECOND, DEFAULTS, MAX_WORDS, PRESETS, DESIGN, TEXT_CONTROL, readFile, parseSrt, groupWords, splitCue,
           buildCaptions, overLimit, frameAt, toFrames, ticks, framesPerSecond, timecode, validate, fit, importId, itemName,
           pending, preset, wordsFor, designFit};
 }));

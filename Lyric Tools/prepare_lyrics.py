@@ -77,16 +77,19 @@ def whisper_cues(data):
 
 def write_run(work, *, title, duration, lead, cues, precision, transcript, language, origin, grouping=None,
               words=DEFAULT_WORDS):
-    """Write a finished run into its (still hidden) folder. Returns (share, srt, screens, over).
+    """Write a finished run into its (still hidden) folder. Returns ({'premiere','srt','share'} paths, screens, over).
 
     cues are saved-recording times. grouping is word-timestamp data for phrase captions, regrouped
     to at most `words` words each; without it (cue-only subtitles) the Captions SRT follows the
     subtitle cues themselves, and `over` counts the ones with more words than that."""
     review = work / transcript_export.REVIEW
     review.mkdir(exist_ok=True)
-    share_name, srt_name = transcript_export.file_names(title)
+    names = transcript_export.file_names(title)
+    premiere_name, srt_name, share_name = names['premiere'], names['srt'], names['share']
     document = transcript_export.share_document(title, cues, precision, transcript, duration, origin, lead, language,
                                                 words=words)
+    # One transcript, two copies: the names say who each is for.
+    transcript_export.write_share(work / premiere_name, document)
     transcript_export.write_share(work / share_name, document)
     notes, over = [], 0
     if grouping is not None:
@@ -112,17 +115,21 @@ def write_run(work, *, title, duration, lead, cues, precision, transcript, langu
             layout += (f' {over} of these captions have more than {words} words. The source only timed whole '
                        'sentences, so they could not be split exactly. To split them, make captions again with '
                        'Transcribe on this Mac (Generate word timings for this excerpt).')
+    timing = ('word timings (each word has its own time)' if precision == 'word'
+              else 'whole-caption timings only (no per-word times)')
     (work / transcript_export.REVIEW / 'START HERE.txt').write_text(
         f'{title}\n\n'
-        f'{share_name}\n  The transcript to share for finding short clips. It needs no audio and no explanation:\n'
+        f'{premiere_name}\n  Choose this in Premiere’s Import Styled Captions panel (recommended). It has {timing}.\n\n'
+        f'{srt_name}\n  Captions to import into Premiere, After Effects or any editor. ' + layout.format(lead=lead) + '\n\n'
+        f'{share_name}\n  The same transcript, to send for finding short clips. It needs no audio and no explanation:\n'
         '  every caption has start and end seconds' + (', and the full-video time too' if document['cues'] and 'source_start' in document['cues'][0] else '') + '.\n\n'
-        f'{srt_name}\n  Captions to import (Premiere, After Effects or any editor). ' + layout.format(lead=lead) + '\n\n'
+        'Everything in this Source and Review folder is for checking only; nothing here needs sending.\n\n'
         f'Transcript source: {transcript.get("provider")}' + (f' · {transcript.get("name")}' if transcript.get('name') else '') +
         f'. Timing: {"word by word" if precision == "word" else "whole captions"}.\n'
         'Review the wording before publishing. Automatic captions and transcription can mishear names and scripture.\n\n'
         'REVIEW NOTES\n' + ('\n\n'.join(notes) if notes else 'No automatic flags. Review is still needed.') + '\n',
         encoding='utf-8')
-    return work / share_name, work / srt_name, screens, over
+    return {purpose: work / name for purpose, name in names.items()}, screens, over
 
 
 def track_label(kind):
@@ -154,9 +161,9 @@ def stop(*_):
 
 def finish_run(work, captions_dir, args, *, title, duration, cues, precision, transcript, language, origin,
                grouping, manifest):
-    """Write the files, the local manifest and publish the run. Returns (run, share, srt, screens, over)."""
+    """Write the files, the local manifest and publish the run. Returns (run, {purpose: path}, screens, over)."""
     stage('Writing captions', 94, 99.9, 2)
-    share, srt, screens, over = write_run(work, title=title, duration=duration, lead=args.lead, cues=cues,
+    files, screens, over = write_run(work, title=title, duration=duration, lead=args.lead, cues=cues,
                                           precision=precision, transcript=transcript, language=language,
                                           origin=origin, grouping=grouping, words=args.words)
     # The local manifest keeps this Mac's paths; the shared transcript never does.
@@ -164,28 +171,30 @@ def finish_run(work, captions_dir, args, *, title, duration, cues, precision, tr
         'title': title, 'origin': origin, 'lead_seconds': args.lead, 'words_per_caption': args.words,
         'duration_seconds': duration, 'timing_precision': precision, 'transcript': transcript,
         'created': datetime.now().isoformat(timespec='seconds'), 'grouping_version': 4,
-        'files': {'share': share.name, 'srt': srt.name}}), indent=2, ensure_ascii=False), encoding='utf-8')
+        'files': {purpose: path.name for purpose, path in files.items()}}), indent=2, ensure_ascii=False),
+        encoding='utf-8')
     run = transcript_export.publish_run(work, captions_dir)
-    return run, run / share.name, run / srt.name, screens, over
+    return run, {purpose: run / path.name for purpose, path in files.items()}, screens, over
 
 
-def report(run, captions_dir, share, srt, screens, over, precision, transcript, words):
-    print(f'Finished: {screens} captions.\n{share}\n{srt}', flush=True)
+def report(run, captions_dir, files, screens, over, precision, transcript, words):
+    print(f'Finished: {screens} captions.\n' + '\n'.join(str(files[p]) for p in transcript_export.PURPOSES), flush=True)
     print('VFRESULT ' + json.dumps({
         'folder': str(run), 'recording_folder': str(captions_dir.parent), 'review_folder': str(run / transcript_export.REVIEW),
-        'files': {'share': str(share), 'srt': str(srt)}, 'srt': str(srt), 'screens': screens,
+        'files': {p: str(files[p]) for p in transcript_export.PURPOSES}, 'srt': str(files['srt']), 'screens': screens,
         'precision': precision, 'transcript': transcript['kind'], 'words': words, 'over_limit': over},
         ensure_ascii=False), flush=True)
 
 
 def read_share(path):
-    """A finished run's SEND FOR SHORTS transcript, checked, as the pieces a run is made from."""
+    """A finished run's transcript (PREMIERE CAPTIONS or SEND FOR SHORTS, any name), checked, as the
+    pieces a run is made from."""
     try:
         doc = json.loads(Path(path).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         raise ValueError('Couldn’t read the earlier transcript. It may have been moved or changed.') from None
     if not isinstance(doc, dict) or doc.get('schema') != transcript_export.SCHEMA or not isinstance(doc.get('cues'), list):
-        raise ValueError('That file isn’t a Media Tools transcript (SEND FOR SHORTS).')
+        raise ValueError('That file isn’t a Media Tools transcript (PREMIERE CAPTIONS or SEND FOR SHORTS).')
     if doc.get('schema_version', 0) > transcript_export.SCHEMA_VERSION:
         raise ValueError('That transcript was made by a newer version of Media Tools. Update the app first.')
     precision = 'word' if doc.get('timing_precision') == 'word' else 'cue'
@@ -229,14 +238,14 @@ def rebuild(args):
         grouping = None
         if precision == 'word':
             grouping = {'segments': [{'text': c['text'], 'words': c['words']} for c in cues if c.get('words')]}
-        run, share, srt, screens, over = finish_run(
+        run, files, screens, over = finish_run(
             work, captions_dir, args, title=title, duration=parts['duration'], cues=cues, precision=precision,
             transcript=parts['transcript'], language=parts['language'], origin=parts['origin'], grouping=grouping,
             manifest={'rebuilt_from': str(earlier)})
     except BaseException:
         transcript_export.discard_run(work)
         raise
-    report(run, captions_dir, share, srt, screens, over, precision, parts['transcript'], args.words)
+    report(run, captions_dir, files, screens, over, precision, parts['transcript'], args.words)
 
 
 def main():
@@ -254,7 +263,8 @@ def main():
     parser.add_argument('--title', help='Title used in the output file names.')
     parser.add_argument('--duration', type=float, help='Recording length in seconds (read from the file when left out).')
     parser.add_argument('--words', default=str(DEFAULT_WORDS), help='Most words per caption, 1 to 12 (default 4).')
-    parser.add_argument('--rebuild', type=Path, help='Make new captions from a finished run\'s SEND FOR SHORTS file, '
+    parser.add_argument('--rebuild', type=Path, help='Make new captions from a finished run\'s transcript '
+                                                     '(PREMIERE CAPTIONS or SEND FOR SHORTS JSON), '
                                                      'without transcribing again. Earlier runs are left as they are.')
     args = parser.parse_args()
     try:
@@ -325,7 +335,7 @@ def main():
             cues, precision = whisper_cues(grouping), 'word'
             transcript = {'kind': 'whisper', 'provider': 'Whisper large-v3 on this Mac'}
             language = grouping.get('language')
-        run, share, srt, screens, over = finish_run(
+        run, files, screens, over = finish_run(
             work, captions_dir, args, title=title, duration=duration, cues=cues, precision=precision,
             transcript=transcript, language=language, origin=origin, grouping=grouping,
             manifest={'source': str(args.source.resolve()), 'track': info if args.track else None,
@@ -333,10 +343,10 @@ def main():
     except BaseException:
         transcript_export.discard_run(work)
         raise
-    report(run, captions_dir, share, srt, screens, over, precision, transcript, args.words)
+    report(run, captions_dir, files, screens, over, precision, transcript, args.words)
     if args.gui:
-        subprocess.run(['/usr/bin/open', '-R', str(share)], check=True)
-        dialog('on run argv\ndisplay dialog ("Ready. Send the SEND FOR SHORTS file to whoever picks the clips, and import the Captions SRT into your editor.\n\n" & item 1 of argv) buttons {"OK"} default button "OK" with title "Prepare Captions"\nend run', run)
+        subprocess.run(['/usr/bin/open', '-R', str(files['premiere'])], check=True)
+        dialog('on run argv\ndisplay dialog ("Ready. Choose 01 - PREMIERE CAPTIONS in Premiere’s Import Styled Captions panel, or import 02 - CAPTIONS SRT into any editor. Send 03 - SEND FOR SHORTS to whoever picks the clips.\n\n" & item 1 of argv) buttons {"OK"} default button "OK" with title "Prepare Captions"\nend run', run)
 
 
 if __name__ == '__main__':

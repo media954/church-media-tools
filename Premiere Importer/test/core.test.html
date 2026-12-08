@@ -33,7 +33,9 @@ let F = {};
 
 async function load() {
   for (const name of ['Sunday Sermon - Captions.srt', 'Sunday Sermon - SEND FOR SHORTS.json',
-                      'grouped-timings.json', 'Sunday Welcome - SEND FOR SHORTS.json']) {
+                      'grouped-timings.json', 'Sunday Welcome - SEND FOR SHORTS.json',
+                      '01 - PREMIERE CAPTIONS - Sunday Sermon.json', '02 - CAPTIONS SRT - Sunday Sermon.srt',
+                      '01 - PREMIERE CAPTIONS - Sunday Welcome.json']) {
     const response = await fetch('fixtures/' + encodeURIComponent(name));
     F[name] = {name, text: await response.text()};
   }
@@ -64,6 +66,29 @@ test('A cue-only transcript is read as cue timing', () => {
   const file = read('Sunday Welcome - SEND FOR SHORTS.json');
   eq([file.kind, file.timing], ['shorts', 'cue']);
   eq(file.cues.length, 3);
+});
+
+test('1.13.0 purpose-first names read exactly like the earlier names, with the same title', () => {
+  const pairs = [['01 - PREMIERE CAPTIONS - Sunday Sermon.json', 'Sunday Sermon - SEND FOR SHORTS.json', 'word'],
+                 ['02 - CAPTIONS SRT - Sunday Sermon.srt', 'Sunday Sermon - Captions.srt', 'cue'],
+                 ['01 - PREMIERE CAPTIONS - Sunday Welcome.json', 'Sunday Welcome - SEND FOR SHORTS.json', 'cue']];
+  for (const [fresh, legacy, timing] of pairs) {
+    const a = read(fresh), b = read(legacy);
+    eq([a.kind, a.timing, a.title, a.cues], [b.kind, timing, b.title, b.cues], fresh);
+  }
+});
+
+test('A renamed file is read by its contents; the title falls back to the name without its prefix', () => {
+  const doc = JSON.parse(F['01 - PREMIERE CAPTIONS - Sunday Sermon.json'].text);
+  delete doc.title;
+  eq(C.readFile('01 - PREMIERE CAPTIONS - Baptism Sunday.json', JSON.stringify(doc)).title, 'Baptism Sunday');
+  eq(C.readFile('my captions.json', JSON.stringify(doc)).timing, 'word');
+  eq(C.readFile('anything.srt', F['02 - CAPTIONS SRT - Sunday Sermon.srt'].text).kind, 'srt');
+});
+
+test('Corrupt or foreign JSON gets a message naming the files to pick', () => {
+  throws(() => C.readFile('01 - PREMIERE CAPTIONS - X.json', '{"cues": [ broken'), /.+/);
+  throws(() => C.readFile('other.json', '{"cues": []}'), /01 - PREMIERE CAPTIONS/);
 });
 
 for (const max of [1, 2, 4, 7, 12]) test(`Regrouping word timings to at most ${max} keeps every word, in order`, () => {

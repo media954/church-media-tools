@@ -7,7 +7,7 @@ The steps follow Adobe's guide, [Create styles for captions](https://helpx.adobe
 ## First time: make the style
 
 1. In Media Tools, choose **Words per caption** (4 is the default) and make the captions. Use **Reveal Captions SRT** on the finished screen.
-2. In Premiere, import the `<title> - Captions.srt` file (**File › Import**) and drag it onto the timeline above the video. Premiere makes a caption track from it.
+2. In Premiere, import the `02 - CAPTIONS SRT - <title>.srt` file (`<title> - Captions.srt` in runs made before 1.13.0) (**File › Import**) and drag it onto the timeline above the video. Premiere makes a caption track from it.
 3. Select the captions on that track in the Timeline.
 4. In the **Properties** panel set:
    - the font family and its style (weight), for example **Arial** and **Bold**;

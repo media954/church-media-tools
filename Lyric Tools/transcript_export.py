@@ -3,9 +3,13 @@
 Each recording has a stable folder with Media/ and Captions/. Every caption run gets its own
 numbered folder, Captions/Run 001, Run 002…, published only once it is complete:
 
-  <title> - SEND FOR SHORTS.json   one self-contained transcript to share (no audio needed)
-  <title> - Captions.srt           captions to import into an editor
-  Source and Review/               raw provider data, review copies and the local manifest
+  01 - PREMIERE CAPTIONS - <title>.json   the transcript for Import Styled Captions in Premiere (recommended)
+  02 - CAPTIONS SRT - <title>.srt         captions to import into any editor
+  03 - SEND FOR SHORTS - <title>.json     the same transcript, to share for picking clips (no audio needed)
+  Source and Review/                      raw provider data, review copies and the local manifest
+
+Runs made before 1.13.0 hold '<title> - SEND FOR SHORTS.json' and '<title> - Captions.srt';
+run_files() finds either naming.
 """
 import json
 import os
@@ -72,7 +76,7 @@ def seconds(value):
 
 
 def share_document(title, cues, precision, transcript, duration, origin=None, lead=0.0, language=None, words=None):
-    """The SEND FOR SHORTS transcript: readable on its own, with no local paths in it.
+    """The run's transcript (PREMIERE CAPTIONS and SEND FOR SHORTS): readable on its own, no local paths.
 
     cues: [{'start', 'end', 'text', 'words'?}] in saved-media seconds.
     transcript: {'kind': 'youtube-uploaded'|'youtube-auto'|'whisper', 'provider', 'name'?}.
@@ -127,9 +131,64 @@ def share_document(title, cues, precision, transcript, duration, origin=None, le
     return doc
 
 
+# What each file in a run is for, named purpose first so the right one is easy to pick in a file dialog.
+# premiere and share hold the same transcript document; the names say who each copy is for.
+NAMES = {'premiere': ('01 - PREMIERE CAPTIONS - ', '.json'),
+         'srt': ('02 - CAPTIONS SRT - ', '.srt'),
+         'share': ('03 - SEND FOR SHORTS - ', '.json')}
+# Runs made before 1.13.0, and files already sent to people, use these.
+LEGACY = {'srt': ' - Captions.srt', 'share': ' - SEND FOR SHORTS.json'}
+PURPOSES = ('premiere', 'srt', 'share')
+
+
 def file_names(title):
+    """{'premiere', 'srt', 'share'}: the file names for a new run."""
     base = safe_name(title, limit=110)
-    return f'{base} - SEND FOR SHORTS.json', f'{base} - Captions.srt'
+    return {purpose: f'{prefix}{base}{suffix}' for purpose, (prefix, suffix) in NAMES.items()}
+
+
+def purpose_of(name):
+    """'premiere', 'srt' or 'share' for a run file's name (new or earlier naming), else None."""
+    name = str(name)
+    for purpose, (prefix, suffix) in NAMES.items():
+        if name.startswith(prefix) and name.endswith(suffix) and len(name) > len(prefix) + len(suffix):
+            return purpose
+    for purpose, suffix in LEGACY.items():
+        if name.endswith(suffix) and len(name) > len(suffix):
+            return purpose
+    return None
+
+
+def title_from(name):
+    """The title part of a run file's name."""
+    name = str(name)
+    for prefix, suffix in NAMES.values():
+        if name.startswith(prefix) and name.endswith(suffix):
+            return name[len(prefix):-len(suffix)]
+    for suffix in LEGACY.values():
+        if name.endswith(suffix):
+            return name[:-len(suffix)]
+    return Path(name).stem
+
+
+def run_files(run):
+    """{purpose: path} for the files in a finished run folder, whichever naming it used.
+    Review-only files (in Source and Review) are never included."""
+    found = {}
+    run = Path(run)
+    if not run.is_dir():
+        return found
+    for path in sorted(run.iterdir()):
+        purpose = purpose_of(path.name) if path.is_file() else None
+        if purpose and purpose not in found:
+            found[purpose] = path
+    return found
+
+
+def transcript_file(run):
+    """The run's transcript document (the Premiere captions, else the SEND FOR SHORTS copy), or None."""
+    files = run_files(run)
+    return files.get('premiere') or files.get('share')
 
 
 def write_share(path, document):

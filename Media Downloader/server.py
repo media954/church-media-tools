@@ -295,7 +295,7 @@ def run(job, args, env=None):
                     if isinstance(result,dict):
                         job['result']=result
                         files=result.get('files') if isinstance(result.get('files'),dict) else {}
-                        main=files.get('share') or result.get('srt')
+                        main=files.get('premiere') or files.get('share') or result.get('srt')
                         if isinstance(main,str): job['file']=main
                 except ValueError:
                     pass
@@ -1007,20 +1007,22 @@ def words_for(req):
     return caption_groups.checked_words(value)
 
 def caption_runs(source,record):
-    """This recording's finished caption runs, newest first: [(run folder, share file)]."""
+    """This recording's finished caption runs, newest first: [(run folder, transcript file)].
+    Runs of either naming count (transcript_export.run_files)."""
     folder=captions_home(source,record)/'Captions'
     runs=[]
     if folder.is_dir():
         for item in folder.iterdir():
             match=transcript_export.RUN.match(item.name)
-            share=next(iter(sorted(item.glob('* - SEND FOR SHORTS.json'))),None) if match and item.is_dir() else None
+            share=transcript_export.transcript_file(item) if match and item.is_dir() else None
             if share: runs.append((int(match[1]),item,share))
     return [(item,share) for _,item,share in sorted(runs,reverse=True)]
 
 def checked_share(value):
-    """A finished run's SEND FOR SHORTS file: <recording>/Captions/Run NNN/<title> - SEND FOR SHORTS.json."""
+    """A finished run's transcript: <recording>/Captions/Run NNN/ and named as a PREMIERE CAPTIONS or
+    SEND FOR SHORTS JSON, new naming or earlier."""
     path=Path(str(value or ''))
-    if (not path.is_absolute() or not path.name.endswith(' - SEND FOR SHORTS.json')
+    if (not path.is_absolute() or transcript_export.purpose_of(path.name) not in ('premiere','share')
             or not transcript_export.RUN.match(path.parent.name) or path.parent.parent.name!='Captions'):
         raise ValueError('Choose captions you made earlier.')
     if not path.is_file(): raise ValueError('Those captions have been moved or deleted.')

@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import server
 import caption_groups as cg
+import transcript_export
 from test_captions_workflow import Temp, run_prepare
 
 FIXTURES = Path(__file__).resolve().parent / 'fixtures'
@@ -253,7 +254,7 @@ class ServerLimitTests(Temp):
         self.assertEqual(done.returncode, 0, done.stderr)
         preview = server.caption_preview({'file': str(media), 'words': 2, 'lead': 0})
         self.assertEqual((preview['from'], preview['split'], preview['over_limit']), ('Run 001 (Whisper)', True, 0))
-        self.assertEqual(preview['run'], result['files']['share'])
+        self.assertEqual(preview['run'], result['files']['premiere'])
         self.assertEqual(preview['captions'][0]['text'], 'Good morning,')
         self.assertLessEqual(len(preview['captions']), server.PREVIEW_CAPTIONS)
 
@@ -278,9 +279,74 @@ class ServerLimitTests(Temp):
 
     def test_rebuild_only_accepts_finished_runs(self):
         home, media = self.recording()
-        for bad in (str(media), str(home / 'Captions' / 'Run 001' / 'x.json'), 'relative - SEND FOR SHORTS.json'):
+        for bad in (str(media), str(home / 'Captions' / 'Run 001' / 'x.json'), 'relative - SEND FOR SHORTS.json',
+                    str(home / 'Captions' / 'Run 001' / '02 - CAPTIONS SRT - Sunday Sermon.srt'),
+                    str(home / 'Captions' / 'Run 001' / 'Source and Review' / 'grouped-timings.json')):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 server.checked_share(bad)
+
+    def legacy_run(self, home):
+        """A run as Media Tools wrote it before 1.13.0: the old names, no Premiere file."""
+        done, result = run_prepare(home / 'Media' / 'Sunday Sermon.mp3', '--transcript', WORDS, '--lead', 0,
+                                   '--words', 4, '--duration', 20, '--captions-dir', home / 'Captions',
+                                   '--title', 'Sunday Sermon')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        run = Path(result['folder'])
+        Path(result['files']['premiere']).unlink()
+        Path(result['files']['share']).rename(run / 'Sunday Sermon - SEND FOR SHORTS.json')
+        Path(result['files']['srt']).rename(run / 'Sunday Sermon - Captions.srt')
+        return run
+
+    def test_earlier_runs_with_the_old_names_still_preview_and_rebuild(self):
+        home, media = self.recording()
+        run = self.legacy_run(home)
+        legacy = run / 'Sunday Sermon - SEND FOR SHORTS.json'
+        self.assertEqual(transcript_export.run_files(run),
+                         {'share': legacy, 'srt': run / 'Sunday Sermon - Captions.srt'})
+        preview = server.caption_preview({'file': str(media), 'words': 2, 'lead': 0})
+        self.assertEqual((preview['from'], preview['run']), ('Run 001 (Whisper)', str(legacy)))
+        self.assertEqual(server.checked_share(str(legacy)), legacy)
+        job = {}
+        with patch.object(server, 'run', side_effect=lambda job_, args, env=None, **_: self.real(job_, args)):
+            server.rebuild_job(job, {'file': str(legacy), 'words': 2, 'lead': 0})
+        files = {k: Path(v).name for k, v in job['result']['files'].items()}
+        self.assertEqual(files, {'premiere': '01 - PREMIERE CAPTIONS - Sunday Sermon.json',
+                                 'srt': '02 - CAPTIONS SRT - Sunday Sermon.srt',
+                                 'share': '03 - SEND FOR SHORTS - Sunday Sermon.json'})
+        self.assertEqual(Path(job['result']['folder']).name, 'Run 002')
+        # The newest run is the new-named one, and the preview now reads its Premiere file.
+        preview = server.caption_preview({'file': str(media), 'words': 2, 'lead': 0})
+        self.assertEqual(Path(preview['run']).name, '01 - PREMIERE CAPTIONS - Sunday Sermon.json')
+        # The earlier run is untouched.
+        self.assertTrue(legacy.is_file())
+
+    def test_a_rebuilt_run_can_be_rebuilt_from_either_json(self):
+        home, media = self.recording()
+        done, first = run_prepare(media, '--transcript', WORDS, '--lead', 0, '--words', 4, '--duration', 20,
+                                  '--captions-dir', home / 'Captions', '--title', 'Sunday Sermon')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for n, key in enumerate(('premiere', 'share'), 2):
+            job = {}
+            with patch.object(server, 'run', side_effect=lambda job_, args, env=None, **_: self.real(job_, args)):
+                server.rebuild_job(job, {'file': first['files'][key], 'words': 3, 'lead': 0})
+            self.assertEqual(Path(job['result']['folder']).name, f'Run {n:03}')
+            self.assertEqual(job['result']['precision'], 'word')
+            self.assertEqual(Path(job['result']['files']['premiere']).name, '01 - PREMIERE CAPTIONS - Sunday Sermon.json')
+
+    def test_names_are_recognised_by_purpose(self):
+        names = transcript_export.file_names('Baptism Sunday')
+        self.assertEqual(names, {'premiere': '01 - PREMIERE CAPTIONS - Baptism Sunday.json',
+                                 'srt': '02 - CAPTIONS SRT - Baptism Sunday.srt',
+                                 'share': '03 - SEND FOR SHORTS - Baptism Sunday.json'})
+        cases = {**{n: p for p, n in names.items()},
+                 'Baptism Sunday - SEND FOR SHORTS.json': 'share', 'Baptism Sunday - Captions.srt': 'srt',
+                 'grouped-timings.json': None, 'START HERE.txt': None, '01 - PREMIERE CAPTIONS - .json': None,
+                 'REVIEW ONLY - Flagged Captions.srt': None}
+        for name, purpose in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(transcript_export.purpose_of(name), purpose)
+        for name in [*names.values(), 'Baptism Sunday - SEND FOR SHORTS.json', 'Baptism Sunday - Captions.srt']:
+            self.assertEqual(transcript_export.title_from(name), 'Baptism Sunday')
 
 
 if __name__ == '__main__':

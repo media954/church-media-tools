@@ -19,6 +19,7 @@ APP = Path(__file__).resolve().parent.parent / 'Media Downloader'
 sys.path.insert(0, str(APP.parent / 'Lyric Tools'))
 import caption_groups  # noqa: E402
 import caption_tracks  # noqa: E402
+import transcript_export  # noqa: E402
 FIXTURES = APP / 'fixtures'
 RUNS = set()   # recordings that have had a pretend caption run
 TYPES = {'.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -194,7 +195,7 @@ def pretend_preview(req):
         cues = [{'start': s['start'], 'end': s['end'], 'text': s['text'].strip(),
                  'words': [dict(w, word=w['word'].strip()) for w in s['words']]} for s in data['segments']]
         precision, source = 'word', (f'Run {runs[-1]:03} (Whisper)' if runs else 'the subtitles saved with this download')
-        share = f'{info["folder"]}/Captions/Run {runs[-1]:03}/{info["title"]} - SEND FOR SHORTS.json' if runs else None
+        share = f'{info["folder"]}/Captions/Run {runs[-1]:03}/01 - PREMIERE CAPTIONS - {info["title"]}.json' if runs else None
     elif saved:
         cues, precision = caption_tracks.read_track(FIXTURES / 'sentence-subtitles.en.srt')
         source, share = 'the subtitles saved with this download', None
@@ -336,26 +337,26 @@ class Handler(BaseHTTPRequestHandler):
             number = len([r for r in RUNS if r[0] == folder]) + 1
             RUNS.add((folder, number))
             new = f'{folder}/Captions/Run {number:03}'
-            title = share.rsplit('/', 1)[-1].replace(' - SEND FOR SHORTS.json', '')
-            files = {'share': f'{new}/{title} - SEND FOR SHORTS.json', 'srt': f'{new}/{title} - Captions.srt'}
+            title = transcript_export.title_from(share.rsplit('/', 1)[-1])
+            files = {k: f'{new}/{n}' for k, n in transcript_export.file_names(title).items()}
             return self.reply(plan([('Making captions from the saved timings', 1.5, False)],
                                    result={'folder': new, 'recording_folder': folder, 'files': files, 'srt': files['srt'],
                                            'screens': 31, 'precision': 'word', 'words': req.get('words'), 'over_limit': 0},
-                                   file=files['share']))
+                                   file=files['premiere']))
         if path in ('/lyrics', '/lyrics/captions'):
             whisper = path == '/lyrics'
             info = source_info(req.get('source'))
             number = len([r for r in RUNS if r[0] == info['folder']]) + 1
             RUNS.add((info['folder'], number))
             run = f'{info["folder"]}/Captions/Run {number:03}'
-            files = {'share': f'{run}/{info["title"]} - SEND FOR SHORTS.json', 'srt': f'{run}/{info["title"]} - Captions.srt'}
+            files = {k: f'{run}/{n}' for k, n in transcript_export.file_names(info['title']).items()}
             stages = ([('Reading recording', 1, False), ('Transcribing', 10, True), ('Grouping captions', 1, False)]
                       if whisper else [('Getting YouTube subtitles', 2, False), ('Writing the transcript', 1, False)])
             return self.reply(plan(stages, result={'folder': run, 'recording_folder': info['folder'], 'files': files,
                                                    'srt': files['srt'], 'screens': 42, 'words': req.get('words'),
                                                    'over_limit': 0,
                                                    'precision': 'word' if whisper or 'auto' in str(req.get('track')) else 'cue'},
-                                   file=files['share'],
+                                   file=files['premiere'],
                                    log='Preparing locally. No assistant or cloud API is used.\n[preview] Pretend transcript.\n'))
         if path == '/update/check':
             return self.reply({'current': '1.8.1', 'available': True, 'can_update': True, 'reason': '', 'last_error': '',

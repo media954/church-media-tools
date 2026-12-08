@@ -1,6 +1,6 @@
 """Writes the importer's test files with Media Tools' own exporters, so they have exactly the shape the
 editor will pick: a Captions SRT, a SEND FOR SHORTS transcript (word-timed and cue-only) and a
-grouped-timings.json. Run it again after changing the exporters:
+grouped-timings.json, under earlier names and under the 1.13.0 purpose-first names. Run it again after changing the exporters:
 
     python "Premiere Importer/test/make_fixtures.py"
 """
@@ -53,6 +53,12 @@ def main():
                                                  lead=LEAD, language='en', words=WORDS)
     (OUT / 'Sunday Welcome - SEND FOR SHORTS.json').write_text(json.dumps(cue_share, indent=2, ensure_ascii=False) + '\n',
                                                                encoding='utf-8', newline='\n')
+    # The same files under the names runs get from 1.13.0 (purpose first), so both namings are tested.
+    word_names, cue_names = transcript_export.file_names('Sunday Sermon'), transcript_export.file_names('Sunday Welcome')
+    for source, target in (('Sunday Sermon - SEND FOR SHORTS.json', word_names['premiere']),
+                           ('Sunday Sermon - Captions.srt', word_names['srt']),
+                           ('Sunday Welcome - SEND FOR SHORTS.json', cue_names['premiere'])):
+        (OUT / target).write_bytes((OUT / source).read_bytes())
     print('Wrote', ', '.join(sorted(p.name for p in OUT.iterdir())))
 
 

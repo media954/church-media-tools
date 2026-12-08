@@ -160,9 +160,19 @@ class RunTests(Temp):
                                          origin={'url': 'https://www.youtube.com/watch?v=abc123', 'video_id': 'abc123'})
         self.assertEqual(done.returncode, 0, done.stderr)
         share, srt = Path(result['files']['share']), Path(result['files']['srt'])
-        self.assertEqual(share.name, 'Sunday Service - SEND FOR SHORTS.json')
-        self.assertEqual(srt.name, 'Sunday Service - Captions.srt')
+        premiere = Path(result['files']['premiere'])
+        self.assertEqual(premiere.name, '01 - PREMIERE CAPTIONS - Sunday Service.json')
+        self.assertEqual(srt.name, '02 - CAPTIONS SRT - Sunday Service.srt')
+        self.assertEqual(share.name, '03 - SEND FOR SHORTS - Sunday Service.json')
         self.assertEqual(share.parent.name, 'Run 001')
+        # The Premiere file and the Send for shorts file are the same transcript.
+        self.assertEqual(premiere.read_text(encoding='utf-8'), share.read_text(encoding='utf-8'))
+        # Only the three purpose-named files sit in the run; the rest is for review.
+        self.assertEqual(sorted(p.name for p in share.parent.iterdir() if p.is_file()),
+                         sorted([premiere.name, srt.name, share.name]))
+        notes = (share.parent / 'Source and Review' / 'START HERE.txt').read_text(encoding='utf-8')
+        self.assertIn('whole-caption timings only', notes)
+        self.assertIn(premiere.name, notes)
         doc = json.loads(share.read_text(encoding='utf-8'))
         self.assertEqual((doc['schema_version'], doc['language'], doc['timing_precision']), (1, 'en', 'cue'))
         self.assertEqual(doc['transcript']['kind'], 'youtube-uploaded')
@@ -384,7 +394,7 @@ class ServerTests(Temp):
         job = {}
         server.captions_job(job, {'source': str(media), 'lead': 0, 'track': 'saved', 'track_name': 'English'})
         share = Path(job['file'])
-        self.assertEqual(share, home / 'Captions' / 'Run 001' / 'Sunday Service - SEND FOR SHORTS.json')
+        self.assertEqual(share, home / 'Captions' / 'Run 001' / '01 - PREMIERE CAPTIONS - Sunday Service.json')
         self.assertEqual(Path(job['result']['recording_folder']), home)
         doc = json.loads(share.read_text(encoding='utf-8'))
         self.assertEqual((doc['transcript']['kind'], doc['transcript']['name'], doc['timing_precision']),

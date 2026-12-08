@@ -7,19 +7,23 @@
 <body>
 <main>
   <h1>Import Styled Captions</h1>
+  <!-- Always visible, even if the rest of the panel fails to start. -->
+  <p id="status" role="status" class="status"></p>
 
   <section>
     <button id="choose" class="primary">Choose captions file…</button>
-    <p class="hint" id="chooseHint">A Media Tools Captions SRT, SEND FOR SHORTS.json or grouped-timings.json.</p>
-    <dl id="fileInfo" hidden>
-      <dt>File</dt><dd id="fileName"></dd>
-      <dt>Timing</dt><dd id="timing"></dd>
-      <dt>First caption</dt><dd id="firstCaption"></dd>
-      <dt>Placement</dt><dd id="placementText"></dd>
-    </dl>
+    <p class="hint" id="chooseHint">Pick “01 - PREMIERE CAPTIONS” (best: word timings) or “02 - CAPTIONS SRT” from a
+      Media Tools run. Renamed files and older runs’ SEND FOR SHORTS.json, Captions.srt or grouped-timings.json work too.</p>
+    <p id="fileError" class="error-text is-hidden"></p>
+    <div id="fileInfo" class="facts is-hidden">
+      <div class="fact-label">File</div><div id="fileName" class="fact"></div>
+      <div class="fact-label">Timing</div><div id="timing" class="fact"></div>
+      <div class="fact-label">First caption</div><div id="firstCaption" class="fact"></div>
+      <div class="fact-label">Placement</div><div id="placementText" class="fact"></div>
+    </div>
   </section>
 
-  <section id="cueChoice" hidden>
+  <section id="cueChoice" class="is-hidden">
     <p class="label">This file has no word timings</p>
     <label class="choice"><input type="radio" name="cueMode" value="keep" checked> Keep original timing</label>
     <label class="choice"><input type="radio" name="cueMode" value="split"> Split approximately <span class="hint">(within each caption; times are estimated)</span></label>
@@ -36,7 +40,7 @@
   </section>
 
   <section>
-    <div id="preview" aria-hidden="true"><span id="previewText">Your first caption shows here</span></div>
+    <div id="preview"><span id="previewText">Your first caption shows here</span></div>
     <p class="hint">Preview only: the font, colours, box and place in the frame come from the template in Premiere.</p>
   </section>
 
@@ -46,21 +50,22 @@
     <label class="choice"><input type="radio" name="placement" value="playhead"> Start at playhead</label>
   </section>
 
-  <p id="warning" class="warning" hidden></p>
-  <p id="status" role="status" class="status"></p>
+  <p id="warning" class="warning is-hidden"></p>
 
   <section class="actions">
     <button id="import" class="primary" disabled>Add captions</button>
     <button id="refresh">Update from sequence</button>
+    <p id="sequenceText" class="hint"></p>
+    <p id="importReason" class="hint"></p>
   </section>
 
-  <details>
-    <summary>Check the template (first time in a new Premiere version)</summary>
-    <p class="hint">Adds one test caption at the playhead on a new track, sets its length, text and colour, then reports what
-      Premiere did. Delete the test caption afterwards.</p>
+  <section class="check">
+    <p class="label">Check the templates (first time, and after a Premiere update)</p>
+    <p class="hint">Use a test sequence. Adds one test caption per style at the playhead on a new track, sets its length
+      and text, then reports what Premiere did. Delete the test captions afterwards.</p>
     <button id="check">Check template</button>
     <pre id="checkReport"></pre>
-  </details>
+  </section>
 </main>
 <script src="captions-core.js"></script>
 <script src="main.js"></script>

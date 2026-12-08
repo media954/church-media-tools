@@ -482,14 +482,21 @@
     await runLyrics(response.job, setup);
   };
 
-  // The finished run: the two files the editor needs, each by what it is for, with its real path.
+  // What a run's timing is, said plainly wherever its files are listed.
+  const timingName = precision => precision === 'word' ? 'word timings' : 'whole-caption timing (no per-word times)';
+
+  // The finished run: its files by what each is for, with the real path. Earlier runs may have no
+  // Premiere captions file; their SEND FOR SHORTS file works in Premiere too.
   function showResult(result) {
     const files = result?.files || {};
+    show('lyricPremiere', !!files.premiere);
     show('lyricShare', !!files.share);
     show('lyricFinder', !!files.srt);
     show('lyricFolder', !!result?.recording_folder);
+    const timing = result?.precision ? `, ${timingName(result.precision)}` : '';
     const list = $('lyricFiles');
-    list.replaceChildren(...[['Transcript for shorts', files.share], ['Captions SRT', files.srt]].filter(([, p]) => p).map(([label, p]) => {
+    list.replaceChildren(...[[`Premiere captions (recommended)${timing}`, files.premiere], ['Captions SRT, for any editor', files.srt],
+      ['Send for shorts', files.share]].filter(([, p]) => p).map(([label, p]) => {
       const row = document.createElement('li');
       const name = document.createElement('b');
       name.textContent = label + ': ';
@@ -498,7 +505,7 @@
       row.append(name, where);
       return row;
     }));
-    show('lyricFiles', !!files.share);
+    show('lyricFiles', !!(files.premiere || files.share || files.srt));
   }
 
   // Follows a captions, transcription or setup job to the end; also used to pick one up again after a reload.
@@ -527,8 +534,9 @@
         const words = lastResult.words;
         $('lyricHeadline').textContent = `Ready: ${lastResult.screens ?? ''} captions` +
           (words ? `, at most ${words} word${words === 1 ? '' : 's'} each` : '');
-        $('lyricMessage').textContent = `Saved in ${run}. Send the transcript to whoever picks the clips, and import the SRT into your editor` +
-          '.' +
+        $('lyricMessage').textContent = `Saved in ${run}, with ${timingName(lastResult.precision)}. ` +
+          'Choose 01 - PREMIERE CAPTIONS in Premiere’s Import Styled Captions panel, or import the SRT into any editor. ' +
+          'Send 03 - SEND FOR SHORTS to whoever picks the clips.' +
           (lastResult.over_limit ? ` ${lastResult.over_limit} captions are longer: these subtitles only time whole sentences. ` +
             'Generate word timings for this excerpt to split them.' : '') + ' Review the wording first.';
         showResult(lastResult);
@@ -563,6 +571,7 @@
     finally { $('lyricCancel').disabled = false; }
   };
   const say = error => { $('lyricMessage').textContent = error.message; };
+  $('lyricPremiere').onclick = () => vf.reveal(lastResult?.files?.premiere).catch(say);
   $('lyricShare').onclick = () => vf.reveal(lastResult?.files?.share).catch(say);
   $('lyricFinder').onclick = () => vf.reveal(lastResult?.files?.srt).catch(say);
   $('lyricFolder').onclick = () => vf.api('/open-folder', {folder: lastResult?.recording_folder}).catch(say);

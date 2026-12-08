@@ -3,16 +3,25 @@
 One panel in Premiere that turns a Media Tools captions file into timed, editable caption graphics on their own video
 track, in one of the editor's two styles. From [issue #3](https://github.com/media954/church-media-tools/issues/3).
 
-It reads any of the three files Media Tools makes:
+Each Media Tools caption run (from 1.13.0) holds three files, named by what they're for. Use **Reveal Premiere
+captions** on the finished Captions screen to find the first one:
 
-| File | Timing | What the plugin does |
+| File | What it's for |
+| --- | --- |
+| `01 - PREMIERE CAPTIONS - <title>.json` | **choose this in the panel** (recommended) |
+| `02 - CAPTIONS SRT - <title>.srt` | the alternative: works in the panel and in any editor |
+| `03 - SEND FOR SHORTS - <title>.json` | the same transcript as 01, to send to whoever picks the clips |
+
+The panel reads the file's contents, not its name, so renamed files work, and so do earlier runs' files
+(`<title> - SEND FOR SHORTS.json`, `<title> - Captions.srt`, and `grouped-timings.json` from the review folder).
+What it does depends on the timing in the file, which the panel shows as soon as you choose it:
+
+| Timing | From | What the plugin does |
 | --- | --- | --- |
-| `<title> - SEND FOR SHORTS.json` from a Whisper run | every word | regroups to the words per caption, half a second early for reading, as the SRT does |
-| `grouped-timings.json` (in the run's review folder) | every word | the same |
-| `<title> - Captions.srt` | whole captions | keeps them, or splits long ones (see below) |
-| `SEND FOR SHORTS.json` from YouTube subtitles | whole captions | the same |
+| word timings | a Whisper run, or YouTube automatic subtitles | regroups to the words per caption, half a second early for reading, as the SRT does |
+| whole-caption timing | any SRT, or a transcript from uploaded YouTube subtitles | keeps the captions, or splits long ones (see below) |
 
-Word-timed files (from a Whisper run) give the accurate result, especially for one word at a time.
+Word-timed files give the accurate result, especially for one word at a time.
 
 Needs **Premiere 25.6 or later**; the editor's Mac has Premiere 2027 (27.x), where writing caption text through a
 template is documented.
@@ -43,9 +52,9 @@ to the captions the way the glow is added.
 
 ## Install
 
-1. Download [`Import Styled Captions 1.0.0.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.0.ccx)
+1. Download [`Import Styled Captions 1.0.1.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.1.ccx)
    (it's kept in the repository at `Premiere Importer/release/`). From a terminal on the Mac:
-   `curl -L -o "$HOME/Downloads/Import Styled Captions 1.0.0.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.0.ccx"`
+   `curl -L -o "$HOME/Downloads/Import Styled Captions 1.0.1.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.1.ccx"`
 2. Quit Premiere, then double-click the `.ccx` file. Creative Cloud installs it (it may say the plugin isn't from the
    Adobe marketplace; that's expected for a plugin made for this church).
 3. Open Premiere. The panel is under **Window › UXP Plugins › Import Styled Captions** (in some versions the menu is
@@ -91,7 +100,7 @@ that the template's text could be set; if not, it removes that caption and stops
 
 1. Copy the two exported templates into `Premiere Importer/plugin/templates/`, named exactly
    `White single-word.mogrt` and `Gold with black box.mogrt`.
-2. Run `python3 "Premiere Importer/build.py"`. It makes `Premiere Importer/dist/Import Styled Captions 1.0.0.ccx`, and
+2. Run `python3 "Premiere Importer/build.py"`. It makes `Premiere Importer/dist/Import Styled Captions 1.0.1.ccx`, and
    refuses if a template is missing.
 3. Raise `version` in `Premiere Importer/plugin/manifest.json` first, so Premiere sees an update, and copy the new
    `.ccx` into `Premiere Importer/release/` (replacing the old one) so the download link above serves it. It can also be
@@ -99,8 +108,8 @@ that the template's text could be set; if not, it removes that caption and stops
 
 ## Check template (the prototype from the issue)
 
-Before using the plugin on a real project, and after a Premiere update, open the panel, expand **Check the
-template** and click **Check template** with a 1080 × 1350 sequence open. It:
+Before using the plugin on a real project, and after a Premiere update, open the panel, scroll to **Check the
+templates** and click **Check template** with a 1080 × 1350 sequence open. It:
 
 - records the Premiere version and the sequence's size, frame rate and start timecode;
 - adds one test caption per style at the playhead on a new track, asking for an exact length of two seconds;
@@ -123,8 +132,13 @@ On Windows, without Premiere (there's no Premiere on the development PC):
 - `Premiere Importer/test/core.test.html`: checks of reading, grouping, frames, the two styles and retries, on files
   made by Media Tools' own exporters (`make_fixtures.py`). Serve the repository folder over http and open the page to
   run them.
-- The panel itself, opened in a browser on a pretend 1080 × 1350 sequence: file details, the two styles and the locked
-  word count, timing choices, warnings, the preview and remembering the choices.
+- `Premiere Importer/test/panel.test.html`: the real panel started the way Premiere's plugin engine starts it (no
+  `Option`, no `replaceChildren`, pretend `premierepro` and `uxp` modules, no demo mode). It checks that the menus fill,
+  one click opens the file picker once, a file shows its name and timing with no sequence open, cancel and corrupt
+  files keep the earlier choice, Update from sequence says what it found, the style lock and restore, a double click
+  adds each caption once, a template without `TextLayer` has its graphic removed again, and the panel still starts
+  with saved settings unreadable or without Premiere's modules. Run against the 1.0.0 panel, 13 of its 14 checks fail.
+- The panel in a browser with `?demo` on a pretend 1080 × 1350 sequence, for the look.
 
 **Not yet checked in Premiere**: inserting the templates, writing `TextLayer`, trimming, the glow, the fonts,
 the "nothing else moved" check, retrying, saving and reopening, and installing the `.ccx`.

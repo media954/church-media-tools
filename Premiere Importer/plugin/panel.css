@@ -1,24 +1,37 @@
-body { margin: 0; color: #e8e8e8; background: #232323; font: 13px/1.4 system-ui, sans-serif; }
-main { padding: 12px 14px 18px; }
-h1 { font-size: 16px; font-weight: 700; margin: 0 0 12px; }
+/* Media Tools' own colours (Media Downloader/assets/interface.css defaults). Only colours differ from
+   the first version; sizes and layout are unchanged. */
+body { margin: 0; color: #eeeef1; background: #171719; font: 13px/1.4 system-ui, sans-serif; }
+main { padding: 12px 14px 18px; background: #1c1c1f; }
+h1 { font-size: 16px; font-weight: 700; margin: 0 0 12px; color: #eeeef1; }
 section { margin-bottom: 14px; }
-.hint { color: #a0a0a0; font-size: 12px; margin: 4px 0 0; }
-.label { font-weight: 600; margin: 0 0 4px; }
+.is-hidden { display: none; }
+.hint { color: #a5a5ae; font-size: 12px; margin: 4px 0 0; }
+.label { font-weight: 600; margin: 0 0 4px; color: #eeeef1; }
 .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 .row select { width: 140px; }
 .choice { display: flex; align-items: center; margin: 4px 0; }
 .choice input { margin-right: 6px; }
 .choice .hint { margin: 0 0 0 5px; }
-dl { margin: 10px 0 0; }
-dt { color: #a0a0a0; font-size: 11px; margin-top: 6px; }
-dd { margin: 0; }
-button { margin-right: 8px; }
-button.primary { font-weight: 600; }
-#preview { position: relative; width: 100%; height: 180px; background: #2b2b2b; border: 1px solid #4a4a4a; overflow: hidden; }
+.facts { margin: 10px 0 0; padding: 8px 10px; background: #222225; border: 1px solid #38383f; border-radius: 4px; }
+.fact-label { color: #a5a5ae; font-size: 11px; margin-top: 6px; }
+.fact-label:first-child { margin-top: 0; }
+.fact { margin: 0; }
+
+button { margin-right: 8px; color: #eeeef1; background: #29292e; border: 1px solid #38383f; border-radius: 4px; padding: 4px 10px; }
+button:hover { background: #323238; }
+button.primary { font-weight: 600; color: #171719; background: #aebcf7; border-color: #aebcf7; }
+button.primary:hover { background: #c3cdf9; }
+button:focus { outline: 2px solid #aebcf7; outline-offset: 1px; }
+button:disabled, button.primary:disabled { color: #6d6d76; background: #222225; border-color: #38383f; }
+select { color: #eeeef1; background: #29292e; border: 1px solid #38383f; }
+select:focus { outline: 2px solid #aebcf7; }
+select:disabled { color: #6d6d76; }
+
+#preview { position: relative; width: 100%; height: 180px; background: #222225; border: 1px solid #38383f; overflow: hidden; }
 #previewText { position: absolute; left: 7%; right: 7%; top: 80%; text-align: center; font-weight: 700; font-family: Arial, sans-serif; line-height: 1.2; }
 #previewText span { padding: 2px 6px; }
-.warning { color: #ffcf66; }
-.status { min-height: 18px; }
-.status.error { color: #ff8a80; }
-.status.done { color: #8fe0a6; }
-pre { white-space: pre-wrap; font-size: 11px; color: #c8c8c8; }
+.warning { color: #eeeef1; background: #30364c; border-left: 3px solid #aebcf7; padding: 6px 8px; }
+.status { min-height: 18px; margin: 0 0 10px; }
+.status.error, .error-text { color: #ef8a7d; }
+.status.done { color: #aebcf7; }
+pre { white-space: pre-wrap; font-size: 11px; color: #a5a5ae; }

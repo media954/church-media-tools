@@ -2,6 +2,45 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.13.0: The Premiere panel starts in Premiere, and caption files are named by purpose
+
+From the latest note on [issue #3](https://github.com/media954/church-media-tools/issues/3).
+
+**Import Styled Captions 1.0.1** ([download](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.1.ccx); install over 1.0.0)
+
+- **Starts in Premiere.** 1.0.0 stopped at start-up with `Option is not defined`, because Premiere's plugin engine has no `Option`. The panel now builds its menus and radio buttons with plain elements only (no `Option`, `replaceChildren`, `:checked` or `hidden`), wires its buttons first and once, and shows any start-up problem in a status line under the title. Saved settings that can't be read no longer stop it. It only runs as a demo when opened in a browser with `?demo`, never by accident.
+- **Choosing a file doesn't need a sequence.** Premiere's own file picker opens; the file's name and timing (word timings, or whole-caption timing) show at once. A file that can't be used gets its own message and the earlier file stays; Cancel keeps it too. **Update from sequence** names the sequence it found, or says what to open. **Add captions** is enabled only with a usable file and a sequence, and says what's missing otherwise.
+- **Safer adding.** If a caption's text or length can't be set, the graphic just inserted is removed again. Every caption must have an editable `TextLayer`. Add captions and Check template can't run at the same time, and a double click adds nothing twice.
+- **Media Tools' colours**: the panel now uses the app's dark greys, its blue accent for the main button and focus, and its red for errors.
+
+**Media Tools: caption files named by what they're for**
+
+- New caption runs hold `01 - PREMIERE CAPTIONS - <title>.json` (the one to choose in the panel), `02 - CAPTIONS SRT - <title>.srt` (any editor) and `03 - SEND FOR SHORTS - <title>.json` (the same transcript, to send for picking clips). Review-only files stay in `Source and Review`.
+- The finished Captions screen lists all three, says whether the run has word timings or whole-caption timing, and has **Reveal Premiere captions** as its main button, beside Reveal Captions SRT and Reveal Send for shorts.
+- Earlier runs, with `<title> - SEND FOR SHORTS.json` and `<title> - Captions.srt`, still preview, rebuild and import as before; a rebuilt run gets the new names. The panel reads a file by its contents, so renamed files work.
+
+### What was checked, and where
+
+Automatic, on the Windows development PC (no Premiere, no Mac):
+
+- `Premiere Importer/test/panel.test.html` (new): 14 checks of the real panel started as Premiere's engine starts it: no global `Option`, one click opens the picker exactly once, cancel, corrupt JSON, old and new file names, both timings, no sequence, Update from sequence, the style lock and restore, double-click on Add captions, a template without `TextLayer`, unreadable saved settings and missing Premiere modules. All pass; against the 1.0.0 panel, 13 fail.
+- `Premiere Importer/test/core.test.html`: 32 checks pass, including the new file names, renamed files and corrupt JSON.
+- Media Downloader's tests: 140 run; all pass except the one that needs FFmpeg, which this PC doesn't have. New ones cover the new names, earlier-named runs (preview and rebuild), rebuilding from either JSON, and rejecting the SRT and review files as rebuild sources.
+- The Captions page in the Windows preview: the finished screen's three files, the timing and the Reveal buttons.
+- The `.ccx` was rebuilt as 1.0.1 from the plugin folder; its `main.js` is identical to the source and has no `new Option`.
+
+**Not yet checked in Premiere**: everything above that needs Premiere itself.
+
+### For the editor's Mac
+
+1. Quit Premiere. Download `Import Styled Captions 1.0.1.ccx` from the link above and double-click it to install over 1.0.0.
+2. Open Premiere and the panel (**Window › UXP Plugins › Import Styled Captions**). The status line under the title should be empty or calm, and the Style menu should list both styles.
+3. Click **Choose captions file…** once: the picker should open once. Cancel it: nothing should change.
+4. Choose again and pick a `01 - PREMIERE CAPTIONS` file (or an older SEND FOR SHORTS file) with no sequence open: its name and timing should show, and Add captions should say to open a sequence.
+5. Open a 1080 × 1350 sequence and click **Update from sequence**: it should name the sequence, and Add captions should become available.
+6. Click **Add captions** and check the captions on the new track.
+7. On a test sequence, click **Check template** and paste its report into the issue.
+
 ## 1.12.2: The Premiere plugin can be downloaded from the repository
 
 - `Import Styled Captions 1.0.0.ccx` is now kept in `Premiere Importer/release/`, with a direct download link and a one-line `curl` command in [docs/premiere-styled-captions.md](docs/premiere-styled-captions.md#install). It's the same package `build.py` makes, with both templates in it.
