@@ -10,13 +10,10 @@ from huggingface_hub import HfApi, snapshot_download
 
 models = (Path(sys.argv[1]).expanduser() if len(sys.argv) > 1
           else Path(__file__).resolve().parents[1] / 'Lyric Tools' / 'models')
+# Original Whisper only. Files already in place are kept and not downloaded again.
 MODELS = [
     ('whisper-large-v3', 'mlx-community/whisper-large-v3-mlx',
      '49e6aa286ad60c14352c404340ded53710378a11', ['config.json', 'weights.npz']),
-    ('wav2vec2-base-960h', 'facebook/wav2vec2-base-960h',
-     '22aad52d435eb6dbaf354bdad9b0da84ce7d6156',
-     ['config.json', 'model.safetensors', 'vocab.json', 'preprocessor_config.json',
-      'tokenizer_config.json', 'special_tokens_map.json']),
 ]
 
 

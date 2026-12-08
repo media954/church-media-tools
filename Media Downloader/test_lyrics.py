@@ -34,10 +34,28 @@ class LyricsTests(unittest.TestCase):
   self.assertEqual(lyrics.status(p,'arm64')['state'],'ready')
  def test_missing_pieces_need_repair(self):
   p=self.bundled();self.install(p)
-  (p['models']/'wav2vec2-base-960h'/'vocab.json').unlink();p['python'].unlink()
+  (p['models']/'whisper-large-v3'/'weights.npz').unlink();p['python'].unlink()
   state=lyrics.status(p,'arm64')
   self.assertEqual(state['state'],'needs-repair')
-  self.assertIn('Python environment',state['details']);self.assertIn('vocab.json',state['details'])
+  self.assertIn('Python environment',state['details']);self.assertIn('weights.npz',state['details'])
+ def test_original_only_setup_needs_no_alignment_model(self):
+  # A clean Original-only setup is Ready with Whisper alone; an older setup's extra model is ignored.
+  p=self.bundled();self.install(p)
+  self.assertEqual(list(lyrics.MODEL_FILES),['whisper-large-v3'])
+  p['requirements'].parent.mkdir(parents=True);p['requirements'].write_bytes(b'mlx-whisper==1\n')
+  (p['env']/'.requirements-sha256').write_text(hashlib.sha256(b'mlx-whisper==1\n').hexdigest())
+  self.assertFalse((p['models']/'wav2vec2-base-960h').exists())
+  self.assertEqual(lyrics.status(p,'arm64')['state'],'ready')
+ def test_previous_requirements_stay_ready(self):
+  # Installed for the old requirements (Whisper plus Timing trial packages): no update needed.
+  p=self.bundled();self.install(p)
+  p['requirements'].parent.mkdir(parents=True);p['requirements'].write_bytes(b'mlx-whisper==2\n')
+  (p['env']/'.requirements-sha256').write_text(next(iter(lyrics.COMPATIBLE_STAMPS)))
+  self.assertEqual(lyrics.status(p,'arm64')['state'],'ready')
+ def test_requirements_have_no_alignment_packages(self):
+  text=(Path(lyrics.__file__).resolve().parent.parent/'Lyric Tools'/'requirements.txt').read_text()
+  packages=[l.split('==')[0] for l in text.splitlines() if l and not l.startswith('#')]
+  self.assertIn('mlx-whisper',packages);self.assertNotIn('transformers',packages)
  def test_dev_checkout_without_stamp_is_ready(self):
   p=lyrics.paths(self.base/'repo'/'Media Downloader',self.base/'storage',self.base/'Downloads',False)
   self.install(p)
@@ -87,12 +105,20 @@ class LyricsTests(unittest.TestCase):
     lyrics.install_pip({},lambda *a,**k:None,p,'/app/python3',{},download=lambda u,t:Path(t).write_text(''))
  def test_command_keeps_path_as_one_argument(self):
   p=self.bundled();song=self.base/"It's “Grace” – Live.mp3";song.write_text('')
-  cmd=lyrics.command(p,str(song),'timing-trial',0.5)
-  self.assertEqual(cmd,[str(p['python']),str(p['scripts']/'prepare_lyrics.py'),str(song),'--mode','timing-trial','--lead','0.5'])
+  cmd=lyrics.command(p,str(song),0.5)
+  self.assertEqual(cmd,[str(p['python']),str(p['scripts']/'prepare_lyrics.py'),str(song),'--lead','0.5'])
+ def test_older_mode_choice_is_ignored(self):
+  # A page or saved choice from before still sends mode: 'timing-trial'; Original runs.
+  p=self.bundled();song=self.base/'song.mp3';song.write_text('');calls=[]
+  from unittest import mock
+  def run(job,args,env=None):calls.append(args);job['result']={'srt':'x'}
+  with mock.patch.object(lyrics,'status',return_value={'state':'ready'}):
+   lyrics.prepare({},{'source':str(song),'mode':'timing-trial','lead':0},run,p)
+  self.assertNotIn('--mode',calls[0]);self.assertNotIn('timing-trial',calls[0])
  def test_command_rejects(self):
   p=self.bundled();song=self.base/'song.mp3';song.write_text('')
-  for source,mode,lead in [(str(self.base/'missing.mp3'),'original',.5),(str(song),'fast',.5),(str(song),'original',-1),(str(song),'original',6),(str(song),'original',math.nan),(str(song),'original','abc')]:
-   with self.assertRaises(ValueError):lyrics.command(p,source,mode,lead)
+  for source,lead in [(str(self.base/'missing.mp3'),.5),(str(song),-1),(str(song),6),(str(song),math.nan),(str(song),'abc')]:
+   with self.assertRaises(ValueError):lyrics.command(p,source,lead)
  def test_environment_sets_paths(self):
   p=self.bundled();env=lyrics.environment(p)
   self.assertEqual(env['VF_LYRICS_MODELS'],str(p['models']));self.assertEqual(env['VF_LYRICS_BIN'],str(p['bin']))

@@ -1,6 +1,6 @@
 """Prepare Lyrics inside Media Tools: locations, readiness, and the two jobs.
 
-The lyric scripts run in their own Python environment (mlx-whisper, torch)
+The lyric scripts run in their own Python environment (mlx-whisper)
 so the app bundle stays small. In the app, that environment and the models
 live in Application Support; from a repository checkout they stay in
 Lyric Tools/ exactly as Prepare Lyrics.command expects.
@@ -14,8 +14,10 @@ from pathlib import Path
 
 import progress
 
-MODES = ('original', 'timing-trial')
 STAMP = '.requirements-sha256'
+# Setups made for the previous requirements, which only added the retired Timing trial's packages
+# (transformers); Original Whisper runs the same in them, so they stay Ready without an update.
+COMPATIBLE_STAMPS = {'e52df17e09e15f5d593e87eb66a2575572e3a9f0b053bf9d03959f7f6890acfb'}
 
 
 def paths(root, storage, destination, bundled):
@@ -40,12 +42,10 @@ def requirements_hash(p):
     return hashlib.sha256(Path(p['requirements']).read_bytes()).hexdigest()
 
 
-# Every file the lyric scripts load (the same list scripts/fetch_models.py downloads).
+# Every file the lyric scripts load (the same list scripts/fetch_models.py downloads). Only Original
+# Whisper is used now; an older setup's alignment model is left where it is, unused.
 MODEL_FILES = {
     'whisper-large-v3': ('config.json', 'weights.npz'),
-    'wav2vec2-base-960h': ('config.json', 'model.safetensors', 'vocab.json',
-                           'preprocessor_config.json', 'tokenizer_config.json',
-                           'special_tokens_map.json'),
 }
 
 
@@ -71,7 +71,7 @@ def status(p, machine):
     started = p['env'].exists() or p['models'].exists()
     if missing and not started:
         return {'state': 'needs-setup',
-                'message': 'Captions need a one-time setup (about 4 GB download).'}
+                'message': 'Transcribing on this Mac needs a one-time setup (about 3.5 GB download).'}
     if missing:
         return {'state': 'needs-repair',
                 'message': 'Part of the captions setup is missing. Repair downloads only what is missing.',
@@ -81,7 +81,8 @@ def status(p, machine):
         # A checkout set up by Setup Tools.command has no stamp; trust it as before.
         return {'state': 'ready', 'message': 'Ready.'}
     try:
-        current = stamp.read_text().strip() == requirements_hash(p)
+        saved = stamp.read_text().strip()
+        current = saved == requirements_hash(p) or saved in COMPATIBLE_STAMPS
     except OSError:
         current = False
     if not current:
@@ -90,12 +91,11 @@ def status(p, machine):
     return {'state': 'ready', 'message': 'Ready.'}
 
 
-def command(p, source, mode, lead):
+def command(p, source, lead, extra=()):
+    """Original Whisper (the only local mode). extra: further prepare_lyrics.py options."""
     path = Path(str(source))
     if not path.is_absolute() or not path.is_file():
         raise ValueError('Choose an existing recording.')
-    if mode not in MODES:
-        raise ValueError('Choose Original or Timing trial.')
     try:
         lead = float(lead)
     except (TypeError, ValueError):
@@ -103,7 +103,7 @@ def command(p, source, mode, lead):
     if not math.isfinite(lead) or not 0 <= lead <= 5:
         raise ValueError('Show early by must be between 0 and 5 seconds.')
     return [str(p['python']), str(p['scripts'] / 'prepare_lyrics.py'), str(path),
-            '--mode', mode, '--lead', f'{lead:g}']
+            '--lead', f'{lead:g}', *map(str, extra)]
 
 
 def environment(p):
@@ -117,10 +117,11 @@ def environment(p):
     return env
 
 
-def prepare(job, req, run, p):
+def prepare(job, req, run, p, extra=()):
+    # req may still carry 'mode' from an older page or saved choice; Original is the only mode now.
     if status(p, req.get('machine', 'arm64'))['state'] != 'ready':
         raise ValueError('Finish the captions setup first.')
-    args = command(p, req.get('source'), req.get('mode', 'original'), req.get('lead', 0))
+    args = command(p, req.get('source'), req.get('lead', 0), extra)
     p['output'].mkdir(parents=True, exist_ok=True)
     # prepare_lyrics.py announces its own phases (VFPHASE) and reports transcription progress.
     progress.phase(job, 0, 2, 'Starting', expected=2)
@@ -209,7 +210,7 @@ def setup(job, req, run, p, base_python):
     run(job, [str(p['python']), '-m', 'pip', 'install', '--disable-pip-version-check',
               '-r', str(p['requirements'])], env)
     # fetch_models.py reports the bytes it has downloaded (VFFRACTION).
-    progress.phase(job, 30, 99, 'Downloading models (about 3.5 GB)')
+    progress.phase(job, 30, 99, 'Downloading the speech model (about 3 GB)')
     fetch = p['scripts'] / 'fetch_models.py'
     if not fetch.is_file():
         fetch = p['scripts'].parent / 'scripts' / 'fetch_models.py'

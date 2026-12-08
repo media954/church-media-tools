@@ -38,7 +38,7 @@
   let lyricState = null, lyricSource = '', lyricJob = null, lyricFile = null, lyricFolder = null, lastOutcome = null;
 
   function lyricControls(disabled) {
-    for (const id of ['chooseRecording', 'lyricMode', 'lyricLead', 'leadDown', 'leadUp']) $(id).disabled = disabled;
+    for (const id of ['chooseRecording', 'lyricLead', 'leadDown', 'leadUp']) $(id).disabled = disabled;
     for (const button of $('lyricRecent').querySelectorAll('button')) button.disabled = disabled;
     if (!disabled) renderLead();
   }
@@ -180,7 +180,7 @@
         return;
       }
       $('lyricLead').removeAttribute('aria-invalid');
-      request = {source: lyricSource, mode: $('lyricMode').value, lead};
+      request = {source: lyricSource, lead};
     }
     let response;
     try {

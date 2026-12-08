@@ -43,8 +43,8 @@ See [release notes](CHANGELOG.md) for interface changes and setup findings.
 
 - **Download**: paste a YouTube, TikTok, Instagram or Facebook link, choose the format and an optional section, then download. The preview shows the video's thumbnail. **Export options** is open below it to change the format, quality, subtitles, destination or **Even out volume**. While downloading, the status line says what is happening (which track, how much, how fast). Paste several links together to download them one after another. When the file is audio or video, **Make captions** sends it straight to the Captions page.
 - **Settings › Downloading**: **Update download engine** gets the newest yt-dlp without rebuilding the app (it also checks weekly). **Sign in with your browser** lets private or members-only videos download.
-- **Captions** (for songs, sermons or any recording): choose a recording or a recent download, pick **Original** (fastest) or **Timing trial** (slower, with extra word alignment), set **Show early by** with the − and + buttons (0 s by default), then press **Make captions**.
-  - The first time, the button says **Set up captions**. It installs the speech-recognition packages and downloads the models, about 4 GB. Keep the app open until it finishes.
+- **Captions** (for songs, sermons or any recording): choose a recording or a recent download, set **Show early by** with the − and + buttons (0 s by default), then press **Make captions**.
+  - The first time, the button says **Set up captions**. It installs the speech-recognition packages and downloads the Whisper model, about 3.5 GB in all. Keep the app open until it finishes.
   - Results go to a **Lyrics** folder inside your download folder. Import **IMPORT - Grouped Lyrics.srt** into After Effects with *Import Editable Lyrics.jsx* (in the app's `tool/lyrics` folder). Review wording and timing before use.
 - **Check for updates** compares the app with the latest version on GitHub.
   - **Update now** downloads that version and builds a new copy of the app using this app's own Python, FFmpeg and Node, then checks it.

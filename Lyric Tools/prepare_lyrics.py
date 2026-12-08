@@ -216,20 +216,20 @@ def main():
     parser.add_argument('source', nargs='?', type=Path)
     parser.add_argument('--lead', type=float, default=.5)
     parser.add_argument('--gui', action='store_true')
-    parser.add_argument('--mode', choices=['original', 'timing-trial'], default='original')
+    # Original Whisper is the only mode. 'timing-trial' is still accepted from older launchers.
+    parser.add_argument('--mode', choices=['original', 'timing-trial'], default='original', help=argparse.SUPPRESS)
     parser.add_argument('--transcript', type=Path, help='Reuse existing word-timestamp JSON instead of transcribing.')
     args = parser.parse_args()
     if args.gui:
         args.source = Path(dialog('POSIX path of (choose file with prompt "Choose the song recording (MP3, WAV, M4A or MP4)")'))
-        mode = dialog('button returned of (display dialog "Choose processing mode.\nOriginal: the existing fast method.\nTiming trial: English decoding plus a local word-alignment pass. Slower; singing may still need review." buttons {"Cancel", "Timing trial", "Original"} default button "Original" cancel button "Cancel" with title "Prepare Lyrics")')
-        args.mode = 'timing-trial' if mode == 'Timing trial' else 'original'
         answer = dialog('text returned of (display dialog "How many seconds BEFORE singing should each lyric appear?\n0.5 is the TOTAL reading lead; 0 means no lead.\nEach phrase will stay until the next begins." default answer "0.5" buttons {"Cancel", "Prepare Lyrics"} default button "Prepare Lyrics" with title "Prepare Lyrics")')
         args.lead = float(answer.replace(',', '.'))
     if args.source is None or not args.source.is_file():
         parser.error('Choose an existing recording.')
     if not math.isfinite(args.lead) or not 0 <= args.lead <= 5:
         parser.error('Reading lead must be between 0 and 5 seconds.')
-    trial = args.mode == 'timing-trial'
+    if args.mode == 'timing-trial':
+        print('Timing trial has been retired; using Original Whisper.', flush=True)
     stage('Reading recording', 2, 3, 1)
     duration = audio_duration(args.source)
     stem = re.sub(r'[/\x00-\x1f:]', '-', args.source.stem)[:110]
@@ -243,45 +243,16 @@ def main():
             shutil.copy2(raw_srt, output / 'lyrics.srt')
     else:
         # transcribe.py reports the share of the recording it has worked through.
-        stage('Transcribing', 3, 70 if trial else 94)
+        stage('Transcribing', 3, 94)
         command = [sys.executable, str(ROOT / 'transcribe.py'), str(args.source.resolve()), str(output)]
-        if args.mode == 'timing-trial':
-            command.append('--english')
         subprocess.run(command, check=True)
     data = json.loads((output / 'transcript.json').read_text(encoding='utf-8'))
-    raw_data = data
-    timing_status = 'Original word timestamps'
-    if args.mode == 'timing-trial':
-        # timing_refine reports each phrase it has aligned.
-        stage('Aligning timing', 70, 94)
-        try:
-            from timing_refine import refine
-            from copy import deepcopy
-            data = deepcopy(data)
-            # Group only after alignment, so pause/duration decisions use the
-            # best available times. Preserve the timing pass itself unchanged.
-            for segment in data.get('segments', []):
-                segment.pop('group_word_counts', None)
-            data, report = refine(args.source, data)
-            timing_status = f"Timing trial: {report.get('accepted', 0)} segments aligned, {report.get('retained', 0)} retained. Not audio-verified."
-        except Exception as exc:
-            # The original transcript remains a usable result if alignment fails.
-            report = {'status': 'failed', 'error': str(exc)}
-            timing_status = 'Alignment unavailable: original timings retained. ' + str(exc)
-            print(timing_status, flush=True)
-        for segment in data.get('segments', []):
-            segment['group_word_counts'] = [len(c) for c in split_words(segment.get('words', []))]
-        data['grouping_version'] = 3
-        (output / 'timing-report.json').write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding='utf-8')
-        (output / 'aligned-transcript.json').write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding='utf-8')
-    if args.mode == 'timing-trial':
-        from timing_review import write_review
-        write_review(output, args.source, raw_data, data, report)
-    stage('Grouping captions', 94 if not trial else 96, 99.9, 2)
+    timing_status = 'Original Whisper word timestamps'
+    stage('Grouping captions', 94, 99.9, 2)
     count = write_outputs(output, data, args.lead, duration)
     with (output / 'START HERE.txt').open('a', encoding='utf-8') as notes:
         notes.write('\nPROCESSING MODE\n' + timing_status + '\n')
-    (output / 'source.json').write_text(json.dumps({'source': str(args.source.resolve()), 'reused_transcript': str(args.transcript) if args.transcript else None, 'mode': args.mode, 'lead_seconds': args.lead, 'grouping_version': 3}, indent=2))
+    (output / 'source.json').write_text(json.dumps({'source': str(args.source.resolve()), 'reused_transcript': str(args.transcript) if args.transcript else None, 'mode': 'original', 'lead_seconds': args.lead, 'grouping_version': 3}, indent=2))
     print(f'Finished: {count} screens.\n{output / "IMPORT - Grouped Lyrics.srt"}', flush=True)
     print('VFRESULT ' + json.dumps({'folder': str(output), 'srt': str(output / 'IMPORT - Grouped Lyrics.srt'),
                                     'screens': count}), flush=True)

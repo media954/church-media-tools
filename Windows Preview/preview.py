@@ -179,7 +179,7 @@ class Handler(BaseHTTPRequestHandler):
             if lyrics_ready:
                 return self.reply({'state': 'ready', 'message': 'Ready.', 'recent': recent})
             return self.reply({'state': 'needs-setup', 'recent': recent,
-                               'message': 'Captions need a one-time setup (about 4 GB download).'})
+                               'message': 'Transcribing on this Mac needs a one-time setup (about 3.5 GB download).'})
         if p.path == '/job':
             return self.reply(job_state(parse_qs(p.query).get('id', [''])[0]))
         self.reply({'error': 'Not found'}, 404)
@@ -226,12 +226,11 @@ class Handler(BaseHTTPRequestHandler):
             lyrics_ready = True
             return self.reply(plan([('Creating Python environment', 1.5, False),
                                     ('Installing caption packages', 3, False),
-                                    ('Downloading models (about 3.5 GB)', 4, True)], result={'setup': True}))
+                                    ('Downloading the speech model (about 3 GB)', 4, True)], result={'setup': True}))
         if path == '/lyrics':
             name = Path(str(req.get('source', 'Recording'))).stem
             srt = f'{DOWNLOADS}/Lyrics/{name} - 2026-12-07/IMPORT - Grouped Lyrics.srt'
             return self.reply(plan([('Reading recording', 1, False), ('Transcribing', 10, True),
-                                    *([('Aligning timing', 2, False)] if req.get('mode') == 'timing-trial' else []),
                                     ('Grouping captions', 1, False)],
                                    result={'folder': str(Path(srt).parent), 'srt': srt, 'screens': 42}, file=srt,
                                    log='Preparing locally. No assistant or cloud API is used.\n[preview] Pretend transcript.\n'))
