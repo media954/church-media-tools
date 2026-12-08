@@ -130,12 +130,65 @@ def prepare(job, req, run, p):
     job.update(stage='Complete', percent=100)
 
 
-def environment_works(python):
+GET_PIP = 'https://bootstrap.pypa.io/get-pip.py'
+
+
+def succeeds(args):
     try:
-        return subprocess.run([str(python), '-m', 'pip', '--version'], capture_output=True,
-                              timeout=60).returncode == 0
+        return subprocess.run([str(a) for a in args], capture_output=True, timeout=60,
+                              env=clean_environment()).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
+
+
+def clean_environment():
+    env = dict(os.environ)
+    env.pop('PYTHONHOME', None)
+    env.pop('PYTHONPATH', None)
+    return env
+
+
+def environment_works(python):
+    return succeeds([python, '-m', 'pip', '--version'])
+
+
+def python_runs(python):
+    return succeeds([python, '-c', 'pass'])
+
+
+def fetch(url, target):
+    import urllib.request
+    request = urllib.request.Request(url, headers={'User-Agent': 'media-tools-lyrics-setup'})
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response, open(target, 'wb') as out:
+            shutil.copyfileobj(response, out)
+    except OSError as error:
+        raise RuntimeError(f'Could not download the Python package installer: {error}') from error
+
+
+def install_pip(job, run, p, base_python, env, download=fetch):
+    """Put pip into the new environment without ensurepip.
+
+    The Python bundled with the app can lack ensurepip, which `python -m venv` needs to add
+    pip. Use the app's own pip to install pip into the environment when it can; otherwise
+    use PyPA's official installer, get-pip.py.
+    """
+    if environment_works(base_python):
+        try:
+            run(job, [str(base_python), '-m', 'pip', '--python', str(p['python']), 'install',
+                      '--disable-pip-version-check', 'pip'], env)
+            if environment_works(p['python']):
+                return
+        except RuntimeError:
+            pass
+    installer = p['env'] / 'get-pip.py'
+    try:
+        download(GET_PIP, installer)
+        run(job, [str(p['python']), str(installer), '--disable-pip-version-check'], env)
+    finally:
+        installer.unlink(missing_ok=True)
+    if not environment_works(p['python']):
+        raise RuntimeError('Python’s package installer (pip) could not be set up for lyrics.')
 
 
 def setup(job, req, run, p, base_python):
@@ -144,10 +197,13 @@ def setup(job, req, run, p, base_python):
     p['env'].parent.mkdir(parents=True, exist_ok=True)
     # The venv links to the app's Python, so moving the app or an interrupted
     # setup can leave it broken; rebuild it rather than reuse it.
-    if p['env'].exists() and not environment_works(p['python']):
+    if p['env'].exists() and not python_runs(p['python']):
         shutil.rmtree(p['env'])
     if not p['env'].exists():
-        run(job, [str(base_python), '-m', 'venv', str(p['env'])], dict(os.environ))
+        # --without-pip: the bundled Python may not include ensurepip (see install_pip).
+        run(job, [str(base_python), '-m', 'venv', '--without-pip', str(p['env'])], clean_environment())
+    if not environment_works(p['python']):
+        install_pip(job, run, p, base_python, env)
     # pip can't say how far along it is; a typical install takes two to three minutes.
     progress.phase(job, 4, 30, 'Installing lyrics packages', expected=150)
     run(job, [str(p['python']), '-m', 'pip', 'install', '--disable-pip-version-check',

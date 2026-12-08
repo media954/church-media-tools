@@ -49,10 +49,42 @@ class LyricsTests(unittest.TestCase):
   p['requirements'].parent.mkdir(parents=True);p['requirements'].write_bytes(b'x\n')
   calls=[]
   def run(job,args,env=None):calls.append(args)
-  with mock.patch.object(lyrics,'environment_works',return_value=False):
+  with mock.patch.object(lyrics,'python_runs',return_value=False),mock.patch.object(lyrics,'environment_works',return_value=False),mock.patch.object(lyrics,'install_pip') as pip:
    lyrics.setup({},{},run,p,'/app/python3')
   self.assertFalse((p['env']/'junk').exists())
-  self.assertEqual(calls[0],['/app/python3','-m','venv',str(p['env'])])
+  # No ensurepip needed: the environment is made without pip, then pip is added.
+  self.assertEqual(calls[0],['/app/python3','-m','venv','--without-pip',str(p['env'])])
+  pip.assert_called_once()
+ def pip_paths(self):
+  p=self.bundled();p['env'].mkdir(parents=True);return p
+ def test_pip_from_the_app_python(self):
+  from unittest import mock
+  p=self.pip_paths();calls=[];downloads=[]
+  def run(job,args,env=None):calls.append(args)
+  with mock.patch.object(lyrics,'environment_works',return_value=True):
+   lyrics.install_pip({},run,p,'/app/python3',{},download=lambda u,t:downloads.append(u))
+  self.assertEqual(calls,[['/app/python3','-m','pip','--python',str(p['python']),'install','--disable-pip-version-check','pip']])
+  self.assertEqual(downloads,[])
+ def test_pip_falls_back_to_get_pip(self):
+  from unittest import mock
+  p=self.pip_paths();calls=[];downloads=[]
+  def run(job,args,env=None):
+   calls.append(args)
+   if '--python' in args:raise RuntimeError('no such option: --python')
+  def download(url,target):downloads.append(url);Path(target).write_text('# installer')
+  # The app's pip exists but is too old for --python; afterwards the environment's pip works.
+  answers=iter([True,True])
+  with mock.patch.object(lyrics,'environment_works',side_effect=lambda py:next(answers)):
+   lyrics.install_pip({},run,p,'/app/python3',{},download=download)
+  self.assertEqual(downloads,[lyrics.GET_PIP])
+  self.assertEqual(calls[-1],[str(p['python']),str(p['env']/'get-pip.py'),'--disable-pip-version-check'])
+  self.assertFalse((p['env']/'get-pip.py').exists())
+ def test_pip_failure_is_explained(self):
+  from unittest import mock
+  p=self.pip_paths()
+  with mock.patch.object(lyrics,'environment_works',return_value=False):
+   with self.assertRaisesRegex(RuntimeError,'pip'):
+    lyrics.install_pip({},lambda *a,**k:None,p,'/app/python3',{},download=lambda u,t:Path(t).write_text(''))
  def test_command_keeps_path_as_one_argument(self):
   p=self.bundled();song=self.base/"It's “Grace” – Live.mp3";song.write_text('')
   cmd=lyrics.command(p,str(song),'timing-trial',0.5)

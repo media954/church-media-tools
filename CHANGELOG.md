@@ -13,6 +13,8 @@ On December 7, a first-time Lyrics setup failed on build `e5f6be8`. The Python b
 
 The affected Mac was repaired using the previously installed, matching lyric packages and both local models. A short spoken sample completed Whisper transcription and Timing trial and produced a grouped SRT. This was a local repair. Clean-install error handling and packaging are tracked separately from the tab work. A future build should either include a Python runtime with a working pip bootstrap or provide its own, then test **Set up lyrics** from an empty application-support folder.
 
+**Fixed:** **Set up lyrics** no longer needs `ensurepip`. It creates the environment without pip, then installs pip with the app's own Python, or with PyPA's official `get-pip.py` if that isn't possible. **Repair lyrics setup** uses the same steps. Still to test on a Mac: setup from an empty application-support folder.
+
 ### Review reference
 
 The original review documents short-window trim, job recovery, save and history behavior, model setup, update recovery, and the tab proposal. This release focuses on the workspace and navigation. [Media Tools UX review and tab layout proposal](https://github.com/media954/church-media-tools/issues/1)
