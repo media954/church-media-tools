@@ -54,10 +54,23 @@ class AccentTests(unittest.TestCase):
                 self.assertEqual(server.preferences()['accent'], 'mint')
                 with self.assertRaises(ValueError):
                     server.save_preferences({'accent': 'red'})
-                saved = server.save_preferences({'greys': 'warm'})
-                self.assertEqual((saved['greys'], saved['accent']), ('warm', 'mint'))
-                with self.assertRaises(ValueError):
-                    server.save_preferences({'greys': 'beige'})
+
+    def test_warmth_migrates_and_saves_independently_of_accent(self):
+        import tempfile, pathlib
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / 'preferences.json'
+            with mock.patch.object(server, 'PREFERENCES', path):
+                self.assertEqual(server.client_preferences()['warmth'], 0)
+                path.write_text('{"greys":"warm","accent":"mint"}')
+                self.assertEqual(server.client_preferences()['warmth'], 100)
+                server.save_preferences({'warmth': 35})
+                saved = server.client_preferences()
+                self.assertEqual((saved['warmth'], saved['accent']), (35, 'mint'))
+                for value in (-5, 105, 11, 'warm', True):
+                    with self.subTest(value=value), self.assertRaises(ValueError):
+                        server.save_preferences({'warmth': value})
+                self.assertEqual(server.client_preferences()['warmth'], 35)
 
 
 class RestartTests(unittest.TestCase):

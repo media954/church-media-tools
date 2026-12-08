@@ -1,5 +1,11 @@
 # Media Tools release notes
 
+## Grey tone slider and quieter controls
+
+- **Settings › Appearance** now has a Cool to Warm slider with a live preview and a subtle warm endpoint. The slider and accent are saved independently. Existing Cool and Warm selections carry forward to their corresponding endpoints.
+- The highlight glides between Download, Captions and History at stable tab widths. It dips and fades when entering or leaving Settings. The destination appears with a short fade, and Reduce Motion switches directly.
+- Buttons use quieter surfaces, tighter colour feedback and no press bounce. The selected tab has a single accent surface, and the Media Tools name stays visible at the minimum Mac window width.
+
 ## Navigation, appearance and update restart (December 8, 2026, after build 7bee203)
 
 From the revised prompt on [issue #1](https://github.com/media954/church-media-tools/issues/1).

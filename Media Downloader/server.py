@@ -49,7 +49,10 @@ def preferences():
 
 def client_preferences():
     saved = preferences()
-    return dict(saved, destination=saved.get('destination',str(OUTPUT)))
+    warmth = saved.get('warmth')
+    if not valid_warmth(warmth):
+        warmth = 100 if saved.get('greys') == 'warm' else 0
+    return dict(saved, destination=saved.get('destination',str(OUTPUT)), warmth=warmth)
 
 def history_records():
     try:
@@ -58,7 +61,10 @@ def history_records():
         return []
 
 ACCENTS=('blue','violet','mint','apricot')
-GREYS=('cool','warm')
+
+
+def valid_warmth(value):
+    return type(value) is int and 0 <= value <= 100 and value % 5 == 0
 
 def save_preferences(req):
     with LOCK:
@@ -80,9 +86,10 @@ def save_preferences(req):
         if 'accent' in req:
             if req['accent'] not in ACCENTS: raise ValueError('Choose one of the accent colours.')
             data['accent']=req['accent']
-        if 'greys' in req:
-            if req['greys'] not in GREYS: raise ValueError('Choose cool or warm grey.')
-            data['greys']=req['greys']
+        if 'warmth' in req:
+            if not valid_warmth(req['warmth']):
+                raise ValueError('Choose a grey tone between 0 and 100 in steps of 5.')
+            data['warmth'] = req['warmth']
         data.pop('appearance',None)  # left over from the old appearance settings
         temp=PREFERENCES.with_suffix('.tmp');temp.write_text(json.dumps(data));temp.replace(PREFERENCES)
     return data
@@ -932,11 +939,13 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError):
                 recent = []
             # JSON stays inert inside the script element, including user-controlled media titles.
-            initial = json.dumps({'preferences':client_preferences(),'history':recent,'build':build_summary()}).replace('<','\\u003c')
-            saved = preferences(); accent = saved.get('accent'); greys = saved.get('greys')
-            body = (ROOT/'index.html').read_text().replace('__BOOTSTRAP__',initial) \
+            saved = client_preferences()
+            initial = json.dumps({'preferences':saved,'history':recent,'build':build_summary()}).replace('<','\\u003c')
+            accent = saved.get('accent')
+            body = (ROOT/'index.html').read_text() \
                 .replace('__ACCENT__',accent if accent in ACCENTS else 'blue') \
-                .replace('__GREYS__',greys if greys in GREYS else 'cool').encode()
+                .replace('__WARMTH__',str(saved['warmth'])) \
+                .replace('__BOOTSTRAP__',initial).encode()
             self.send_response(200)
             self.send_header('Content-Type','text/html; charset=utf-8')
             self.send_header('Cache-Control','no-store')

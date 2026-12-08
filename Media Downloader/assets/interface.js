@@ -68,57 +68,53 @@ $('backgroundCancel').onclick = async () => {
   }
 };
 
-// One highlight for the header. The movement depends on where it comes from and where it goes:
-// - Between Download, Captions and History it stays visible and glides across, resizing to the new
-//   tab (220 ms, ease-out), including Download straight to History.
-// - To or from Settings it dips: it sinks and fades out under the old place (0–90 ms), jumps while
-//   invisible, then rises and fades in under the new one (90–220 ms).
-// Re-selecting the same tab leaves it still. A click mid-way starts from wherever the highlight is
-// and ends on the latest choice. With Reduce Motion it is placed directly.
+// Main tabs slide in place. Settings exits and enters separately, with a hidden frame in between.
 const glider = document.querySelector('.tab-glider');
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let gliderOn = null;
+let gliderMotion;
 function gliderBox(button) {
-  const bar = glider.parentElement.getBoundingClientRect(), box = button.getBoundingClientRect();
-  const pad = button.classList.contains('icon-button') ? 2 : 0;
-  const left = box.left - bar.left - pad;
-  return {left, right: bar.width - left - box.width - pad * 2};
+  const bar = glider.parentElement.getBoundingClientRect();
+  const box = button.getBoundingClientRect();
+  return {left: (box.left - bar.left) + 'px', right: (bar.right - box.right) + 'px'};
 }
 function placeGlider(animate = true) {
   const active = document.querySelector('.topbar [data-tab].active');
-  glider.classList.toggle('off', !active);
   if (!active) return;
-  // A size change during a switch doesn't interrupt it.
-  if (!animate && active === gliderOn && glider.getAnimations().length) return;
-  const now = getComputedStyle(glider);
-  const from = {left: now.left, right: now.right, opacity: now.opacity, transform: now.transform};
-  const moved = gliderOn !== null && gliderOn !== active;
-  const settings = active.id === 'updatesNav' || gliderOn?.id === 'updatesNav';
-  if (!moved && glider.getAnimations().length) return;  // the same tab again: let it settle
-  for (const running of glider.getAnimations()) running.cancel();
   const to = gliderBox(active);
-  glider.style.left = to.left + 'px';
-  glider.style.right = to.right + 'px';
+  const moved = active !== gliderOn;
+  const resized = to.left !== glider.style.left || to.right !== glider.style.right;
+  if (!moved && !resized && !reduceMotion.matches) return;
+
+  const current = getComputedStyle(glider);
+  const from = {left: current.left, right: current.right, opacity: current.opacity, transform: current.transform};
+  const shouldAnimate = animate && moved && gliderOn && !reduceMotion.matches;
+  const viaSettings = active.dataset.tab === 'updates' || gliderOn?.dataset.tab === 'updates';
+  gliderMotion?.cancel();
+  glider.style.left = to.left;
+  glider.style.right = to.right;
   gliderOn = active;
-  if (!animate || !moved || reduceMotion.matches) return;
-  if (!settings) {
-    glider.animate([
-      {left: from.left, right: from.right, opacity: from.opacity, transform: from.transform},
-      {left: to.left + 'px', right: to.right + 'px', opacity: 1, transform: 'translateY(0)'},
-    ], {duration: 220, easing: 'cubic-bezier(.22, .8, .3, 1)'});
+  if (!shouldAnimate) return;
+
+  const settled = {...to, opacity: 1, transform: 'translateY(0)'};
+  if (!viaSettings) {
+    gliderMotion = glider.animate([from, settled], {
+      duration: 240, easing: 'cubic-bezier(.25, .7, .25, 1)',
+    });
     return;
   }
-  const hidden = 90 / 220, sunk = 'translateY(6px)';
-  glider.animate([
-    {left: from.left, right: from.right, opacity: from.opacity, transform: from.transform, easing: 'ease-in'},
-    {left: from.left, right: from.right, opacity: 0, transform: sunk, offset: hidden},
-    // Same moment, new place: the jump happens while nothing is visible.
-    {left: to.left + 'px', right: to.right + 'px', opacity: 0, transform: sunk, offset: hidden, easing: 'cubic-bezier(.2, .8, .3, 1)'},
-    {left: to.left + 'px', right: to.right + 'px', opacity: 1, transform: 'translateY(0)'},
-  ], {duration: 220});
+
+  const down = {opacity: 0, transform: 'translateY(5px)'};
+  gliderMotion = glider.animate([
+    {...from, easing: 'cubic-bezier(.45, 0, .75, .55)'},
+    {left: from.left, right: from.right, ...down, offset: .40},
+    {...to, ...down, offset: .44, easing: 'cubic-bezier(.2, .7, .3, 1)'},
+    settled,
+  ], {duration: 245});
 }
 placeGlider(false);
 document.fonts?.ready.then(() => placeGlider(false));
+reduceMotion.addEventListener('change', () => placeGlider(false));
 // The header changes width with the window and when its fonts arrive: keep the highlight in place.
 new ResizeObserver(() => placeGlider(false)).observe(document.querySelector('.topbar'));
 new ResizeObserver(() => placeGlider(false)).observe(document.querySelector('.tabs'));
@@ -126,7 +122,10 @@ new ResizeObserver(() => placeGlider(false)).observe(document.querySelector('.ta
 function tab(name) {
   const changed = page !== name;
   page = name;
-  for (const id of TABS) show(id+'Tab', id === name);
+  for (const id of TABS) {
+    if (changed) for (const animation of $(id + 'Tab').getAnimations()) animation.cancel();
+    show(id + 'Tab', id === name);
+  }
   for (const button of document.querySelectorAll('[data-tab]')) {
     const selected = button.dataset.tab === name;
     button.classList.toggle('active', selected);
@@ -134,7 +133,12 @@ function tab(name) {
     else button.removeAttribute('aria-current');
   }
   placeGlider();
-  if (changed) $('workspace').scrollTop = 0;
+  if (changed) {
+    $('workspace').scrollTop = 0;
+    if (!reduceMotion.matches) {
+      $(name + 'Tab').animate([{opacity: .86}, {opacity: 1}], {duration: 150, easing: 'ease-out'});
+    }
+  }
   renderBackgroundJob();
   pagers[name]?.render();
   if (name === 'history') refreshHistory();
@@ -990,39 +994,53 @@ $('cookies').onchange = () => {
   configuration = configuration.then(() => api('/preferences', {cookies}))
     .catch(error => { $('cookiesNote').textContent = error.message; });
 };
-// Settings › Appearance: the greys (cool or warm) and the accent colour, independent of each other.
-// Each applies at once and is kept for next time; the server also writes the saved choice onto the
-// page before it is sent, so the very first frame already has the right colours.
-const APPEARANCE = {
-  accent: {values: ['blue', 'violet', 'mint', 'apricot'], selector: '.swatch', key: 'swatch'},
-  greys: {values: ['cool', 'warm'], selector: '.tone', key: 'tone'},
+// Settings previews are immediate. Persist only committed slider changes and serialize writes.
+function saveAppearance(preference) {
+  configuration = configuration.then(async () => {
+    await api('/preferences', preference);
+    $('appearanceStatus').textContent = '';
+  }).catch(() => {
+    $('appearanceStatus').textContent = 'Couldn’t save this appearance setting.';
+  });
+}
+
+const accentOptions = Array.from(document.querySelectorAll('.swatch'));
+function setAccent(name) {
+  const selected = accentOptions.find(option => option.dataset.swatch === name) ?? accentOptions[0];
+  document.documentElement.dataset.accent = selected.dataset.swatch;
+  for (const option of accentOptions) {
+    option.setAttribute('aria-checked', String(option === selected));
+    option.tabIndex = option === selected ? 0 : -1;
+  }
+}
+
+for (const [index, option] of accentOptions.entries()) {
+  const choose = target => {
+    const accent = target.dataset.swatch;
+    setAccent(accent);
+    saveAppearance({accent});
+  };
+  option.onclick = () => choose(option);
+  option.onkeydown = event => {
+    const step = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const next = accentOptions[(index + step + accentOptions.length) % accentOptions.length];
+    choose(next);
+    next.focus();
+  };
+}
+
+const warmth = $('warmth');
+function previewWarmth() {
+  document.documentElement.style.setProperty('--warmth', warmth.value + '%');
+  warmth.setAttribute('aria-valuetext', warmth.value + '% toward warm grey');
+}
+warmth.oninput = previewWarmth;
+warmth.onchange = () => {
+  previewWarmth();
+  saveAppearance({warmth: warmth.valueAsNumber});
 };
-function setAppearance(setting, name, save = false) {
-  const {values, selector, key} = APPEARANCE[setting];
-  if (!values.includes(name)) name = values[0];
-  document.documentElement.dataset[setting] = name;
-  for (const option of document.querySelectorAll(selector)) {
-    const chosen = option.dataset[key] === name;
-    option.setAttribute('aria-checked', String(chosen));
-    option.tabIndex = chosen ? 0 : -1;
-  }
-  // If saving fails the choice still applies now; it just isn't remembered.
-  if (save) configuration = configuration.then(() => api('/preferences', {[setting]: name})).catch(() => {});
-}
-for (const [setting, {values, selector, key}] of Object.entries(APPEARANCE)) {
-  for (const option of document.querySelectorAll(selector)) {
-    option.onclick = () => setAppearance(setting, option.dataset[key], true);
-    // A radio group: the arrow keys move the choice, like the Mac's own.
-    option.onkeydown = event => {
-      const step = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[event.key];
-      if (!step) return;
-      event.preventDefault();
-      const next = values[(values.indexOf(option.dataset[key]) + step + values.length) % values.length];
-      setAppearance(setting, next, true);
-      document.querySelector(`${selector}[data-${key}="${next}"]`).focus();
-    };
-  }
-}
 Object.assign(window.vf, { api, show, tab, time, reveal, refreshHistory, Meter, pagers, track, reconnecting });
 const initialState = JSON.parse($('initialState').textContent);
 const saved = initialState.preferences;
@@ -1031,8 +1049,9 @@ setDestination(saved.destination || 'Downloads');
 $('level').checked = saved.level === true;
 if (Array.from($('cookies').options).some(option => option.value === saved.cookies)) $('cookies').value = saved.cookies;
 noteCookies();
-setAppearance('accent', saved.accent);
-setAppearance('greys', saved.greys);
+setAccent(saved.accent);
+warmth.value = saved.warmth ?? 0;
+previewWarmth();
 qualities();
 draw();
 historyRows = Array.isArray(initialState.history) ? initialState.history : [];
