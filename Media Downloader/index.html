@@ -13,20 +13,21 @@
 <div id="appShell">
   <header class="topbar">
     <div class="brand"><img src="/assets/victory-faith-white.png" alt=""><strong>Media Tools</strong></div>
-    <nav class="tabs" aria-label="Tools">
-      <button id="downloadNav" data-tab="download" class="active" aria-current="page">Download</button>
-      <button id="lyricsNav" data-tab="lyrics">Lyrics</button>
-      <button id="historyNav" data-tab="history">History</button>
+    <nav class="tabs" aria-label="Media Tools">
+      <button id="downloadNav" data-tab="download" class="active" aria-current="page" aria-controls="downloadTab">Download</button>
+      <button id="lyricsNav" data-tab="lyrics" aria-controls="lyricsTab">Lyrics</button>
+      <button id="historyNav" data-tab="history" aria-controls="historyTab">History</button>
     </nav>
     <div class="topbar-end">
-      <button id="updatesNav" data-tab="updates" class="icon-button" aria-label="Settings" title="Settings">
+      <button id="updatesNav" data-tab="updates" class="icon-button" aria-label="Settings" aria-controls="updatesTab" title="Settings">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>Settings</span>
       </button>
     </div>
   </header>
 
   <main id="workspace">
-    <section id="downloadTab" class="page" aria-labelledby="downloadHeading">
+    <section id="downloadTab" class="page" aria-label="Download">
       <div id="emptyState" class="empty-state">
         <h1 id="downloadHeading">Download a video</h1>
         <p class="muted">YouTube, TikTok, Instagram and Facebook. Save the whole video or just a section.</p>
@@ -37,6 +38,20 @@
         <button id="newDownload" type="button" class="ghost">Clear</button>
         <button id="load" type="submit">Load video</button>
       </form>
+      <section id="downloadRecent" class="recent-section" aria-labelledby="downloadRecentHeading">
+        <div class="section-head">
+          <h2 id="downloadRecentHeading">Recent downloads</h2>
+          <div class="inline-actions">
+            <div id="downloadPager" class="pager hidden" aria-label="Recent download pages">
+            <span class="page-count"></span>
+            <button type="button" class="ghost" data-step="-1" aria-label="Previous page">‹</button>
+            <button type="button" class="ghost" data-step="1" aria-label="Next page">›</button>
+          </div>
+            <button id="recentHistory" class="ghost">View history</button>
+          </div>
+        </div>
+        <div id="recentList" class="recent-grid"></div>
+      </section>
       <div id="mediaWorkspace" class="hidden">
         <div class="source-line">
           <div class="source-text">
@@ -78,6 +93,26 @@
           </section>
         </div>
       </div>
+      <details id="exportOptions" class="card export-options hidden">
+        <summary><strong>Export options</strong><span id="optionsSummary"></span></summary>
+        <div id="exportPane" class="settings-grid">
+          <label for="kind">Format</label>
+          <select id="kind">
+            <option value="mp4">MP4 video</option><option value="mov">MOV · ProRes editing</option>
+            <option value="mkv">MKV · original video codecs</option><option value="mp3">MP3 audio</option>
+            <option value="original">Original audio</option><option value="m4a">M4A audio</option><option value="wav">WAV audio</option>
+          </select>
+          <label for="quality">Quality</label>
+          <div class="with-note"><select id="quality"></select><span id="qualityNote" class="note-dot" role="note"></span></div>
+          <div class="checks">
+            <label id="preciseOption" class="check"><input type="checkbox" id="precise" checked> Precise cut</label>
+         </div>
+          <label for="destination">Save to</label>
+          <div class="destination"><input id="destination" readonly value="Downloads"><button id="chooseFolder">Change…</button></div>
+          <label for="subtitle">Captions</label>
+          <select id="subtitle"><option value="">Off</option></select>
+        </div>
+      </details>
       <footer id="jobFooter" class="job-footer card hidden">
         <div class="job-controls">
           <div class="job-status">
@@ -107,10 +142,36 @@
         <h1 id="lyricsHeading">Prepare lyrics</h1>
         <p class="muted">Turn a song recording into timed lyric screens for After Effects. Everything runs on this Mac.</p>
       </div>
-      <div class="card">
-        <div class="field"><label for="lyricSource">Recording</label><div class="destination"><input id="lyricSource" readonly placeholder="No recording chosen"><button id="chooseRecording">Choose file…</button></div></div>
-        <p class="muted hint">Or pick one of your downloads under Recent recordings in the panel below.</p>
-      </div>
+      <section class="card lyric-workflow" aria-label="Recording and timing">
+        <div class="field">
+          <label for="lyricSource">Recording</label>
+          <div class="destination">
+            <input id="lyricSource" readonly placeholder="No recording chosen">
+            <button id="chooseRecording">Choose file…</button>
+          </div>
+        </div>
+        <details id="lyricRecentOptions" class="recording-options">
+          <summary>Recent recordings</summary>
+          <div class="recent-recordings">
+            <div id="lyricsPager" class="pager hidden" aria-label="Recent recording pages">
+            <span class="page-count"></span>
+            <button type="button" class="ghost" data-step="-1" aria-label="Previous page">‹</button>
+            <button type="button" class="ghost" data-step="1" aria-label="Next page">›</button>
+          </div>
+            <div id="lyricRecent" class="recent-grid"></div>
+          </div>
+        </details>
+        <div class="lyric-timing">
+          <h2>Timing</h2>
+          <div class="settings-grid lyrics-grid">
+      <label for="lyricMode">Mode</label>
+      <select id="lyricMode"><option value="original">Original · fastest</option><option value="timing-trial">Timing trial · slower, extra word alignment</option></select>
+      <label for="lyricLead">Show early by</label>
+      <div class="with-unit"><input id="lyricLead" type="number" inputmode="decimal" min="0" max="5" step="0.1" value="0.5"><span class="muted">seconds</span></div>
+      <button id="aeScripts">Show After Effects scripts</button>
+    </div>
+        </div>
+      </section>
       <footer class="job-footer card">
         <div class="job-controls">
           <div class="job-status">
@@ -131,7 +192,10 @@
     </section>
 
     <section id="historyTab" class="page hidden" aria-labelledby="historyHeading">
-      <div class="page-head"><h1 id="historyHeading">Download history</h1></div>
+      <div class="page-head history-head">
+        <h1 id="historyHeading">Download history</h1>
+        <input id="historySearch" type="search" aria-label="Search download history" placeholder="Search downloads">
+      </div>
       <div id="historyList" class="card list scroll-list"></div>
     </section>
 
@@ -166,53 +230,14 @@
     </section>
   </main>
 
-  <!-- One bottom panel: the current page's settings, or its recent downloads. -->
-  <section id="dock" aria-label="Panel">
-    <header class="dock-head">
-      <div class="dock-tabs" role="tablist">
-        <button id="settingsPaneTab" data-pane="settings" role="tab" class="active" aria-selected="true">Export</button>
-        <button id="recentPaneTab" data-pane="recent" role="tab" aria-selected="false" tabindex="-1">Recent</button>
-      </div>
-      <div id="pager" class="pager hidden">
-        <span id="pageLabel" class="muted"></span>
-        <button id="pagePrev" class="ghost" aria-label="Previous page of recent items" title="Newer">‹</button>
-        <button id="pageNext" class="ghost" aria-label="Next page of recent items" title="Older">›</button>
-      </div>
-    </header>
-
-    <div data-pane-body="download-settings" id="exportPane" class="dock-body settings-grid">
-      <label for="kind">Format</label>
-      <select id="kind">
-        <option value="mp4">MP4 video</option><option value="mov">MOV · ProRes editing</option>
-        <option value="mkv">MKV · original video codecs</option><option value="mp3">MP3 audio</option>
-        <option value="original">Original audio</option><option value="m4a">M4A audio</option><option value="wav">WAV audio</option>
-      </select>
-      <label for="quality">Quality</label>
-      <div class="with-note"><select id="quality"></select><span id="qualityNote" class="note-dot" role="note"></span></div>
-      <div class="checks">
-        <label id="preciseOption" class="check"><input type="checkbox" id="precise" checked> Precise cut</label>
-     </div>
-      <label for="destination">Save to</label>
-      <div class="destination"><input id="destination" readonly value="Downloads"><button id="chooseFolder">Change…</button></div>
-      <label for="subtitle">Captions</label>
-      <select id="subtitle"><option value="">Off</option></select>
+  <aside id="backgroundJob" class="background-job hidden" aria-label="Active job">
+    <div class="background-inner">
+      <div class="background-copy"><strong id="backgroundKind"></strong><span id="backgroundStatus" role="status"></span></div>
+      <progress id="backgroundProgress" max="100" aria-label="Active job progress"></progress>
+      <button id="backgroundView">View job</button>
+      <button id="backgroundCancel" class="ghost">Cancel</button>
     </div>
-    <div data-pane-body="download-recent" class="dock-body hidden">
-      <div id="recentList" class="recent-grid"></div>
-    </div>
-
-    <div data-pane-body="lyrics-settings" class="dock-body settings-grid lyrics-grid hidden">
-      <label for="lyricMode">Mode</label>
-      <select id="lyricMode"><option value="original">Original · fastest</option><option value="timing-trial">Timing trial · slower, extra word alignment</option></select>
-      <label for="lyricLead">Show early by</label>
-      <div class="with-unit"><input id="lyricLead" type="number" inputmode="decimal" min="0" max="5" step="0.1" value="0.5"><span class="muted">seconds</span></div>
-      <p class="muted span-note">Each phrase stays on screen until the next one starts. Review spelling and timing before using it.</p>
-      <button id="aeScripts">Show After Effects scripts</button>
-    </div>
-    <div data-pane-body="lyrics-recent" class="dock-body hidden">
-      <div id="lyricRecent" class="recent-grid"></div>
-    </div>
-  </section>
+  </aside>
 </div>
 <dialog id="playback"><div class="row"><b>Play selection</b><label><input type="checkbox" id="cc"> Captions</label><button id="closePlayback">Back to frames</button></div><div id="playerHost"></div><p id="playbackNote"></p></dialog>
 </body>

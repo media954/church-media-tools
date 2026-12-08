@@ -3,7 +3,6 @@
   const vf = window.vf;
   const $ = id => document.getElementById(id);
   const show = vf.show;
-  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const MEDIA = /\.(mp4|mov|mkv|mp3|m4a|wav|aac|flac|ogg|opus|webm)$/i;
   const initial = JSON.parse($('initialState').textContent);
 
@@ -23,7 +22,7 @@
     ui.meter.reset();
     show(ui.metrics, true);
     show(ui.details, true);
-    const s = await vf.track(id, s => {
+    const s = await vf.track(id, ui.owner, s => {
       $(ui.message).textContent = s.state === 'running' ? (s.stage || 'Working…') : s.message;
       ui.meter.update(s);
       $(ui.log).textContent = s.log || '';
@@ -34,7 +33,7 @@
   }
 
   // ---------- Prepare lyrics ----------
-  const lyricUI = {message: 'lyricMessage', metrics: 'lyricMetrics', meter: new vf.Meter('lyric'),
+  const lyricUI = {owner: 'lyrics', message: 'lyricMessage', metrics: 'lyricMetrics', meter: new vf.Meter('lyric'),
     details: 'lyricDetails', log: 'lyricLog'};
   let lyricState = null, lyricSource = '', lyricJob = null, lyricFile = null, lyricFolder = null, lastOutcome = null;
 
@@ -80,7 +79,11 @@
       name.textContent = item.file.split('/').pop();
       label.append(title, name);
       button.append(label);
-      button.onclick = () => setSource(item.file);
+      button.onclick = () => {
+        setSource(item.file);
+        $('lyricRecentOptions').open = false;
+        $('lyricSource').focus();
+      };
       return button;
     });
     if (!items.length) {
@@ -90,7 +93,7 @@
       items.push(empty);
     }
     $('lyricRecent').replaceChildren(...items);
-    if (vf.currentPage() === 'lyrics' && vf.dockPane.lyrics === 'recent') vf.pagers.lyrics.render();
+    vf.pagers.lyrics.render();
   }
 
   async function refreshLyrics() {
@@ -211,7 +214,7 @@
   };
 
   // ---------- Updates ----------
-  const updateUI = {message: 'updateMessage', metrics: 'updateMetrics', meter: new vf.Meter('update'),
+  const updateUI = {owner: 'updates', message: 'updateMessage', metrics: 'updateMetrics', meter: new vf.Meter('update'),
     details: 'updateDetails', log: 'updateLog'};
   let updateJob = null, readyJob = null, checking = false;
   const build = initial.build || {};

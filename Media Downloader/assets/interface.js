@@ -30,46 +30,46 @@ function fail(error) {
 }
 
 const TABS = ['download', 'lyrics', 'history', 'updates'];
-// The bottom panel belongs to the Download and Lyrics pages. Each keeps its own choice of
-// Settings or Recent.
-const DOCK_PAGES = { download: ['Export', 'Recent'], lyrics: ['Options', 'Recent recordings'] };
-const dockPane = { download: 'recent', lyrics: 'settings' };
 let page = 'download';
-function renderDock() {
-  show('dock', page in DOCK_PAGES);
-  if (!(page in DOCK_PAGES)) return;
-  [$('settingsPaneTab').textContent, $('recentPaneTab').textContent] = DOCK_PAGES[page];
-  const pane = dockPane[page];
-  for (const button of document.querySelectorAll('[data-pane]')) {
-    const selected = button.dataset.pane === pane;
-    button.classList.toggle('active', selected);
-    button.setAttribute('aria-selected', String(selected));
-    button.tabIndex = selected ? 0 : -1;
+let backgroundJob = null;
+const PAGE_LABELS = {download: 'Download', lyrics: 'Lyrics', updates: 'Update'};
+
+function renderBackgroundJob() {
+  const visible = backgroundJob && backgroundJob.owner !== page;
+  show('backgroundJob', visible);
+  if (!visible) return;
+  $('backgroundKind').textContent = PAGE_LABELS[backgroundJob.owner];
+  $('backgroundStatus').textContent = backgroundJob.message;
+  const progress = $('backgroundProgress');
+  if (Number.isFinite(backgroundJob.percent)) progress.value = backgroundJob.percent;
+  else progress.removeAttribute('value');
+}
+
+$('backgroundView').onclick = () => {
+  if (backgroundJob) {
+    const owner = backgroundJob.owner;
+    tab(owner);
+    $(owner === 'updates' ? 'updatesNav' : owner + 'Nav').focus();
   }
-  for (const body of document.querySelectorAll('[data-pane-body]')) body.classList.toggle('hidden', body.dataset.paneBody !== page+'-'+pane);
-  if (pane === 'recent') pagers[page].render();
-  else show('pager', false);
-}
-function setPane(name, forPage = page) {
-  dockPane[forPage] = name;
-  renderDock();
-}
-for (const button of document.querySelectorAll('[data-pane]')) button.onclick = () => setPane(button.dataset.pane);
-// Panel tabs follow the usual keyboard pattern: arrows, Home and End move and select.
-document.querySelector('.dock-tabs').addEventListener('keydown', event => {
-  const tabs = Array.from(document.querySelectorAll('[data-pane]'));
-  const at = tabs.indexOf(document.activeElement);
-  if (at < 0) return;
-  const to = {ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1}[event.key];
-  if (to === undefined) return;
-  event.preventDefault();
-  const next = tabs[(to + tabs.length) % tabs.length];
-  setPane(next.dataset.pane);
-  next.focus();
-});
-$('pagePrev').onclick = () => pagers[page]?.turn(-1);
-$('pageNext').onclick = () => pagers[page]?.turn(1);
+};
+$('backgroundCancel').onclick = async () => {
+  if (!backgroundJob) return;
+  const active = backgroundJob;
+  $('backgroundCancel').disabled = true;
+  try {
+    await api('/cancel', {job: active.id});
+  } catch (error) {
+    if (backgroundJob === active) {
+      active.message = error.message;
+      renderBackgroundJob();
+    }
+  } finally {
+    $('backgroundCancel').disabled = false;
+  }
+};
+
 function tab(name) {
+  const changed = page !== name;
   page = name;
   for (const id of TABS) show(id+'Tab', id === name);
   for (const button of document.querySelectorAll('[data-tab]')) {
@@ -78,7 +78,9 @@ function tab(name) {
     if (selected) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
-  renderDock();
+  if (changed) $('workspace').scrollTop = 0;
+  renderBackgroundJob();
+  pagers[name]?.render();
   if (name === 'history') refreshHistory();
   window.vf.onTab?.(name);
 }
@@ -87,12 +89,15 @@ $('newDownload').onclick = () => {
   tab('download');
   if (isLocked) return;
   resetVideo();
-  setPane('recent');
   $('url').value = '';
   $('url').focus();
 };
 $('downloadNav').onclick = () => tab('download');
 $('historyNav').onclick = () => tab('history');
+$('recentHistory').onclick = () => {
+  tab('history');
+  $('historySearch').focus();
+};
 
 function time(seconds, exact = true) {
   const units = Math.round(Math.max(0, seconds || 0) * (exact ? 100 : 1));
@@ -161,32 +166,41 @@ class Meter {
 }
 const jobMeter = new Meter('job');
 
-// Recent downloads come in pages of as many cards as fit across the panel: no scrolling.
-// The arrows in the panel header turn the page.
+// Each workflow has its own pager so its position survives navigation.
 class Pager {
-  constructor(id) { this.list = $(id); this.page = 0; }
-  items() { return Array.from(this.list.children).filter(item => item.classList.contains('recent')); }
-  perPage() { return Math.max(1, Math.floor((this.list.clientWidth + 8) / 208)); }
-  pages() { return Math.max(1, Math.ceil(this.items().length / this.perPage())); }
-  turn(step) { this.page += step; this.render(); }
+  constructor(list, controls) {
+    this.list = $(list);
+    this.controls = $(controls);
+    this.count = this.controls.querySelector('.page-count');
+    this.previous = this.controls.querySelector('[data-step="-1"]');
+    this.next = this.controls.querySelector('[data-step="1"]');
+    this.page = 0;
+    this.previous.onclick = () => this.turn(-1);
+    this.next.onclick = () => this.turn(1);
+    new ResizeObserver(() => this.render()).observe(this.list);
+  }
+
+  turn(step) {
+    this.page += step;
+    this.render();
+  }
+
   render() {
-    const per = this.perPage(), items = this.items();
-    this.page = Math.min(Math.max(0, this.page), this.pages() - 1);
+    if (!this.list.clientWidth) return;
+    const items = Array.from(this.list.querySelectorAll('.recent'));
+    const per = Math.max(1, Math.floor((this.list.clientWidth + 8) / 195));
+    const pages = Math.max(1, Math.ceil(items.length / per));
+    this.page = Math.min(Math.max(0, this.page), pages - 1);
     this.list.style.setProperty('--per', per);
     items.forEach((item, i) => item.classList.toggle('hidden', Math.floor(i / per) !== this.page));
     const first = this.page * per;
-    $('pageLabel').textContent = items.length ? `${first + 1}–${Math.min(items.length, first + per)} of ${items.length}` : '';
-    $('pagePrev').disabled = this.page === 0;
-    $('pageNext').disabled = this.page >= this.pages() - 1;
-    show('pager', items.length > per);
+    this.count.textContent = items.length ? `${first + 1}–${Math.min(items.length, first + per)} of ${items.length}` : '';
+    this.previous.disabled = this.page === 0;
+    this.next.disabled = this.page >= pages - 1;
+    this.controls.classList.toggle('hidden', pages === 1);
   }
 }
-const pagers = { download: new Pager('recentList'), lyrics: new Pager('lyricRecent') };
-// The number of cards per page follows the window width.
-const refitRecent = () => { if (dockPane[page] === 'recent' && pagers[page]) pagers[page].render(); };
-new ResizeObserver(refitRecent).observe($('dock'));
-addEventListener('resize', refitRecent);
-renderDock();
+const pagers = {download: new Pager('recentList', 'downloadPager'), lyrics: new Pager('lyricRecent', 'lyricsPager')};
 function parse(value) {
   const parts = value.trim().split(':');
   if (!parts.length || parts.length > 3 || parts.some((part, i) =>
@@ -201,8 +215,11 @@ function printSummary() {
   $('download').textContent = section ? 'Download section' : 'Download video';
   const format = {mp4:'MP4',mov:'MOV',mkv:'MKV',mp3:'MP3',m4a:'M4A',wav:'WAV',original:'Original audio'};
   const quality = $('quality').selectedOptions[0]?.textContent;
+  const formatLabel = format[$('kind').value];
+  const destination = $('destination').value.split('/').filter(Boolean).pop() || 'Downloads';
+  $('optionsSummary').textContent = [formatLabel, quality, destination].filter(Boolean).join(' · ');
   $('exportSummary').textContent = info
-    ? [format[$('kind').value], quality, time(section ? b-a : info.duration, false)].filter(Boolean).join(' · ')
+    ? [formatLabel, time(section ? b-a : info.duration, false)].filter(Boolean).join(' · ')
     : '';
 }
 function mode(value) {
@@ -392,6 +409,7 @@ window.folderChosen = path => {
   configuration = configuration.then(async () => {
     const data = await api('/preferences',{destination:path});
     setDestination(data.destination);
+    printSummary();
   }).catch(fail);
 };
 $('chooseFolder').onclick = () => {
@@ -412,6 +430,11 @@ function updateTiming() {
   }
   $('detailSummary').textContent = lines.join(' · ');
 }
+function showDownloadStart(visible) {
+  show('emptyState', visible);
+  show('downloadRecent', visible);
+}
+
 function resetVideo() {
   info = null;
   section = false;
@@ -428,8 +451,9 @@ function resetVideo() {
   $('log').textContent = '';
   $('detailSummary').textContent = '';
   $('detailsTab').open = false;
-  for (const id of ['detailsTab','jobFooter','mediaWorkspace','download','finder','toLyrics','jobMetrics']) show(id,false);
-  show('emptyState',true);
+  $('exportOptions').open = false;
+  for (const id of ['detailsTab','jobFooter','mediaWorkspace','exportOptions','download','finder','toLyrics','jobMetrics']) show(id,false);
+  showDownloadStart(true);
   printSummary();
 }
 function lock(on) {
@@ -444,23 +468,39 @@ function lock(on) {
 // page lost contact for a moment, not that the job stopped: the job keeps its ID, its last known
 // progress and its Cancel button while the tracker reconnects. Only the server saying the job has
 // ended (or no longer exists) ends tracking.
-async function track(id, onState, onLost, every = 400) {
+async function track(id, owner, onState, onLost, every = 400) {
+  const active = {id, owner, message: 'Starting…', percent: null};
+  backgroundJob = active;
+  renderBackgroundJob();
   let lostSince = null;
-  while (true) {
-    let state;
-    try {
-      state = await api('/job?id='+encodeURIComponent(id));
-    } catch (error) {
-      lostSince ??= Date.now();
-      onLost?.(Date.now() - lostSince);
-      await new Promise(resolve => setTimeout(resolve, Math.min(3000, 500 + (Date.now() - lostSince) / 4)));
-      continue;
+  try {
+    while (true) {
+      let state;
+      try {
+        state = await api('/job?id='+encodeURIComponent(id));
+      } catch (error) {
+        lostSince ??= Date.now();
+        const elapsed = Date.now() - lostSince;
+        onLost?.(elapsed);
+        active.message = reconnecting(elapsed);
+        renderBackgroundJob();
+        await new Promise(resolve => setTimeout(resolve, Math.min(3000, 500 + elapsed / 4)));
+        continue;
+      }
+      lostSince = null;
+      if (!state.state) throw new Error('The app no longer knows about this job. Check your folder or History.');
+      onState(state);
+      if (state.state !== 'running') return state;
+      active.message = state.stage || 'Working…';
+      active.percent = state.percent;
+      renderBackgroundJob();
+      await new Promise(resolve => setTimeout(resolve, every));
     }
-    lostSince = null;
-    if (!state.state) throw new Error('The app no longer knows about this job; it may have been restarted. Check your folder or History.');
-    onState(state);
-    if (state.state !== 'running') return state;
-    await new Promise(resolve => setTimeout(resolve, every));
+  } finally {
+    if (backgroundJob === active) {
+      backgroundJob = null;
+      renderBackgroundJob();
+    }
   }
 }
 function reconnecting(ms) {
@@ -470,7 +510,7 @@ function reconnecting(ms) {
 async function watch(id, operation) {
   job = id;
   show('cancel',true);
-  const state = await track(id, state => {
+  const state = await track(id, 'download', state => {
     $('message').textContent = state.state === 'running' ? state.stage : state.message;
     jobMeter.update(state);
     $('log').textContent = state.log || '';
@@ -500,14 +540,14 @@ async function loadVideo(url, saved) {
   busy = true;
   lock(true);
   $('message').textContent = 'Reading video information…';
-  show('emptyState',false);
+  showDownloadStart(false);
   show('jobFooter',true);
   show('jobMetrics',true);
   jobMeter.reset();
   try {
     const response = await api('/inspect',{url});
     const result = await watch(response.job,'inspect');
-    if (!result) { show('emptyState',true); return; }
+    if (!result) { showDownloadStart(true); return; }
     info = result;
     a = 0; b = info.duration; v0 = 0; v1 = b; current = 0;
     $('title').textContent = info.title;
@@ -524,7 +564,7 @@ async function loadVideo(url, saved) {
       if (saved.end > saved.start && saved.end <= info.duration) { a = saved.start; b = saved.end; }
     }
     show('mediaWorkspace',true);
-    setPane('settings','download');
+    show('exportOptions', true);
     show('download',true);
     show('detailsTab',true);
     mode(a > 0 || b < info.duration-.01);
@@ -541,7 +581,7 @@ async function loadVideo(url, saved) {
     updateTiming();
     seek(section ? a : 0);
   } catch (error) {
-    show('emptyState',true);
+    showDownloadStart(true);
     fail(error);
   } finally {
     finishJob();
@@ -607,6 +647,7 @@ function historyLabel(record, recent = false) {
 function renderHistory() {
   $('recentList').replaceChildren();
   $('historyList').replaceChildren();
+  const query = $('historySearch').value.trim().toLowerCase();
   if (!historyRows.length) {
     for (const id of ['recentList','historyList']) {
       const text = document.createElement('p');
@@ -634,6 +675,8 @@ function renderHistory() {
       recent.onclick = () => reloadRecord(record);
       $('recentList').append(recent);
     }
+    const fields = [record.title, record.date, record.request?.kind, historyLabel(record)];
+    if (query && !fields.some(field => typeof field === 'string' && field.toLowerCase().includes(query))) return;
     const row = document.createElement('div');
     row.className = 'history-item';
     const text = document.createElement('div');
@@ -655,8 +698,15 @@ function renderHistory() {
     row.append(text,again,finder);
     $('historyList').append(row);
   });
-  if (page === 'download' && dockPane.download === 'recent') pagers.download.render();
+  if (query && historyRows.length && !$('historyList').children.length) {
+    const empty = document.createElement('p');
+    empty.className = 'muted search-empty';
+    empty.textContent = 'No downloads match your search.';
+    $('historyList').append(empty);
+  }
+  pagers.download.render();
 }
+$('historySearch').addEventListener('input', renderHistory);
 async function refreshHistory() {
   try { historyRows = await api('/history'); renderHistory(); }
   catch (error) { $('historyList').textContent = error.message || 'Could not read download history.'; }
@@ -666,7 +716,7 @@ async function reattachDownload(active) {
   if (busy || pending) return;
   busy = true;
   tab('download');
-  show('emptyState', false);
+  showDownloadStart(false);
   show('jobFooter', true);
   show('jobMetrics', true);
   jobMeter.reset();
@@ -679,7 +729,7 @@ async function reattachDownload(active) {
     fail(error);
   } finally {
     finishJob();
-    if (!info) show('emptyState', true);
+    if (!info) showDownloadStart(true);
   }
 }
 addEventListener('DOMContentLoaded', async () => {
@@ -688,7 +738,7 @@ addEventListener('DOMContentLoaded', async () => {
   if (active.kind === 'download') reattachDownload(active);
   else if (active.job) window.vf.onActive?.(active);
 });
-Object.assign(window.vf, { api, show, tab, time, reveal, refreshHistory, Meter, pagers, dockPane, track, reconnecting, currentPage: () => page });
+Object.assign(window.vf, { api, show, tab, time, reveal, refreshHistory, Meter, pagers, track, reconnecting });
 const initialState = JSON.parse($('initialState').textContent);
 const saved = initialState.preferences;
 if (Array.from($('kind').options).some(option => option.value === saved.kind)) $('kind').value = saved.kind;
