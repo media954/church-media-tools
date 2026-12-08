@@ -57,6 +57,8 @@ def history_records():
     except FileNotFoundError:
         return []
 
+ACCENTS=('blue','violet','mint','apricot')
+
 def save_preferences(req):
     with LOCK:
         data=preferences()
@@ -74,6 +76,9 @@ def save_preferences(req):
         if 'level' in req:
             if not isinstance(req['level'],bool): raise ValueError('Invalid volume setting.')
             data['level']=req['level']
+        if 'accent' in req:
+            if req['accent'] not in ACCENTS: raise ValueError('Choose one of the accent colours.')
+            data['accent']=req['accent']
         data.pop('appearance',None)  # left over from the old appearance settings
         temp=PREFERENCES.with_suffix('.tmp');temp.write_text(json.dumps(data));temp.replace(PREFERENCES)
     return data
@@ -902,7 +907,9 @@ class Handler(BaseHTTPRequestHandler):
                 recent = []
             # JSON stays inert inside the script element, including user-controlled media titles.
             initial = json.dumps({'preferences':client_preferences(),'history':recent,'build':build_summary()}).replace('<','\\u003c')
-            body = (ROOT/'index.html').read_text().replace('__BOOTSTRAP__',initial).encode()
+            accent = preferences().get('accent')
+            body = (ROOT/'index.html').read_text().replace('__BOOTSTRAP__',initial) \
+                .replace('__ACCENT__',accent if accent in ACCENTS else 'blue').encode()
             self.send_response(200)
             self.send_header('Content-Type','text/html; charset=utf-8')
             self.send_header('Cache-Control','no-store')

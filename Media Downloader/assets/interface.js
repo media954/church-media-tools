@@ -38,6 +38,7 @@ function renderBackgroundJob() {
   show('backgroundJob', visible);
   if (!visible) return;
   $('backgroundKind').textContent = PAGE_LABELS[backgroundJob.owner];
+  $('backgroundCancel').textContent = 'Cancel ' + PAGE_LABELS[backgroundJob.owner].toLowerCase();
   $('backgroundStatus').textContent = backgroundJob.message;
   const progress = $('backgroundProgress');
   if (Number.isFinite(backgroundJob.percent)) progress.value = backgroundJob.percent;
@@ -67,18 +68,50 @@ $('backgroundCancel').onclick = async () => {
   }
 };
 
-// The highlight under the top tabs slides from the old tab to the new one (hidden on Settings).
+// One highlight for the header. Between tabs the leading edge moves first and the trailing edge
+// catches up, so it stretches toward the new tab and settles with a little spring. To or from
+// Settings it dips below the tabs, slides across and rises into the gear (or the tab): one 260 ms
+// movement. A click mid-movement starts from wherever the highlight is, so it always lands on the
+// real selection. With Reduce Motion it just moves there.
 const glider = document.querySelector('.tab-glider');
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let gliderOn = null;
+function gliderBox(button) {
+  const bar = glider.parentElement.getBoundingClientRect(), box = button.getBoundingClientRect();
+  const pad = button.classList.contains('icon-button') ? 2 : 0;
+  const left = box.left - bar.left - pad;
+  return {left, right: bar.width - left - box.width - pad * 2};
+}
 function placeGlider(animate = true) {
-  const nav = glider.parentElement, active = nav.querySelector('button.active');
+  const active = document.querySelector('.topbar [data-tab].active');
   glider.classList.toggle('off', !active);
   if (!active) return;
-  const left = active.offsetLeft, right = nav.clientWidth - left - active.offsetWidth;
-  const before = parseFloat(glider.style.left);
-  glider.classList.toggle('animate', animate && Number.isFinite(before));
-  glider.classList.toggle('to-left', left < before);
-  glider.style.left = left + 'px';
-  glider.style.right = right + 'px';
+  const now = getComputedStyle(glider);
+  const from = {left: parseFloat(now.left), right: parseFloat(now.right)};
+  const crossing = (active.id === 'updatesNav') !== (gliderOn?.id === 'updatesNav');
+  const moved = gliderOn !== null && gliderOn !== active;
+  for (const running of glider.getAnimations()) running.cancel();
+  const to = gliderBox(active);
+  glider.style.left = to.left + 'px';
+  glider.style.right = to.right + 'px';
+  gliderOn = active;
+  if (!animate || !moved || reduceMotion.matches || !Number.isFinite(from.left) || !Number.isFinite(from.right)) return;
+  const px = value => value + 'px';
+  if (crossing) {
+    glider.animate([
+      // Dip (55 ms), travel (130 ms), rise (75 ms); each part eases on its own.
+      {left: px(from.left), right: px(from.right), transform: 'translateY(0) scaleY(1)', easing: 'ease-in'},
+      {left: px(from.left), right: px(from.right), transform: 'translateY(8px) scaleY(.5)', offset: .21, easing: 'cubic-bezier(.45, 0, .25, 1)'},
+      {left: px(to.left), right: px(to.right), transform: 'translateY(8px) scaleY(.5)', offset: .71, easing: 'cubic-bezier(.2, .9, .3, 1.15)'},
+      {left: px(to.left), right: px(to.right), transform: 'translateY(0) scaleY(1)'},
+    ], {duration: 260});
+  } else {
+    const lead = {duration: 320, easing: 'cubic-bezier(.3, 1.35, .5, 1)'};
+    const trail = {duration: 480, delay: 40, easing: 'cubic-bezier(.3, 1.25, .5, 1)', fill: 'backwards'};
+    const goingRight = to.left > from.left;
+    glider.animate({left: [px(from.left), px(to.left)]}, goingRight ? trail : lead);
+    glider.animate({right: [px(from.right), px(to.right)]}, goingRight ? lead : trail);
+  }
 }
 placeGlider(false);
 document.fonts?.ready.then(() => placeGlider(false));
@@ -951,6 +984,31 @@ $('cookies').onchange = () => {
   configuration = configuration.then(() => api('/preferences', {cookies}))
     .catch(error => { $('cookiesNote').textContent = error.message; });
 };
+// Settings › Appearance: four accent colours, shown at once and kept for next time.
+const ACCENTS = ['blue', 'violet', 'mint', 'apricot'];
+function setAccent(name, save = false) {
+  if (!ACCENTS.includes(name)) name = 'blue';
+  document.documentElement.dataset.accent = name;
+  for (const swatch of document.querySelectorAll('.swatch')) {
+    const chosen = swatch.dataset.swatch === name;
+    swatch.setAttribute('aria-checked', String(chosen));
+    swatch.tabIndex = chosen ? 0 : -1;
+  }
+  // If saving fails the colour still applies now; it just isn't remembered.
+  if (save) configuration = configuration.then(() => api('/preferences', {accent: name})).catch(() => {});
+}
+for (const swatch of document.querySelectorAll('.swatch')) {
+  swatch.onclick = () => setAccent(swatch.dataset.swatch, true);
+  // A radio group: the arrow keys move the choice, like the Mac's own.
+  swatch.onkeydown = event => {
+    const step = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const next = ACCENTS[(ACCENTS.indexOf(swatch.dataset.swatch) + step + ACCENTS.length) % ACCENTS.length];
+    setAccent(next, true);
+    document.querySelector(`.swatch[data-swatch="${next}"]`).focus();
+  };
+}
 Object.assign(window.vf, { api, show, tab, time, reveal, refreshHistory, Meter, pagers, track, reconnecting });
 const initialState = JSON.parse($('initialState').textContent);
 const saved = initialState.preferences;
@@ -959,6 +1017,7 @@ setDestination(saved.destination || 'Downloads');
 $('level').checked = saved.level === true;
 if (Array.from($('cookies').options).some(option => option.value === saved.cookies)) $('cookies').value = saved.cookies;
 noteCookies();
+setAccent(saved.accent);
 qualities();
 draw();
 historyRows = Array.isArray(initialState.history) ? initialState.history : [];

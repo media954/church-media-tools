@@ -1,5 +1,18 @@
 # Media Tools release notes
 
+## Visual polish (December 8, 2026, after build ae58b0a)
+
+From the polish brief in [issue #1](https://github.com/media954/church-media-tools/issues/1).
+
+- **Deeper greys.** Canvas, panels, cards and controls are one step darker; dividers and resting borders are a little stronger so fields and buttons stay recognisable.
+- **Settings joins the tab highlight.** Opening Settings, the highlight dips below the tabs and rises into the gear (260 ms); leaving plays it back toward the tab you chose. The gear stays highlighted while Settings is open. Rapid clicks land on the real selection; Reduce Motion switches straight there.
+- **No accidental text selection.** The header, tabs, buttons, icons and toggles can't be highlighted by dragging. Fields, paths, status messages, transcripts and error details can still be selected and copied.
+- **Buttons have consistent jobs.** White filled = the next step. Secondary buttons lift on hover. Icons tint on hover. Cancel buttons say what they cancel (**Cancel download**, **Cancel captions**, **Cancel update**) and use red, which is now kept for cancelling and errors. Keyboard focus draws an accent ring; disabled buttons stay still.
+- **Stronger wordmark.** Larger logo (32 × 27 px) and "Media Tools" in the Mac's display face at 17 px semibold. Controls keep DM Sans.
+- **Settings › Appearance: accent colour.** Blue (default), Violet, Mint or Apricot, made from the blue in OKLCH (same lightness, similar chroma, new hue). The highlight, focus ring and hover tint follow it. It applies at once, is remembered across relaunches, and works as a keyboard radio group. Status colours don't change.
+
+Not yet done on a Mac: the review pass in the native app (Download → Settings → Captions and back, rapid switching, Reduce Motion, every accent at both window sizes, Cmd+C on an error) and the before/after screenshots and recording.
+
 ## Captions, preview and polish
 
 - **Lyrics is now Captions.** The tab, page and buttons say Captions (**Make captions**, **Set up captions**), since it works for any recording, not just songs. Output files and folders are unchanged. The download subtitle option is now called **Subtitles** so the two don't get mixed up.

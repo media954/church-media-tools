@@ -44,5 +44,17 @@ class ActivityTests(unittest.TestCase):
         self.assertEqual(job['detail'], 'Video track · 1.0 of 4.0 MB · 2.0 MB/s')
 
 
+class AccentTests(unittest.TestCase):
+    def test_accent_is_saved_and_checked(self):
+        import tempfile, pathlib
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.object(server, 'PREFERENCES', pathlib.Path(folder) / 'preferences.json'):
+                self.assertEqual(server.save_preferences({'accent': 'mint'})['accent'], 'mint')
+                self.assertEqual(server.preferences()['accent'], 'mint')
+                with self.assertRaises(ValueError):
+                    server.save_preferences({'accent': 'red'})
+
+
 if __name__ == '__main__':
     unittest.main()

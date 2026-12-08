@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-accent="__ACCENT__">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,12 +12,12 @@
 <body>
 <div id="appShell">
   <header class="topbar">
+    <span class="tab-glider" aria-hidden="true"></span>
     <div class="brand"><img src="/assets/victory-faith-white.png" alt=""><strong>Media Tools</strong></div>
     <nav class="tabs" aria-label="Media Tools">
       <button id="downloadNav" data-tab="download" class="active" aria-current="page" aria-controls="downloadTab"><span class="tab-label">Download</span></button>
       <button id="lyricsNav" data-tab="lyrics" aria-controls="lyricsTab"><span class="tab-label">Captions</span></button>
       <button id="historyNav" data-tab="history" aria-controls="historyTab"><span class="tab-label">History</span></button>
-      <span class="tab-glider" aria-hidden="true"></span>
     </nav>
     <div class="topbar-end">
       <button id="updatesNav" data-tab="updates" class="icon-button" aria-label="Settings" aria-controls="updatesTab" title="Settings">
@@ -139,7 +139,7 @@
           <div class="job-actions">
             <button id="finder" class="hidden">Show in Finder</button>
             <button id="toLyrics" class="hidden">Make captions</button>
-            <button id="cancel" class="hidden">Cancel</button>
+            <button id="cancel" class="danger hidden">Cancel download</button>
             <button id="download" class="primary hidden" disabled>Download video</button>
           </div>
         </div>
@@ -199,7 +199,7 @@
           <div class="job-actions">
             <button id="lyricFinder" class="hidden">Reveal grouped SRT</button>
             <button id="lyricFolder" class="hidden">Show output folder</button>
-            <button id="lyricCancel" class="hidden">Cancel</button>
+            <button id="lyricCancel" class="danger hidden">Cancel captions</button>
             <button id="lyricStart" class="primary" disabled>Make captions</button>
           </div>
         </div>
@@ -231,7 +231,7 @@
           </div>
           <div class="job-actions">
             <button id="updateCheck">Check for updates</button>
-            <button id="updateCancel" class="hidden">Cancel</button>
+            <button id="updateCancel" class="danger hidden">Cancel update</button>
             <button id="updateNow" class="primary hidden">Update now</button>
             <button id="updateRestart" class="primary hidden">Restart to finish updating</button>
           </div>
@@ -264,6 +264,19 @@
           </select>
         </div>
       </div>
+      <h3 class="section-label">Appearance</h3>
+      <div class="card appearance-card">
+        <div class="update-text">
+          <h2 id="accentLabel">Accent colour</h2>
+          <p class="muted">For the selected tab, highlights and focus rings.</p>
+        </div>
+        <div class="swatches" role="radiogroup" aria-labelledby="accentLabel">
+          <button type="button" class="swatch" role="radio" data-swatch="blue" aria-checked="true"><span class="swatch-dot" aria-hidden="true"></span>Blue</button>
+          <button type="button" class="swatch" role="radio" data-swatch="violet" aria-checked="false" tabindex="-1"><span class="swatch-dot" aria-hidden="true"></span>Violet</button>
+          <button type="button" class="swatch" role="radio" data-swatch="mint" aria-checked="false" tabindex="-1"><span class="swatch-dot" aria-hidden="true"></span>Mint</button>
+          <button type="button" class="swatch" role="radio" data-swatch="apricot" aria-checked="false" tabindex="-1"><span class="swatch-dot" aria-hidden="true"></span>Apricot</button>
+        </div>
+      </div>
       <h3 class="section-label">About</h3>
       <div class="card about-card">
         <span>Media Tools · Victory Faith</span>
@@ -277,7 +290,7 @@
       <div class="background-copy"><strong id="backgroundKind"></strong><span id="backgroundStatus" role="status"></span></div>
       <progress id="backgroundProgress" max="100" aria-label="Active job progress"></progress>
       <button id="backgroundView">View job</button>
-      <button id="backgroundCancel" class="ghost">Cancel</button>
+      <button id="backgroundCancel" class="danger">Cancel</button>
     </div>
   </aside>
 </div>

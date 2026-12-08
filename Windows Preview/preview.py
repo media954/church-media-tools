@@ -41,7 +41,7 @@ VIDEO = {'site': 'Youtube', 'thumbnail': None, 'id': 'preview', 'title': 'Goodne
          'duration': 365, 'heights': [2160, 1080, 720, 480, 360],
          'subtitles': [{'value': 'Uploaded|en', 'label': 'English — Uploaded'},
                        {'value': 'YouTube auto-captions|en', 'label': 'English — YouTube auto-captions'}]}
-PREFERENCES = {'destination': DOWNLOADS, 'kind': 'mp4', 'cookies': '', 'level': False}
+PREFERENCES = {'destination': DOWNLOADS, 'kind': 'mp4', 'cookies': '', 'level': False, 'accent': 'blue'}
 JOBS = {}
 LOCK = threading.Lock()
 lyrics_ready = False
@@ -154,6 +154,7 @@ class Handler(BaseHTTPRequestHandler):
                        'build': {'commit': '15565de', 'built': '2026-12-07T18:00:00Z', 'bundled': True}}
             page = (APP / 'index.html').read_text(encoding='utf-8')
             page = page.replace('__BOOTSTRAP__', json.dumps(initial).replace('<', '\\u003c'))
+            page = page.replace('__ACCENT__', PREFERENCES.get('accent', 'blue'))
             page = page.replace('</body>', BADGE + '</body>')
             return self.send(200, page.encode(), 'text/html; charset=utf-8')
         if p.path.startswith('/assets/'):
@@ -188,7 +189,7 @@ class Handler(BaseHTTPRequestHandler):
         req = json.loads(self.rfile.read(size) or b'{}')
         path = self.path
         if path == '/preferences':
-            PREFERENCES.update({k: v for k, v in req.items() if k in ('kind', 'destination', 'cookies', 'level')})
+            PREFERENCES.update({k: v for k, v in req.items() if k in ('kind', 'destination', 'cookies', 'level', 'accent')})
             return self.reply(PREFERENCES)
         if path == '/download-batch':
             urls = [str(u) for u in req.get('urls', [])][:20]
