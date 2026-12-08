@@ -68,10 +68,13 @@ $('backgroundCancel').onclick = async () => {
   }
 };
 
-// One highlight for the header. It never travels across the gap: it sinks and fades out under the
-// tab you leave (0–90 ms), jumps while it is invisible, then rises and fades in under the tab you
-// chose (90–220 ms). Tabs, Settings, left or right: the same movement. A second click mid-way starts
-// from wherever the highlight is and ends on the latest choice. With Reduce Motion it just appears.
+// One highlight for the header. The movement depends on where it comes from and where it goes:
+// - Between Download, Captions and History it stays visible and glides across, resizing to the new
+//   tab (220 ms, ease-out), including Download straight to History.
+// - To or from Settings it dips: it sinks and fades out under the old place (0–90 ms), jumps while
+//   invisible, then rises and fades in under the new one (90–220 ms).
+// Re-selecting the same tab leaves it still. A click mid-way starts from wherever the highlight is
+// and ends on the latest choice. With Reduce Motion it is placed directly.
 const glider = document.querySelector('.tab-glider');
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let gliderOn = null;
@@ -90,12 +93,21 @@ function placeGlider(animate = true) {
   const now = getComputedStyle(glider);
   const from = {left: now.left, right: now.right, opacity: now.opacity, transform: now.transform};
   const moved = gliderOn !== null && gliderOn !== active;
+  const settings = active.id === 'updatesNav' || gliderOn?.id === 'updatesNav';
+  if (!moved && glider.getAnimations().length) return;  // the same tab again: let it settle
   for (const running of glider.getAnimations()) running.cancel();
   const to = gliderBox(active);
   glider.style.left = to.left + 'px';
   glider.style.right = to.right + 'px';
   gliderOn = active;
   if (!animate || !moved || reduceMotion.matches) return;
+  if (!settings) {
+    glider.animate([
+      {left: from.left, right: from.right, opacity: from.opacity, transform: from.transform},
+      {left: to.left + 'px', right: to.right + 'px', opacity: 1, transform: 'translateY(0)'},
+    ], {duration: 220, easing: 'cubic-bezier(.22, .8, .3, 1)'});
+    return;
+  }
   const hidden = 90 / 220, sunk = 'translateY(6px)';
   glider.animate([
     {left: from.left, right: from.right, opacity: from.opacity, transform: from.transform, easing: 'ease-in'},
@@ -978,30 +990,38 @@ $('cookies').onchange = () => {
   configuration = configuration.then(() => api('/preferences', {cookies}))
     .catch(error => { $('cookiesNote').textContent = error.message; });
 };
-// Settings › Appearance: four accent colours, shown at once and kept for next time.
-const ACCENTS = ['blue', 'violet', 'mint', 'apricot'];
-function setAccent(name, save = false) {
-  if (!ACCENTS.includes(name)) name = 'blue';
-  document.documentElement.dataset.accent = name;
-  for (const swatch of document.querySelectorAll('.swatch')) {
-    const chosen = swatch.dataset.swatch === name;
-    swatch.setAttribute('aria-checked', String(chosen));
-    swatch.tabIndex = chosen ? 0 : -1;
+// Settings › Appearance: the greys (cool or warm) and the accent colour, independent of each other.
+// Each applies at once and is kept for next time; the server also writes the saved choice onto the
+// page before it is sent, so the very first frame already has the right colours.
+const APPEARANCE = {
+  accent: {values: ['blue', 'violet', 'mint', 'apricot'], selector: '.swatch', key: 'swatch'},
+  greys: {values: ['cool', 'warm'], selector: '.tone', key: 'tone'},
+};
+function setAppearance(setting, name, save = false) {
+  const {values, selector, key} = APPEARANCE[setting];
+  if (!values.includes(name)) name = values[0];
+  document.documentElement.dataset[setting] = name;
+  for (const option of document.querySelectorAll(selector)) {
+    const chosen = option.dataset[key] === name;
+    option.setAttribute('aria-checked', String(chosen));
+    option.tabIndex = chosen ? 0 : -1;
   }
-  // If saving fails the colour still applies now; it just isn't remembered.
-  if (save) configuration = configuration.then(() => api('/preferences', {accent: name})).catch(() => {});
+  // If saving fails the choice still applies now; it just isn't remembered.
+  if (save) configuration = configuration.then(() => api('/preferences', {[setting]: name})).catch(() => {});
 }
-for (const swatch of document.querySelectorAll('.swatch')) {
-  swatch.onclick = () => setAccent(swatch.dataset.swatch, true);
-  // A radio group: the arrow keys move the choice, like the Mac's own.
-  swatch.onkeydown = event => {
-    const step = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[event.key];
-    if (!step) return;
-    event.preventDefault();
-    const next = ACCENTS[(ACCENTS.indexOf(swatch.dataset.swatch) + step + ACCENTS.length) % ACCENTS.length];
-    setAccent(next, true);
-    document.querySelector(`.swatch[data-swatch="${next}"]`).focus();
-  };
+for (const [setting, {values, selector, key}] of Object.entries(APPEARANCE)) {
+  for (const option of document.querySelectorAll(selector)) {
+    option.onclick = () => setAppearance(setting, option.dataset[key], true);
+    // A radio group: the arrow keys move the choice, like the Mac's own.
+    option.onkeydown = event => {
+      const step = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[event.key];
+      if (!step) return;
+      event.preventDefault();
+      const next = values[(values.indexOf(option.dataset[key]) + step + values.length) % values.length];
+      setAppearance(setting, next, true);
+      document.querySelector(`${selector}[data-${key}="${next}"]`).focus();
+    };
+  }
 }
 Object.assign(window.vf, { api, show, tab, time, reveal, refreshHistory, Meter, pagers, track, reconnecting });
 const initialState = JSON.parse($('initialState').textContent);
@@ -1011,7 +1031,8 @@ setDestination(saved.destination || 'Downloads');
 $('level').checked = saved.level === true;
 if (Array.from($('cookies').options).some(option => option.value === saved.cookies)) $('cookies').value = saved.cookies;
 noteCookies();
-setAccent(saved.accent);
+setAppearance('accent', saved.accent);
+setAppearance('greys', saved.greys);
 qualities();
 draw();
 historyRows = Array.isArray(initialState.history) ? initialState.history : [];

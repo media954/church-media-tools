@@ -1,5 +1,16 @@
 # Media Tools release notes
 
+## Navigation, appearance and update restart (December 8, 2026, after build 7bee203)
+
+From the revised prompt on [issue #1](https://github.com/media954/church-media-tools/issues/1).
+
+- **Tab highlight, by destination.** Between Download, Captions and History the highlight stays visible and glides across, resizing to the new tab (220 ms, ease-out), including Download straight to History. To or from Settings it dips: it sinks and fades out, moves while invisible, then rises and fades in under the gear or the tab. Choosing the tab you're on leaves it still. Rapid clicks continue from where the highlight is; Reduce Motion places it directly.
+- **Updates restart by themselves.** After **Update now** finishes building the new copy, the status says "Update ready. Restarting…" and the app quits, swaps in the new version and reopens once — no second click. If a download, captions run or other job is going, it says what it's waiting for and restarts when that finishes. The server re-checks for running jobs at the hand-off and starts the swap only once per update. If the restart doesn't happen, the current version keeps working and **Try restarting again** appears with the reason. **Check for updates** still only checks.
+- **Cool grey and Warm grey** (Settings › Appearance › Colours). Cool is the default. Warm uses the brief's starting values, tuned to the same lightness as Cool. Each swatch shows a tiny canvas, card and control. Greys and accent are separate choices; both apply at once and are remembered, including on the very first frame after relaunch.
+- **Destination icons.** Download (arrow into a tray), Captions (a video frame with two subtitle bars), History (a clock with a return arrow) and the Settings gear appear in the header and again at the start of each page's title. Muted at rest, accent when chosen; hidden from screen readers, which keep the text names.
+
+Not yet done on a Mac: the recordings (continuous slide and the Settings dip), both greys with every accent after relaunch, the icons at toolbar size with labels covered, and an update completed while idle and while a job runs (opening exactly once).
+
 ## Visual polish (December 8, 2026, after build ae58b0a)
 
 From the polish brief in [issue #1](https://github.com/media954/church-media-tools/issues/1).

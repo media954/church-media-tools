@@ -292,7 +292,7 @@
       } else if (r.available) {
         $('updateHeadline').textContent = 'An update is available';
         $('updateDetail').textContent = `${latest.message} (version ${latest.short}, ${when}). You have ${r.current}. ` +
-          'Updating takes a minute or two; you can keep using the app until you restart.';
+          'Updating takes a minute or two and you can keep working meanwhile. When it’s ready the app restarts on its own, after any download or captions job finishes.';
         show('updateNow', true);
       } else {
         $('updateHeadline').textContent = 'Media Tools is up to date';
@@ -340,8 +340,9 @@
       } else {
         readyJob = updateJob;
         $('updateHeadline').textContent = 'Update ready';
-        $('updateMessage').textContent = 'Restart to finish: the app closes, swaps in the new version and reopens.';
-        show('updateRestart', true);
+        $('updateMessage').textContent = 'Update ready. Restarting…';
+        // After this run's own clean-up (below), so the app counts as idle again.
+        setTimeout(restartWhenIdle, 0);
       }
     } catch (error) {
       $('updateHeadline').textContent = 'Update failed';
@@ -360,24 +361,46 @@
     try { await vf.api('/cancel', {job: updateJob}); }
     catch (error) { $('updateMessage').textContent = error.message; }
   };
-  $('updateRestart').onclick = async () => {
-    if (!readyJob) return;
-    if (window.downloadActive === true) {
-      $('updateMessage').textContent = 'Finish or cancel the current download or captions job, then restart.';
-      return;
-    }
-    $('updateRestart').disabled = true;
+  // A finished update restarts the app by itself: the swap script waits for the app to quit, puts the
+  // new version in place and opens it once. While a download or captions job runs it waits and says
+  // so; the server checks again at the hand-off and starts the swap only once per update.
+  let restarting = false;
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  async function restartWhenIdle() {
+    if (!readyJob || restarting) return;
+    restarting = true;
+    show('updateRestart', false);
+    $('updateHeadline').textContent = 'Update ready';
     try {
-      await vf.api('/update/restart', {job: readyJob});
-      if (window.webkit?.messageHandlers?.quitForUpdate) window.webkit.messageHandlers.quitForUpdate.postMessage({});
-      else $('updateMessage').textContent = 'Quit and reopen the app to finish.';
+      for (;;) {
+        let waiting = window.downloadActive === true ? 'the current job' : null;
+        if (!waiting) {
+          const answer = await vf.api('/update/restart', {job: readyJob});
+          if (answer.ok) break;
+          waiting = answer.waiting;
+        }
+        $('updateMessage').textContent = `Update ready. Media Tools will restart when ${waiting} finishes.`;
+        await pause(2000);
+      }
+      $('updateMessage').textContent = 'Update ready. Restarting…';
+      const quit = window.webkit?.messageHandlers?.quitForUpdate;
+      if (!quit) {
+        $('updateMessage').textContent = 'Update ready. Quit and reopen the app to finish.';
+        return;
+      }
+      quit.postMessage({});
+      await pause(20000);
+      // Still open: the app didn't quit, so the swap stood down and nothing was changed.
+      throw new Error('Media Tools didn’t close, so the new version wasn’t put in place.');
     } catch (error) {
-      $('updateMessage').textContent = error.message;
+      $('updateHeadline').textContent = 'Update ready, but the restart didn’t finish';
+      $('updateMessage').textContent = error.message + ' This version still works.';
+      show('updateRestart', true);
     } finally {
-      // Still here after a while: the quit was declined, so the swap stood down. Allow another try.
-      setTimeout(() => { $('updateRestart').disabled = false; }, 20000);
+      restarting = false;
     }
-  };
+  }
+  $('updateRestart').onclick = restartWhenIdle;
 
   // ---------- Navigation ----------
   $('lyricsNav').onclick = () => vf.tab('lyrics');

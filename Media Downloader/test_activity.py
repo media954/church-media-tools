@@ -54,6 +54,43 @@ class AccentTests(unittest.TestCase):
                 self.assertEqual(server.preferences()['accent'], 'mint')
                 with self.assertRaises(ValueError):
                     server.save_preferences({'accent': 'red'})
+                saved = server.save_preferences({'greys': 'warm'})
+                self.assertEqual((saved['greys'], saved['accent']), ('warm', 'mint'))
+                with self.assertRaises(ValueError):
+                    server.save_preferences({'greys': 'beige'})
+
+
+class RestartTests(unittest.TestCase):
+    def setUp(self):
+        from unittest import mock
+        self.jobs = {'update': {'state': 'done', 'swap': '/tmp/swap.zsh'}}
+        patches = [mock.patch.dict(server.JOBS, self.jobs, clear=True),
+                   mock.patch.object(server.updater, 'launch_swap')]
+        self.launch = [p.start() for p in patches][1]
+        for p in patches: self.addCleanup(p.stop)
+
+    def test_waits_for_a_running_job(self):
+        server.JOBS['other'] = {'state': 'running', 'kind': 'download'}
+        self.assertEqual(server.restart_for_update('update'), {'ok': False, 'waiting': 'the download'})
+        self.launch.assert_not_called()
+        server.JOBS['other']['state'] = 'done'
+        self.assertTrue(server.restart_for_update('update')['ok'])
+        self.launch.assert_called_once_with('/tmp/swap.zsh')
+
+    def test_swap_starts_only_once(self):
+        server.restart_for_update('update')
+        self.assertTrue(server.restart_for_update('update')['already'])
+        self.launch.assert_called_once()
+
+    def test_failed_launch_can_be_retried(self):
+        self.launch.side_effect = [OSError('no zsh'), None]
+        with self.assertRaises(OSError):
+            server.restart_for_update('update')
+        self.assertEqual(server.restart_for_update('update'), {'ok': True})
+
+    def test_needs_a_finished_update(self):
+        with self.assertRaises(ValueError):
+            server.restart_for_update('missing')
 
 
 if __name__ == '__main__':

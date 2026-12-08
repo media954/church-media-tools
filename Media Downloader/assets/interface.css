@@ -14,6 +14,9 @@
   --control-hover: #323238;
   --line: #38383f;
   --line-strong: #45454d;
+  --hover-border: #50505a;
+  --focus-border: #6e6e78;
+  --screen: #111113;
   --ink: #eeeef1;
   --muted: #a5a5ae;
   --primary: #f2f2f3;
@@ -28,6 +31,12 @@
   --accent: #aebcf7;
   --accent-surface: #30364c;
   --accent-hover: #3a4260;
+}
+/* Warm grey (Settings › Appearance): the same lightness as the cool default, warmer in hue. */
+:root[data-greys=warm] {
+  --bg: #181715; --panel: #1e1c1a; --card: #25221f; --control: #2c2925; --control-hover: #35322e;
+  --line: #3b3834; --line-strong: #494541; --hover-border: #54514c; --focus-border: #726f6a; --screen: #13110d;
+  --ink: #f1eeea; --muted: #aba59e;
 }
 :root[data-accent=violet] { --accent: #c8b3ef; --accent-surface: #3a3349; --accent-hover: #473e5c; }
 :root[data-accent=mint] { --accent: #85d2b7; --accent-surface: #213e33; --accent-hover: #244d3f; }
@@ -69,7 +78,7 @@ button {
    primary (filled white): the next step, one per page. Secondary (default): everything else.
    ghost: quiet utilities. icon-button: the gear and other icons. danger: cancelling or removing.
    Hover lifts the surface (or tints an icon), press settles it, focus draws a ring, disabled stays still. */
-button:hover:not(:disabled), select:hover:not(:disabled) { background: var(--control-hover); border-color: #50505a; }
+button:hover:not(:disabled), select:hover:not(:disabled) { background: var(--control-hover); border-color: var(--hover-border); }
 button:disabled { opacity: .5; cursor: default; }
 button.danger { color: var(--danger); }
 button.danger:hover:not(:disabled) { background: var(--danger-surface); border-color: #5c3531; color: #f6a194; }
@@ -87,7 +96,7 @@ button.primary { background: var(--primary); color: var(--primary-ink); border-c
 button.primary:hover:not(:disabled) { background: #ffffff; }
 button.ghost { background: transparent; border-color: transparent; color: var(--muted); }
 button.ghost:hover:not(:disabled) { color: var(--ink); background: var(--control); border-color: transparent; }
-input:focus, select:focus { outline: none; border-color: #6e6e78; }
+input:focus, select:focus { outline: none; border-color: var(--focus-border); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input:focus-visible, select:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 input::placeholder { color: var(--muted); }
@@ -153,7 +162,19 @@ h2 { font-size: 15px; font-weight: 600; }
 .tabs button.active, .tabs button.active:hover { color: var(--accent); font-weight: 650; }
 /* Only the words squeeze when a tab is pressed; the tab itself stays put. */
 .tabs button:active:not(:disabled) { transform: none; }
-.tab-label { display: inline-block; transition: transform .3s cubic-bezier(.34, 1.56, .64, 1); }
+.tab-label { display: inline-flex; align-items: center; gap: 7px; transition: transform .3s cubic-bezier(.34, 1.56, .64, 1); }
+/* Destination pictograms: muted at rest, the accent when that tab is chosen; the same drawing
+   sits at the start of each page's title. Rounded 1.75 px strokes on a 24 px grid. */
+.symbols { position: absolute; width: 0; height: 0; overflow: hidden; }
+.tab-icon, .gear-icon, .page-icon {
+  flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
+}
+.tab-icon { width: 17px; height: 17px; opacity: .8; }
+.tabs button.active .tab-icon { opacity: 1; }
+.gear-icon { width: 16px; height: 16px; }
+h1:has(.page-icon) { display: flex; align-items: center; gap: 9px; }
+.empty-state h1:has(.page-icon) { justify-content: center; }
+.page-icon { width: 1.05em; height: 1.05em; color: var(--muted); }
 .tabs button:active:not(:disabled) .tab-label { transform: scale(.88); transition-duration: .08s; transition-timing-function: ease-out; }
 /* One highlight and underline for the whole header. Switching, it sinks and fades out under the old
    tab and rises in under the new one; it never crosses the gap. The movement is in interface.js
@@ -174,7 +195,7 @@ button.icon-button {
 button.icon-button:hover:not(:disabled) { background: var(--control); border-color: transparent; color: var(--accent); }
 /* Settings open: the header's highlight sits under the gear, which stays in the accent colour. */
 button.icon-button.active, button.icon-button.active:hover:not(:disabled) { background: transparent; color: var(--accent); }
-.icon-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.icon-button svg { width: 16px; height: 16px; }
 .background-job { border-top: 1px solid var(--line-strong); background: var(--panel); }
 .background-inner {
   display: flex; align-items: center; gap: 12px;
@@ -257,7 +278,7 @@ button.icon-button.active, button.icon-button.active:hover:not(:disabled) { back
 .screen {
   flex: 1 1 auto; min-height: 150px; max-height: 48vh;
   position: relative; display: grid; place-items: center; overflow: hidden;
-  border-radius: 8px; background: #111113; color: var(--muted);
+  border-radius: 8px; background: var(--screen); color: var(--muted);
 }
 .screen img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 #frameStatus {
@@ -352,6 +373,19 @@ summary:hover { color: var(--ink); }
 .swatch[aria-checked=true] { border-color: var(--dot); background: var(--control-hover); }
 .swatch[aria-checked=true] .swatch-dot::before { content: "✓"; }
 .swatch[data-swatch=blue] { --dot: #aebcf7; }
+.appearance-choices { display: grid; gap: 10px; justify-items: end; }
+/* Grey swatches: a tiny canvas with a card and a control on it. */
+.tone { min-height: 40px; gap: 10px; padding: 4px 14px 4px 5px; border-radius: 10px; }
+.tone[aria-checked=true] { border-color: var(--accent); background: var(--control-hover); }
+.tone-preview {
+  width: 44px; height: 30px; padding: 5px; border-radius: 6px; display: grid;
+  background: var(--t-bg); border: 1px solid var(--t-line);
+}
+.tone-preview > span { border-radius: 4px; background: var(--t-card); padding: 5px 4px; display: grid; align-content: end; }
+.tone-preview > span > span { height: 5px; width: 70%; border-radius: 3px; background: var(--t-control); }
+.tone[data-tone=cool] { --t-bg: #171719; --t-card: #26262a; --t-control: #4a4a52; --t-line: #45454d; }
+.tone[data-tone=warm] { --t-bg: #181715; --t-card: #28251f; --t-control: #4d4842; --t-line: #494541; }
+.tone[aria-checked=true] .tone-preview { box-shadow: 0 0 0 1px var(--accent); }
 .swatch[data-swatch=violet] { --dot: #c8b3ef; }
 .swatch[data-swatch=mint] { --dot: #85d2b7; }
 .swatch[data-swatch=apricot] { --dot: #e9b388; }
@@ -446,7 +480,7 @@ dialog .row { display: flex; align-items: center; justify-content: space-between
 
 @media (max-width: 960px) {
   .brand strong { display: none; }
-  .tabs button { min-width: 78px; padding-inline: 12px; }
+  .tabs button { min-width: 78px; padding-inline: 10px; }
   .page { padding-inline: 20px; }
   .toggle button { min-width: 0; }
 }

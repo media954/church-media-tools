@@ -58,6 +58,7 @@ def history_records():
         return []
 
 ACCENTS=('blue','violet','mint','apricot')
+GREYS=('cool','warm')
 
 def save_preferences(req):
     with LOCK:
@@ -79,6 +80,9 @@ def save_preferences(req):
         if 'accent' in req:
             if req['accent'] not in ACCENTS: raise ValueError('Choose one of the accent colours.')
             data['accent']=req['accent']
+        if 'greys' in req:
+            if req['greys'] not in GREYS: raise ValueError('Choose cool or warm grey.')
+            data['greys']=req['greys']
         data.pop('appearance',None)  # left over from the old appearance settings
         temp=PREFERENCES.with_suffix('.tmp');temp.write_text(json.dumps(data));temp.replace(PREFERENCES)
     return data
@@ -822,6 +826,28 @@ def active_job():
                 return {'job':key,'kind':job.get('kind'),'request':job.get('request_summary')}
     return {}
 
+WAITING_FOR={'inspect':'the video that is loading','download':'the download','download-batch':'the downloads',
+             'engine':'the download engine update','lyrics':'the captions','lyrics-setup':'the captions setup'}
+RESTART_RETRY=20  # seconds: if the app didn't quit by then, the swap stood down and a retry is allowed
+
+def restart_for_update(key):
+    """Hand a finished update to the swap script, once, and only when nothing else is running.
+
+    Returns {'ok': True} when the swap is launched (the page then quits the app), or
+    {'ok': False, 'waiting': what} while a job is still running so the page can try again later."""
+    with LOCK:
+        job=JOBS.get(key,{})
+        script=job.get('swap') if job.get('state')=='done' else None
+        if not script: raise ValueError('Run the update first.')
+        busy=next((j for k,j in JOBS.items() if k!=key and j.get('state')=='running'),None)
+        if busy: return {'ok':False,'waiting':WAITING_FOR.get(busy.get('kind'),'the current job')}
+        if time.monotonic()-job.get('restart_at',-RESTART_RETRY)<RESTART_RETRY: return {'ok':True,'already':True}
+        job['restart_at']=time.monotonic()
+    try: updater.launch_swap(script)
+    except Exception:
+        job.pop('restart_at',None); raise
+    return {'ok':True}
+
 def start_job(fn,req):
     with LOCK:
         if any(j['state']=='running' for j in JOBS.values()): raise ValueError('Wait for the current job or cancel it first.')
@@ -907,9 +933,10 @@ class Handler(BaseHTTPRequestHandler):
                 recent = []
             # JSON stays inert inside the script element, including user-controlled media titles.
             initial = json.dumps({'preferences':client_preferences(),'history':recent,'build':build_summary()}).replace('<','\\u003c')
-            accent = preferences().get('accent')
+            saved = preferences(); accent = saved.get('accent'); greys = saved.get('greys')
             body = (ROOT/'index.html').read_text().replace('__BOOTSTRAP__',initial) \
-                .replace('__ACCENT__',accent if accent in ACCENTS else 'blue').encode()
+                .replace('__ACCENT__',accent if accent in ACCENTS else 'blue') \
+                .replace('__GREYS__',greys if greys in GREYS else 'cool').encode()
             self.send_response(200)
             self.send_header('Content-Type','text/html; charset=utf-8')
             self.send_header('Cache-Control','no-store')
@@ -945,7 +972,7 @@ class Handler(BaseHTTPRequestHandler):
         elif p.path=='/job' and self.headers.get('X-Token')==TOKEN:
             with LOCK:
                 job=JOBS.get(parse_qs(p.query).get('id',[''])[0],{})
-                hidden=('proc','totals','received','selected_source','download_started_at','swap','after_transfer','media_duration','request_summary','scale')
+                hidden=('proc','totals','received','selected_source','download_started_at','swap','restart_at','after_transfer','media_duration','request_summary','scale')
                 self.reply(200,progress.public({k:v for k,v in job.items() if k not in hidden}) if job else {})
         else: self.reply(403,{'error':'Open the app using its launcher.'})
     def do_POST(self):
@@ -969,12 +996,7 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/lyrics/setup': result=start_job(lyrics_setup_job,req)
             elif self.path=='/update/check': result=updater.check(ROOT,storage=STORAGE)
             elif self.path=='/update': result=start_job(update_job,req)
-            elif self.path=='/update/restart':
-                with LOCK:
-                    job=JOBS.get(req.get('job'),{})
-                    script=job.get('swap') if job.get('state')=='done' else None
-                if not script: raise ValueError('Run the update first.')
-                updater.launch_swap(script); result={'ok':True}
+            elif self.path=='/update/restart': result=restart_for_update(req.get('job'))
             elif self.path=='/cancel':
                 with LOCK:
                     job=JOBS[req['job']]; job['cancel']=True; proc=job.get('proc')

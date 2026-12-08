@@ -48,7 +48,7 @@ See [release notes](CHANGELOG.md) for interface changes and setup findings.
   - Results go to a **Lyrics** folder inside your download folder. Import **IMPORT - Grouped Lyrics.srt** into After Effects with *Import Editable Lyrics.jsx* (in the app's `tool/lyrics` folder). Review wording and timing before use.
 - **Check for updates** compares the app with the latest version on GitHub.
   - **Update now** downloads that version and builds a new copy of the app using this app's own Python, FFmpeg and Node, then checks it.
-  - **Restart to finish updating** quits the app, swaps in the new copy and reopens it.
+  - When the new copy is ready, the app restarts by itself: it quits, swaps in the new copy and reopens once. If a download or captions job is running, it waits for that to finish first and says so.
   - If anything fails before the swap, the current app is left unchanged.
   - The previous version is kept in `~/Library/Application Support/Victory Faith Media Downloader/updates/previous/`.
   - Updates need the Xcode command line tools and need this repository to be **public**.
