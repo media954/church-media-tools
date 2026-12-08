@@ -13,7 +13,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PLUGIN = HERE / 'plugin'
-TEMPLATES = ['Media Tools Caption - Box.mogrt', 'Media Tools Caption.mogrt']
+TEMPLATES = ['White single-word.mogrt', 'Gold with black box.mogrt']   # the names in captions-core.js PRESETS
 
 
 def build():

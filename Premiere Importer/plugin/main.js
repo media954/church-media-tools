@@ -1,8 +1,12 @@
 /* Import Styled Captions: the panel, and everything it asks Premiere to do. The timing and grouping
-   rules are in captions-core.js (window.MTCaptions), which is tested without Premiere.
+   rules, and the two styles, are in captions-core.js (window.MTCaptions), which is tested without Premiere.
 
-   Outside Premiere (opened in a browser) the panel runs on a pretend 1920×1080, 29.97 fps sequence so
-   its controls and preview can be checked; nothing is inserted. */
+   Each style is a Motion Graphics template the editor designed and exported from Premiere. The plugin
+   places one copy per caption and writes the words into its TextLayer control; the font, colour, box
+   and position stay as the template has them.
+
+   Outside Premiere (opened in a browser) the panel runs on a pretend 1080×1350, 29.97 fps sequence so its
+   controls and preview can be checked; nothing is inserted. */
 'use strict';
 
 const C = window.MTCaptions;
@@ -11,43 +15,53 @@ const ppro = inPremiere ? require('premierepro') : null;
 const uxp = inPremiere ? require('uxp') : null;
 
 const LOOK_KEY = 'mediaTools.styledCaptions.look';
-// Two copies of the same graphic, so "Black box behind text" never depends on a template setting.
-const TEMPLATES = {box: 'templates/Media Tools Caption - Box.mogrt', plain: 'templates/Media Tools Caption.mogrt'};
+const GLOW = 'MotionPulse - Text Glow (10%)';
 const $ = id => document.getElementById(id);
 
 let picked = null;      // {name, text, file}
 let sequenceInfo = null;
 let busy = false;
+let chosenWords = C.DEFAULTS.maxWords;   // the editor's own setting, kept while a style locks the count
 
 // ---- Look: remembered between sessions -----------------------------------------------------------
 
 function savedLook() {
-  try { return Object.assign({}, C.DEFAULTS, JSON.parse(localStorage.getItem(LOOK_KEY) || '{}')); }
-  catch (e) { return Object.assign({}, C.DEFAULTS); }
+  let look;
+  try { look = Object.assign({}, C.DEFAULTS, JSON.parse(localStorage.getItem(LOOK_KEY) || '{}')); }
+  catch (e) { look = Object.assign({}, C.DEFAULTS); }
+  if (!C.PRESETS[look.preset]) look.preset = C.DEFAULTS.preset;
+  if (!(look.maxWords >= 1 && look.maxWords <= C.MAX_WORDS)) look.maxWords = C.DEFAULTS.maxWords;
+  return look;
 }
 
 function currentLook() {
-  return {maxWords: Number($('maxWords').value), color: $('color').value, box: $('box').checked,
+  return {preset: $('preset').value, maxWords: chosenWords,
           cueMode: document.querySelector('input[name=cueMode]:checked').value,
           placement: document.querySelector('input[name=placement]:checked').value};
 }
 
-function rememberLook() {
-  const {maxWords, color, box, cueMode, placement} = currentLook();
-  localStorage.setItem(LOOK_KEY, JSON.stringify({maxWords, color, box, cueMode, placement}));
-}
+function rememberLook() { localStorage.setItem(LOOK_KEY, JSON.stringify(currentLook())); }
 
 function showLook(look) {
-  const select = $('maxWords');
-  for (let n = 1; n <= C.MAX_WORDS; n++) select.append(new Option(n === 1 ? '1 (one word at a time)' : String(n), String(n)));
-  select.value = String(look.maxWords);
-  if (![...$('color').options].some(o => o.value === look.color)) $('color').append(new Option(look.color, look.color));
-  $('color').value = look.color;
-  $('box').checked = !!look.box;
+  for (const [id, p] of Object.entries(C.PRESETS)) $('preset').append(new Option(p.label, id));
+  for (let n = 1; n <= C.MAX_WORDS; n++) $('maxWords').append(new Option(n === 1 ? '1 (one word at a time)' : String(n), String(n)));
+  $('preset').value = look.preset;
+  chosenWords = look.maxWords;
   for (const name of ['cueMode', 'placement']) {
     const input = document.querySelector(`input[name=${name}][value="${look[name]}"]`);
     if (input) input.checked = true;
   }
+  showWords();
+}
+
+// A style that locks the count shows it and can't be changed; switching back restores the editor's choice.
+function showWords() {
+  const style = C.preset($('preset').value);
+  $('maxWords').value = String(style.lockedWords || chosenWords);
+  $('maxWords').disabled = !!style.lockedWords;
+  $('presetHint').textContent = style.lockedWords
+    ? `${style.font}, white, no box. One word per caption while this style is chosen.${style.glow ? ` If the template doesn’t bring its glow, the panel says how to add ${GLOW} after importing.` : ''}`
+    : `${style.font}, gold on a black box.`;
 }
 
 // ---- The sequence ----------------------------------------------------------------------------------
@@ -56,9 +70,8 @@ const ticksOf = time => Number(time.ticks !== undefined ? time.ticks : time.tick
 
 async function readSequence() {
   if (!inPremiere) {
-    const tpf = 8475667200;
-    return {demo: true, name: 'Demo sequence', tpf, zeroFrames: 0, playheadFrame: 300, endFrame: 1800,
-            width: 1920, height: 1080, trackCount: 2};
+    return {demo: true, name: 'Demo sequence', tpf: 8475667200, zeroFrames: 0, playheadFrame: 300, endFrame: 1800,
+            width: 1080, height: 1350, trackCount: 2};
   }
   const project = await ppro.Project.getActiveProject();
   if (!project) throw new Error('Open a project in Premiere first.');
@@ -78,64 +91,76 @@ async function readSequence() {
 function makePlan(info) {
   const file = C.readFile(picked.name, picked.text);
   const look = currentLook();
+  const words = C.wordsFor(look);
   const captions = C.buildCaptions(file, look);
   const offset = look.placement === 'playhead' ? info.playheadFrame : 0;
   const frames = C.toFrames(captions, info.tpf, offset);
   C.validate(frames);
-  return {file, look, frames, offset, fit: C.fit(frames, info.endFrame),
-          over: file.timing === 'cue' && look.cueMode === 'keep' ? C.overLimit(captions, look.maxWords) : 0,
+  return {file, look, words, frames, offset, fit: C.fit(frames, info.endFrame),
+          over: file.timing === 'cue' && look.cueMode === 'keep' ? C.overLimit(captions, words) : 0,
           estimated: frames.filter(c => c.estimated).length};
 }
 
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
 function describe(plan, info) {
-  const {file, look, frames, offset} = plan;
+  const {file, look, words, frames, offset} = plan;
   $('fileInfo').hidden = false;
   $('fileName').textContent = `${picked.name} (${file.label})`;
   $('timing').textContent = file.timing === 'word'
-    ? `Word timings. Regrouped to at most ${look.maxWords} word${look.maxWords === 1 ? '' : 's'} per caption.`
+    ? `Word timings. Regrouped to at most ${plural(words, 'word', 'words')} per caption.`
     : look.cueMode === 'split'
       ? (plan.estimated
-        ? `Whole-caption timing. Long captions are split; ${plan.estimated} caption${plan.estimated === 1 ? ' has' : 's have'} estimated times.`
-        : `Whole-caption timing. No caption has more than ${look.maxWords} words, so none needed splitting.`)
+        ? `Whole-caption timing. Long captions are split; ${plural(plan.estimated, 'caption has', 'captions have')} estimated times.`
+        : `Whole-caption timing. No caption has more than ${plural(words, 'word', 'words')}, so none needed splitting.`)
       : 'Whole-caption timing, kept as the file has it.';
   $('firstCaption').textContent = `“${frames[0].text}”`;
   const where = look.placement === 'playhead' ? 'the playhead' : 'the sequence start';
-  $('placementText').textContent = `${frames.length} caption${frames.length === 1 ? '' : 's'} from ${C.timecode(frames[0].start, info.tpf, info.zeroFrames)} `
-    + `(file time 0 at ${where}, ${C.timecode(offset, info.tpf, info.zeroFrames)}) on a new video track in “${info.name}”.`;
+  $('placementText').textContent = `${plural(frames.length, 'caption', 'captions')} in ${C.preset(look.preset).label} from `
+    + `${C.timecode(frames[0].start, info.tpf, info.zeroFrames)} (file time 0 at ${where}, ${C.timecode(offset, info.tpf, info.zeroFrames)}) `
+    + `on a new video track in “${info.name}”.`;
   $('cueChoice').hidden = file.timing !== 'cue';
   const warnings = [];
+  const shape = C.designFit(info.width, info.height, look.preset);
+  if (!shape.sameShape) warnings.push(`The styles were designed for ${C.DESIGN.width}×${C.DESIGN.height} (4:5) and this sequence is `
+    + `${info.width}×${info.height}, so check the captions’ size and position after adding them.`);
   if (!plan.fit.fits) warnings.push(info.endFrame === 0
     ? 'The sequence is empty, so the captions will be longer than it.'
     : `The captions run to ${C.timecode(plan.fit.lastFrame, info.tpf, info.zeroFrames)}, past the end of the sequence `
-      + `(${C.timecode(info.endFrame, info.tpf, info.zeroFrames)}). ${plan.fit.beyond} caption${plan.fit.beyond === 1 ? ' starts' : 's start'} after it ends. `
+      + `(${C.timecode(info.endFrame, info.tpf, info.zeroFrames)}). ${plural(plan.fit.beyond, 'caption starts', 'captions start')} after it ends. `
       + (offset ? 'Check the playhead, or ' : '') + 'they will still be added if you go on.');
-  if (plan.over) warnings.push(`${plan.over} caption${plan.over === 1 ? ' has' : 's have'} more than ${look.maxWords} words. Choose Split approximately to break them up.`);
+  if (plan.over) warnings.push(`${plural(plan.over, 'caption has', 'captions have')} more than ${plural(words, 'word', 'words')}. `
+    + 'Choose Split approximately to break them up.');
   $('warning').hidden = !warnings.length;
   $('warning').textContent = warnings.join(' ');
 }
 
 function preview(plan, info) {
+  const style = C.preset($('preset').value);
   const box = $('preview');
   const width = box.clientWidth || 340;
   box.style.height = `${Math.round(width * info.height / info.width)}px`;
-  const scale = width / info.width;
-  const layout = C.layout(info.width, info.height);
+  const shape = C.designFit(info.width, info.height, $('preset').value);
   const text = $('previewText');
-  text.style.top = `${(layout.y / info.height) * 100}%`;
+  text.style.top = '72%';
   text.style.transform = 'translateY(-50%)';
-  text.style.fontSize = `${Math.max(7, layout.fontSize * scale)}px`;
+  text.style.fontSize = `${Math.max(7, shape.fontSize * width / info.width)}px`;
+  text.style.fontFamily = `"${style.font}", "Arial Narrow", Arial, sans-serif`;
+  text.style.fontWeight = '400';
   const span = document.createElement('span');
-  span.textContent = plan ? plan.frames[0].text : 'Your first caption shows here';
-  span.style.color = $('color').value;
-  span.style.background = $('box').checked ? '#000' : 'transparent';
+  span.textContent = plan ? plan.frames[0].text : (style.lockedWords ? 'Word' : 'Your first caption');
+  span.style.color = style.color;
+  span.style.background = style.box ? '#000' : 'transparent';
+  span.style.textShadow = style.glow ? '0 0 6px rgba(255,255,255,.55)' : 'none';
   text.replaceChildren(span);
 }
 
-function refresh() {
-  if (!sequenceInfo) return;
+// keepStatus: after adding captions, so the result (or the error) stays on screen.
+function refresh(keepStatus) {
+  if (!sequenceInfo) return null;
   let plan = null;
   try {
-    if (picked) { plan = makePlan(sequenceInfo); describe(plan, sequenceInfo); setStatus(''); }
+    if (picked) { plan = makePlan(sequenceInfo); describe(plan, sequenceInfo); if (keepStatus !== true) setStatus(''); }
   } catch (e) {
     $('fileInfo').hidden = $('warning').hidden = $('cueChoice').hidden = true;   // nothing stale from the last file
     setStatus(e.message, 'error');
@@ -167,10 +192,11 @@ async function chooseFile() {
 
 // ---- Talking to Premiere -----------------------------------------------------------------------------
 
-async function templatePath(box) {
+async function templatePath(presetId) {
+  const name = C.preset(presetId).template;
   const folder = await uxp.storage.localFileSystem.getPluginFolder();
-  try { return (await folder.getEntry(box ? TEMPLATES.box : TEMPLATES.plain)).nativePath; }
-  catch (e) { throw new Error(`The caption template is missing from the plugin (${box ? TEMPLATES.box : TEMPLATES.plain}). Reinstall Import Styled Captions.`); }
+  try { return (await folder.getEntry(`templates/${name}`)).nativePath; }
+  catch (e) { throw new Error(`The template “${name}” is missing from the plugin. Reinstall Import Styled Captions.`); }
 }
 
 async function trackItems(track) {
@@ -206,34 +232,36 @@ async function snapshot(info, skipTrack) {
   return marks.sort().join('|');
 }
 
-// The template's editable text and colour, found by what they are rather than a fixed position.
+/* The template's text control (TextLayer, or else the first text parameter), every component and
+   parameter for the template check, and whether a glow effect came with the graphic. */
 async function templateParams(item) {
   const chain = await item.getComponentChain();
-  const found = {text: null, color: null, list: []};
+  const found = {text: null, list: [], components: [], glow: false};
   for (let c = 0; c < chain.getComponentCount(); c++) {
     const component = chain.getComponentAtIndex(c);
     const componentName = await component.getDisplayName();
+    found.components.push(componentName);
+    if (/glow/i.test(componentName)) found.glow = true;
     for (let p = 0; p < component.getParamCount(); p++) {
       const param = component.getParam(p);
       let start = null;
       try { start = await param.getStartValue(); } catch (e) { /* some parameters have no readable value */ }
       const value = start && start.value !== undefined ? start.value : start;
       const kind = value && typeof value.setText === 'function' ? 'text'
-        : typeof value === 'string' && /textEditValue/.test(value) ? 'text-json'
-        : value && typeof value.red === 'number' ? 'color' : typeof value;
+        : typeof value === 'string' && /textEditValue/.test(value) ? 'text-json' : typeof value;
       found.list.push(`${componentName} › ${param.displayName} (${kind})`);
-      if (!found.text && (kind === 'text' || kind === 'text-json')) found.text = {param, kind, value};
-      if (!found.color && kind === 'color' && /fill|colou?r/i.test(param.displayName) && !/stroke|shadow|background|box/i.test(param.displayName))
-        found.color = param;
+      if (/glow/i.test(param.displayName)) found.glow = true;
+      const isText = kind === 'text' || kind === 'text-json';
+      if (isText && (!found.text || (param.displayName === C.TEXT_CONTROL && found.text.param.displayName !== C.TEXT_CONTROL)))
+        found.text = {param, kind, value};
     }
   }
   return found;
 }
 
 function textKeyframe(found, text) {
-  if (!found.text) return null;
   const {param, kind, value} = found.text;
-  if (kind === 'text') {   // Premiere 27.0 and later: MogrtText
+  if (kind === 'text') {   // Premiere 27.0 and later: MogrtText keeps the template's font and size
     value.setText(text);
     return param.createKeyframe(value);
   }
@@ -241,7 +269,7 @@ function textKeyframe(found, text) {
   return param.createKeyframe(value.replace(/"textEditValue"\s*:\s*"(?:[^"\\]|\\.)*"/, `"textEditValue":${JSON.stringify(text)}`));
 }
 
-async function insertCaption(info, template, trackIndex, caption, name, look) {
+async function insertCaption(info, template, trackIndex, caption, name) {
   let items = [];
   info.project.lockedAccess(() => {
     items = info.editor.insertMogrtFromPath(template, ppro.TickTime.createWithTicks(C.ticks(caption.start, info.tpf)), trackIndex, 0);
@@ -249,18 +277,17 @@ async function insertCaption(info, template, trackIndex, caption, name, look) {
   const item = (items || []).find(i => typeof i.getComponentChain === 'function');
   if (!item) throw new Error('Premiere didn’t add the caption graphic.');
   const found = await templateParams(item);
+  if (!found.text) return {item, found};
   const textFrame = textKeyframe(found, caption.text);
-  const rgb = C.checkedColor(look.color);
   let done = false;
   info.project.lockedAccess(() => {
     done = info.project.executeTransaction(action => {
       action.addAction(item.createSetEndAction(ppro.TickTime.createWithTicks(C.ticks(caption.end, info.tpf))));
       action.addAction(item.createSetNameAction(name));
-      if (textFrame) action.addAction(found.text.param.createSetValueAction(textFrame, true));
-      if (found.color) action.addAction(found.color.createSetValueAction(found.color.createKeyframe(new ppro.Color(rgb.red, rgb.green, rgb.blue, 1)), true));
-    }, 'Style caption');
+      action.addAction(found.text.param.createSetValueAction(textFrame, true));
+    }, 'Caption text and length');
   });
-  if (!done) throw new Error('Premiere didn’t accept the caption’s length, text or colour.');
+  if (!done) throw new Error('Premiere didn’t accept the caption’s text or length.');
   return {item, found};
 }
 
@@ -270,7 +297,7 @@ async function removeItem(info, item) {
   selection.addItem(item, true);
   info.project.lockedAccess(() => info.project.executeTransaction(action => {
     action.addAction(info.editor.createRemoveItemsAction(selection, false, ppro.Constants.MediaType.ANY, false));
-  }, 'Remove test caption'));
+  }, 'Remove caption'));
 }
 
 async function addCaptions() {
@@ -281,38 +308,46 @@ async function addCaptions() {
     sequenceInfo = await readSequence();
     const plan = makePlan(sequenceInfo);   // checked in full before the timeline is touched
     rememberLook();
-    if (sequenceInfo.demo) { setStatus(`Preview only: in Premiere this adds ${plan.frames.length} captions.`, 'done'); return; }
+    if (sequenceInfo.demo) { setStatus(`Preview only: in Premiere this adds ${plural(plan.frames.length, 'caption', 'captions')}.`, 'done'); return; }
     const info = sequenceInfo;
-    const id = C.importId(picked.text, {look: plan.look, offset: plan.offset, sequence: String(info.sequence.guid)});
+    const style = C.preset(plan.look.preset);
+    const id = C.importId(picked.text, {preset: plan.look.preset, words: plan.words, cueMode: plan.look.cueMode,
+                                        offset: plan.offset, sequence: String(info.sequence.guid)});
     const earlier = await earlierImport(info, id);
     const todo = C.pending(plan.frames, id, earlier.names);
     const trackIndex = earlier.track !== null ? earlier.track : info.trackCount;
     if (!todo.length) { setStatus(`These captions are already on V${trackIndex + 1}. Nothing was added.`, 'done'); return; }
-    const template = await templatePath(plan.look.box);
+    const template = await templatePath(plan.look.preset);
     const before = await snapshot(info, trackIndex);
-    let count = 0;
+    let count = 0, glow = false;
     for (const index of todo) {
       setStatus(`Adding caption ${count + 1} of ${todo.length}…`);
-      const {item, found} = await insertCaption(info, template, trackIndex, plan.frames[index], C.itemName(id, index), plan.look);
+      const {item, found} = await insertCaption(info, template, trackIndex, plan.frames[index], C.itemName(id, index));
       if (count === 0) {
-        if (!found.text) { await removeItem(info, item); throw new Error('The caption template has no editable text. Reinstall Import Styled Captions.'); }
+        if (!found.text) {
+          await removeItem(info, item);
+          throw new Error(`The template has no editable text (${C.TEXT_CONTROL}), so nothing was added. Run Check template and report what it says.`);
+        }
         if (await snapshot(info, trackIndex) !== before) {
           await removeItem(info, item);
           throw new Error('Adding a caption moved other clips, so it was taken out again and nothing else was added. '
-                          + 'Use Check template and report what it says.');
+                          + 'Run Check template and report what it says.');
         }
+        glow = found.glow;
       }
       count++;
     }
     const total = earlier.names.length + count;
-    setStatus(`Added ${count} caption${count === 1 ? '' : 's'} on V${trackIndex + 1}`
-              + (earlier.names.length ? ` (${total} in all, with the ${earlier.names.length} from the earlier try).` : '.')
-              + ' Each one is an editable graphic.', 'done');
+    let message = `Added ${plural(count, 'caption', 'captions')} in ${style.label} on V${trackIndex + 1}`
+      + (earlier.names.length ? ` (${total} in all, with the ${earlier.names.length} from the earlier try).` : '.')
+      + ' Each one is an editable graphic.';
+    if (style.glow && !glow) message += ` Glow: select every caption on V${trackIndex + 1} and drag ${GLOW} onto them from the Effects panel.`;
+    setStatus(message, 'done');
   } catch (e) {
     setStatus(`${e.message} If some captions were added, click Add captions again: it adds only the missing ones.`, 'error');
   } finally {
     busy = false;
-    refresh();
+    refresh(true);
   }
 }
 
@@ -321,27 +356,36 @@ async function checkTemplate() {
   const report = [];
   const say = line => { report.push(line); $('checkReport').textContent = report.join('\n'); };
   try {
-    if (!inPremiere) { say('Open this panel in Premiere to check the template.'); return; }
+    if (!inPremiere) { say('Open this panel in Premiere to check the templates.'); return; }
     say(`Premiere ${uxp.host.version}, ${uxp.host.name}`);
     const info = await readSequence();
     sequenceInfo = info;
-    say(`Sequence “${info.name}”: ${info.width}×${info.height}, ${C.framesPerSecond(info.tpf).toFixed(3)} fps, starts at ${C.timecode(0, info.tpf, info.zeroFrames)}`);
+    const shape = C.designFit(info.width, info.height, 'gold');
+    say(`Sequence “${info.name}”: ${info.width}×${info.height}${shape.exact ? ' (the templates’ own size ✓)' : shape.sameShape ? ' (4:5 ✓)' : ' (not 4:5 ✗)'}, `
+        + `${C.framesPerSecond(info.tpf).toFixed(3)} fps, starts at ${C.timecode(0, info.tpf, info.zeroFrames)}`);
     const fps = Math.round(C.framesPerSecond(info.tpf));
-    const caption = {start: info.playheadFrame, end: info.playheadFrame + 2 * fps, text: 'Media Tools test caption'};
     const before = await snapshot(info, info.trackCount);
-    for (const box of [true, false]) {
-      const template = await templatePath(box);
-      const look = {color: box ? '#ffd400' : '#ffffff'};
-      const at = {start: caption.start + (box ? 0 : 3 * fps), end: caption.end + (box ? 0 : 3 * fps), text: caption.text};
-      const {item, found} = await insertCaption(info, template, info.trackCount, at, `Template check [${box ? 'box' : 'plain'}]`, look);
+    let at = info.playheadFrame;
+    for (const [id, style] of Object.entries(C.PRESETS)) {
+      const caption = {start: at, end: at + 2 * fps, text: style.lockedWords ? 'Testing' : 'Media Tools test'};
+      const {item, found} = await insertCaption(info, await templatePath(id), info.trackCount, caption, `Template check [${id}]`);
       const start = Math.round(ticksOf(await item.getStartTime()) / info.tpf), end = Math.round(ticksOf(await item.getEndTime()) / info.tpf);
-      say(`\n${box ? 'With box' : 'Without box'}: asked for frames ${at.start}–${at.end}, got ${start}–${end} ${start === at.start && end === at.end ? '✓' : '✗'}`);
-      say(`Text parameter: ${found.text ? found.text.kind : 'NOT FOUND ✗'}; colour parameter: ${found.color ? found.color.displayName : 'NOT FOUND ✗'}`);
+      say(`\n${style.label}: asked for frames ${caption.start}–${caption.end}, got ${start}–${end} ${start === caption.start && end === caption.end ? '✓' : '✗'}`);
+      if (found.text) {
+        say(`Text control: ${found.text.param.displayName} (${found.text.kind})${found.text.param.displayName === C.TEXT_CONTROL ? ' ✓' : ''}`);
+        const value = found.text.value;
+        if (found.text.kind === 'text' && value.isUniformStyling())
+          say(`Font: ${value.getFontName()} ${value.getFontSize()} (designed: ${style.font} ${style.fontSize})`);
+      } else say('Text control: NOT FOUND ✗');
+      say(`Components: ${found.components.join(', ')}`);
+      if (style.glow) say(`Glow inside the template: ${found.glow ? 'yes ✓' : `no; add ${GLOW} to the clips after importing`}`);
       say('Parameters:\n  ' + found.list.join('\n  '));
+      at += 3 * fps;
     }
     say(`\nOther clips moved: ${await snapshot(info, info.trackCount) === before ? 'no ✓' : 'YES ✗'}`);
-    say('\nNext, by hand: look at both test captions (yellow with a box, white without), double-click one and edit its text, '
-        + 'save the project, close and reopen it, and check the captions are still editable. Then delete them.');
+    say('\nNext, by hand: check both test captions look like the designs (fonts, gold and box, white with glow), '
+        + `drag ${GLOW} onto the white one if it has no glow, edit one caption’s text, save, close and reopen the project, `
+        + 'and check they are still editable and the glow is still there. Then delete them.');
   } catch (e) {
     say(`Stopped: ${e.message}`);
   }
@@ -350,7 +394,9 @@ async function checkTemplate() {
 // ---- Start -----------------------------------------------------------------------------------------
 
 showLook(savedLook());
-for (const el of document.querySelectorAll('select, input')) el.addEventListener('change', () => { rememberLook(); refresh(); });
+$('preset').addEventListener('change', () => { showWords(); rememberLook(); refresh(); });
+$('maxWords').addEventListener('change', () => { chosenWords = Number($('maxWords').value); rememberLook(); refresh(); });
+for (const el of document.querySelectorAll('input[type=radio]')) el.addEventListener('change', () => { rememberLook(); refresh(); });
 $('choose').addEventListener('click', () => chooseFile().catch(e => setStatus(e.message, 'error')));
 $('import').addEventListener('click', addCaptions);
 $('check').addEventListener('click', checkTemplate);

@@ -9,8 +9,20 @@
   'use strict';
 
   const TICKS_PER_SECOND = 254016000000;   // Premiere's tick, the same at every frame rate
-  const DEFAULTS = {maxWords: 4, color: '#ffffff', box: true, cueMode: 'keep', placement: 'start'};
   const MAX_WORDS = 12;
+  /* The two looks the editor designed in Premiere and exported as Motion Graphics templates (issue #3).
+     Each template is 1080 × 1350 (4:5) and has one editable text control, TextLayer. The look (font,
+     size, colour, box, place in the frame) lives in the template; the plugin only fills in the words.
+     The preview values here only imitate it. */
+  const PRESETS = {
+    white: {label: 'White single-word', template: 'White single-word.mogrt', lockedWords: 1, glow: true,
+            font: 'Bebas Neue', fontSize: 109, color: '#ffffff', box: false},
+    gold: {label: 'Gold with black box', template: 'Gold with black box.mogrt', lockedWords: null, glow: false,
+           font: 'Coolvetica', fontSize: 65, color: '#e8b84a', box: true},
+  };
+  const DESIGN = {width: 1080, height: 1350};
+  const TEXT_CONTROL = 'TextLayer';
+  const DEFAULTS = {preset: 'gold', maxWords: 4, cueMode: 'keep', placement: 'start'};
   const MAX_CAPTIONS = 3000;
   const SHORTS_SCHEMA = 'media-tools/transcript-for-shorts';
 
@@ -139,8 +151,19 @@
     });
   }
 
+  function preset(id) {
+    if (!Object.prototype.hasOwnProperty.call(PRESETS, id)) fail('Choose a caption style.');
+    return PRESETS[id];
+  }
+
+  // The words per caption that apply: a preset that locks the count wins over the editor's setting.
+  function wordsFor(look) {
+    const locked = look && look.preset ? preset(look.preset).lockedWords : null;
+    return locked || (look && look.maxWords);
+  }
+
   function checkedLook(options) {
-    const maxWords = options && options.maxWords;
+    const maxWords = wordsFor(options);
     if (!Number.isInteger(maxWords) || maxWords < 1 || maxWords > MAX_WORDS)
       fail(`Choose 1 to ${MAX_WORDS} words per caption.`);
     return maxWords;
@@ -274,20 +297,16 @@
 
   // ---- Look ----------------------------------------------------------------------------------------
 
-  function checkedColor(hex) {
-    if (!/^#[0-9a-f]{6}$/i.test(hex || '')) fail('Choose a text colour.');
-    const n = parseInt(hex.slice(1), 16);
-    return {red: (n >> 16 & 255) / 255, green: (n >> 8 & 255) / 255, blue: (n & 255) / 255, alpha: 1};
+  /* Whether the sequence has the shape the templates were designed for, and the preview's font size:
+     the template's size scaled to the sequence the way a fit-to-height graphic would be. */
+  function designFit(frameWidth, frameHeight, presetId) {
+    const look = preset(presetId);
+    const sameShape = Math.abs(frameWidth / frameHeight - DESIGN.width / DESIGN.height) < 0.005;
+    return {sameShape, exact: frameWidth === DESIGN.width && frameHeight === DESIGN.height,
+            fontSize: Math.round(look.fontSize * frameHeight / DESIGN.height)};
   }
 
-  // Bold, centred, in the lower part of the picture, sized from the frame height.
-  function layout(frameWidth, frameHeight) {
-    const size = Math.round(frameHeight * 0.055);
-    return {fontSize: size, x: frameWidth / 2, y: Math.round(frameHeight * 0.8), maxWidth: Math.round(frameWidth * 0.86),
-            boxPaddingX: Math.round(size * 0.35), boxPaddingY: Math.round(size * 0.18)};
-  }
-
-  return {TICKS_PER_SECOND, DEFAULTS, MAX_WORDS, readFile, parseSrt, groupWords, splitCue, buildCaptions, overLimit,
-          frameAt, toFrames, ticks, framesPerSecond, timecode, validate, fit, importId, itemName, pending,
-          checkedColor, layout};
+  return {TICKS_PER_SECOND, DEFAULTS, MAX_WORDS, PRESETS, DESIGN, TEXT_CONTROL, readFile, parseSrt, groupWords, splitCue,
+          buildCaptions, overLimit, frameAt, toFrames, ticks, framesPerSecond, timecode, validate, fit, importId, itemName,
+          pending, preset, wordsFor, designFit};
 }));

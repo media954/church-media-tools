@@ -26,22 +26,18 @@
   </section>
 
   <section class="look">
+    <label class="row">Style
+      <select id="preset"></select>
+    </label>
     <label class="row">Words per caption
       <select id="maxWords"></select>
     </label>
-    <label class="row">Text colour
-      <select id="color">
-        <option value="#ffffff">White</option>
-        <option value="#ffd400">Yellow</option>
-        <option value="#000000">Black</option>
-      </select>
-    </label>
-    <label class="choice"><input type="checkbox" id="box" checked> Black box behind text</label>
-    <p class="hint">Bold, centred, in the lower part of the picture, sized to the sequence.</p>
+    <p class="hint" id="presetHint"></p>
   </section>
 
   <section>
     <div id="preview" aria-hidden="true"><span id="previewText">Your first caption shows here</span></div>
+    <p class="hint">Preview only: the font, colours, box and place in the frame come from the template in Premiere.</p>
   </section>
 
   <section>

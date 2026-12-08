@@ -2,6 +2,26 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.12.0: Import Styled Captions uses the editor's two styles
+
+From the latest note on [issue #3](https://github.com/media954/church-media-tools/issues/3). Details in [docs/premiere-styled-captions.md](docs/premiere-styled-captions.md).
+
+- **Two styles** replace the colour and box settings, each from a template the editor exported from Premiere (1080 × 1350, text control `TextLayer`):
+  - **White single-word**: Bebas Neue 109, white, no box. It always uses one word per caption while chosen; switching back to Gold with black box restores your own words-per-caption setting.
+  - **Gold with black box** (the default): Coolvetica 65, gold, black box, with the words-per-caption setting.
+- **The template's look is kept.** The plugin only writes the words into `TextLayer`; the font, colours, box and position stay as designed. The templates have no colour control, so there's no colour setting; the doc explains the other ways to change a colour.
+- **Glow.** If the white template doesn't bring its MotionPulse glow along, the panel says how to add it to every caption at once after importing.
+- **Shape.** The panel warns when the sequence isn't 4:5, since the styles were designed for 1080 × 1350.
+- **Check template** now tries both styles and reports the text control, the font Premiere uses, whether the glow came with the template, and whether other clips moved.
+- The "Added N captions" message no longer disappears straight after adding.
+
+### What was checked, and where
+
+- `Premiere Importer/test/core.test.html`: 29 checks, including the one-word lock, the gold style's word setting, splitting cue-only files to one word, and the 4:5 design.
+- The panel in a browser on a pretend 1080 × 1350 sequence: switching styles, the locked word count and its restore, the warnings, the preview, and remembering the choices after a reload.
+
+**Still needs the editor's Mac**: the two exported `.mogrt` files must be copied into `Premiere Importer/plugin/templates/` (as `White single-word.mogrt` and `Gold with black box.mogrt`) before `build.py` can make the `.ccx`. Nothing has run in Premiere yet.
+
 ## 1.11.0: Import Styled Captions, a Premiere plugin (not yet tried in Premiere)
 
 From [issue #3](https://github.com/media954/church-media-tools/issues/3). The code is in `Premiere Importer/`; how to install, use and check it is in [docs/premiere-styled-captions.md](docs/premiere-styled-captions.md).

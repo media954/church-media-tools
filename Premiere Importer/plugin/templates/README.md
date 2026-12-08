@@ -1,10 +1,9 @@
 # Caption templates
 
-The plugin inserts one of these Motion Graphics templates for every caption:
+The plugin places one of these Motion Graphics templates for every caption. They are the editor's own two styles,
+exported from Premiere (1080 × 1350, one editable text control named `TextLayer`):
 
-- `Media Tools Caption - Box.mogrt`: bold white text on a black box (used when **Black box behind text** is on)
-- `Media Tools Caption.mogrt`: the same text without the box
+- `White single-word.mogrt`: Bebas Neue Regular 109, white, centred, no box
+- `Gold with black box.mogrt`: Coolvetica Regular 65, gold, centred, black box
 
-They can only be exported from Premiere, so they aren't in the repository yet. Make them with the steps in
-[docs/premiere-styled-captions.md](../../../docs/premiere-styled-captions.md#making-the-caption-templates), put both
-here, then run `build.py`. This README isn't packaged.
+Copy the two exports here with exactly these names, then run `build.py`. This README isn't packaged.

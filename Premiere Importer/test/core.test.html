@@ -190,13 +190,40 @@ test('Clear messages for files and settings that can’t be used', () => {
   throws(() => C.readFile('a.json', '{"schema": "media-tools/transcript-for-shorts", "schema_version": 9, "cues": []}'), /newer/);
   const file = read('Sunday Sermon - SEND FOR SHORTS.json');
   for (const bad of [0, 13, 2.5, '4']) throws(() => C.buildCaptions(file, {maxWords: bad}), /1 to 12/);
-  throws(() => C.checkedColor('white'), /colour/);
-  eq(C.checkedColor('#ff8000'), {red: 1, green: 128 / 255, blue: 0, alpha: 1});
+  throws(() => C.buildCaptions(file, {preset: 'purple', maxWords: 4}), /caption style/);
 });
 
-test('Layout: bold centred caption in the lower picture, sized from the frame', () => {
-  eq(C.layout(1920, 1080), {fontSize: 59, x: 960, y: 864, maxWidth: 1651, boxPaddingX: 21, boxPaddingY: 11});
-  eq(C.layout(1080, 1920).fontSize, 106);
+test('White single-word keeps one word per caption, whatever the setting says', () => {
+  const file = read('Sunday Sermon - SEND FOR SHORTS.json');
+  eq(C.wordsFor({preset: 'white', maxWords: 6}), 1);
+  const captions = C.buildCaptions(file, {preset: 'white', maxWords: 6});
+  eq(captions.length, spokenWords(file).length);
+  ok(captions.every(c => words(c.text) === 1));
+});
+
+test('Gold with black box uses the chosen words per caption', () => {
+  const file = read('Sunday Sermon - SEND FOR SHORTS.json');
+  eq(C.wordsFor({preset: 'gold', maxWords: 3}), 3);
+  ok(C.buildCaptions(file, {preset: 'gold', maxWords: 3}).every(c => words(c.text) <= 3));
+  eq(C.DEFAULTS.preset, 'gold');
+  eq(C.DEFAULTS.maxWords, 4);
+});
+
+test('Cue-only files with White single-word split to one word, marked estimated', () => {
+  const file = read('Sunday Welcome - SEND FOR SHORTS.json');
+  const captions = C.buildCaptions(file, {preset: 'white', maxWords: 4, cueMode: 'split'});
+  ok(captions.every(c => words(c.text) === 1));
+  ok(captions.filter(c => c.start < 5.5).every(c => c.estimated));
+  eq(C.overLimit(C.buildCaptions(file, {preset: 'white', cueMode: 'keep'}), 1), 2, 'kept cues over one word are counted');
+});
+
+test('Presets: the exported templates, their 4:5 design and the TextLayer control', () => {
+  eq([C.PRESETS.white.template, C.PRESETS.gold.template], ['White single-word.mogrt', 'Gold with black box.mogrt']);
+  eq([C.DESIGN.width, C.DESIGN.height, C.TEXT_CONTROL], [1080, 1350, 'TextLayer']);
+  eq(C.designFit(1080, 1350, 'white'), {sameShape: true, exact: true, fontSize: 109});
+  eq(C.designFit(2160, 2700, 'gold'), {sameShape: true, exact: false, fontSize: 130});
+  eq(C.designFit(1080, 1920, 'gold').sameShape, false);
+  ok(C.importId('x', {preset: 'white'}) !== C.importId('x', {preset: 'gold'}), 'the style is part of the import id');
 });
 
 (async () => {
