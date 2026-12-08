@@ -9,7 +9,7 @@
   'use strict';
 
   const TICKS_PER_SECOND = 254016000000;   // Premiere's tick, the same at every frame rate
-  const PLUGIN_VERSION = '1.0.2';   // keep in step with manifest.json
+  const PLUGIN_VERSION = '1.0.3';   // keep in step with manifest.json
   const MAX_WORDS = 12;
   /* The two looks the editor designed in Premiere and exported as Motion Graphics templates (issue #3).
      Each template is 1080 × 1350 (4:5) and has one editable text control, TextLayer. The look (font,
@@ -310,7 +310,77 @@
             fontSize: Math.round(look.fontSize * frameHeight / DESIGN.height)};
   }
 
+  // ---- Writing text into an older template value -----------------------------------------------------
+
+  /* Before Premiere 27, a template's text arrives as a JSON string with a textEditValue in it. The text is
+     replaced structurally (parse, set, stringify), so quotes, backslashes and $ signs in a caption are
+     kept exactly; only if the value isn't valid JSON is the one field replaced in place. */
+  function setLegacyText(value, text) {
+    const source = String(value);
+    try {
+      const doc = JSON.parse(source);
+      let found = false;
+      (function walk(node) {
+        if (!node || typeof node !== 'object') return;
+        for (const key of Object.keys(node)) {
+          if (key === 'textEditValue' && typeof node[key] === 'string') { node[key] = text; found = true; }
+          else walk(node[key]);
+        }
+      })(doc);
+      if (found) return JSON.stringify(doc);
+    } catch (e) { /* not JSON: fall through */ }
+    const field = /"textEditValue"\s*:\s*"(?:[^"\\]|\\.)*"/;
+    if (!field.test(source)) fail('The template’s text value has no textEditValue to set.');
+    return source.replace(field, () => `"textEditValue":${JSON.stringify(text)}`);   // a function: no $ patterns
+  }
+
+  // The text in a value read back from a template parameter, or null if it can't be read.
+  function readTemplateText(value) {
+    const v = value && value.value !== undefined ? value.value : value;
+    if (v && typeof v.getText === 'function') { try { return String(v.getText()); } catch (e) { return null; } }
+    if (typeof v === 'string') {
+      try {
+        let text = null;
+        (function walk(node) {
+          if (!node || typeof node !== 'object' || text !== null) return;
+          for (const key of Object.keys(node)) {
+            if (key === 'textEditValue' && typeof node[key] === 'string') { text = node[key]; return; }
+            walk(node[key]);
+          }
+        })(JSON.parse(v));
+        return text;
+      } catch (e) { return null; }
+    }
+    return null;
+  }
+
+  // ---- Diagnostics ---------------------------------------------------------------------------------
+
+  // Whatever was thrown (an Error, a string, a host object), as {message, code?}.
+  function errorInfo(error) {
+    if (error === null || error === undefined) return {message: 'Unknown error (nothing was reported).'};
+    if (typeof error === 'string') return {message: error || 'Unknown error.'};
+    let message = typeof error.message === 'string' && error.message ? error.message : '';
+    if (!message) {
+      try { message = JSON.stringify(error); } catch (e) { message = ''; }
+      if (!message || message === '{}') message = String(error);
+    }
+    const code = error.code !== undefined ? error.code : error.number !== undefined ? error.number
+      : error.name && error.name !== 'Error' ? error.name : undefined;
+    return code === undefined ? {message} : {message, code: String(code)};
+  }
+
+  /* Diagnostics to copy and share: private names (the file, the transcript's lines, the sequence and
+     project) become <name>, and anything that looks like a file path becomes <path>. */
+  function scrub(text, secrets) {
+    let out = String(text);
+    const list = (secrets || []).filter(s => typeof s === 'string' && s.trim().length >= 3)
+      .sort((a, b) => b.length - a.length);
+    for (const secret of list) out = out.split(secret).join('<name>');
+    return out.replace(/(?:[A-Za-z]:)?(?:[\\/][^\\/\s"'<>|]+){2,}[\\/]?/g, '<path>');
+  }
+
   return {PLUGIN_VERSION, TICKS_PER_SECOND, DEFAULTS, MAX_WORDS, PRESETS, DESIGN, TEXT_CONTROL, readFile, parseSrt, groupWords, splitCue,
           buildCaptions, overLimit, frameAt, toFrames, ticks, framesPerSecond, timecode, validate, fit, importId, itemName,
-          pending, preset, wordsFor, designFit};
+          pending, preset, wordsFor, designFit, setLegacyText, readTemplateText, errorInfo, scrub};
 }));

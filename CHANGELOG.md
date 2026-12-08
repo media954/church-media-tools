@@ -2,6 +2,29 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.15.0: The Premiere panel checks every caption it adds, and gets simpler
+
+From the latest note on [issue #3](https://github.com/media954/church-media-tools/issues/3) ("get a caption onto the timeline and simplify the panel").
+
+**Import Styled Captions 1.0.3** ([download](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.3.ccx); install over 1.0.2)
+
+- **A likely cause of "no captions" is fixed.** 1.0.2 asked Premiere to insert onto a track number that didn't exist yet and trusted that it would make one; nothing promises that. Now captions go on the first empty, unlocked video track above all clips, or a new one on top. After the first caption the plugin checks that the track gained exactly that graphic and nothing else moved. If not, it takes the graphic out and says to add an empty video track above the clips. It never falls back onto a track with media.
+- **Every caption is read back.** After its text, length and name are set in one step, its start, end, name and text are read from the timeline. Only then does it count as added. Anything that fails after the insert removes that graphic again. The removal checks Premiere's answer and that the graphic is gone, keeps the editor's selection, and never deletes on an uncertain match.
+- **Older Premiere text is written safely.** The JSON text value is replaced structurally, so quotes, backslashes and `$` signs in a caption are kept exactly.
+- **Failures say where and what next.** The message under Add names the stage (preflight, sequence, track, template, insert, text, transaction, readback, cleanup), the caption, how many were added and checked, and what to do. **Copy details** copies a report without caption text, names or paths. The last report survives closing the panel and is in **Troubleshooting**. When carrying on is safe, the button becomes **Add the remaining N captions**. **Stop** stops between captions.
+- **The timeline follows by itself.** The header shows **Timeline · name** and updates when the panel opens or gets focus, and every two seconds while idle. Update from sequence is gone. Add is never disabled by a stale "no timeline"; it reads the timeline again. If the timeline changed, it names the new one and asks for a second click before writing.
+- **A simpler panel for a narrow dock.** One column, in order: the file (a big **Choose caption file…**, then the name with **Change** and a short count), the style with a small sample of the first caption, **Start at** (Timeline start or Playhead, with the start time shown for Playhead), and one wide **Add N captions to timeline** with its result right under it. Whole-caption files keep their timing unless **Split long captions** is ticked. Check template became **Insert test graphics…** inside Troubleshooting. It asks first and never runs by itself.
+
+### What was checked, and where
+
+Automatic, on the Windows development PC (no Premiere, no Mac). These are browser mocks, not Premiere:
+
+- `Premiere Importer/test/panel.test.html`: 35 checks, all pass, rewritten for the new panel. The pretend Premiere now has clips, locked tracks, a selection and a clipboard. It covers one cue, then many, and a double click. It covers a timeline opened after the panel, a switch, and a changed timeline at Add; Playhead; and Stop with carrying on. It covers occupied and locked tracks, and a host that doesn't make the new track (graphic taken out, nothing left). It covers an ambiguous match never deleted, no `TextLayer`, text read back wrong, and a failed caption 3 with an honest count and a retry with no doubles and the selection kept. It also covers Copy details scrubbed, the report kept after closing, no clipboard, Insert test graphics asking first, and the 360 × 520 layout and keyboard order.
+- `Premiere Importer/test/core.test.html`: 36 checks pass. New ones cover the structural text replacement, reading text back, error messages and codes, and scrubbing.
+- Media Downloader is unchanged.
+
+**Not tested in Premiere:** everything above that talks to Premiere. That includes installing the `.ccx`, whether `insertMogrtFromPath` makes the track, writing and reading `TextLayer`, locked-track detection, restoring the selection, the automatic refresh, copying with the clipboard permission, the fonts and glow, saving and reopening, and the real dock. The Mac checklist is at the end of `docs/premiere-styled-captions.md`.
+
 ## 1.14.0: The Premiere panel scrolls, and grouping moves into Premiere
 
 From the latest note on [issue #3](https://github.com/media954/church-media-tools/issues/3) (related: [#2](https://github.com/media954/church-media-tools/issues/2)).

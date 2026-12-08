@@ -6,65 +6,74 @@
 </head>
 <body>
 <main>
-  <h1>Import Styled Captions</h1>
-  <!-- Always visible, even if the rest of the panel fails to start. -->
-  <p id="status" role="status" class="status"></p>
+  <header class="head">
+    <h1>Styled captions</h1>
+    <p id="timeline" class="timeline">Timeline · looking…</p>
+  </header>
+  <!-- Start-up problems: always visible, even if the rest of the panel can't start. -->
+  <p id="startup" class="error-text is-hidden" role="alert"></p>
 
-  <section>
-    <button id="choose" class="primary">Choose captions file…</button>
-    <p class="hint" id="chooseHint">Pick “01 - PREMIERE CAPTIONS” (best: word timings) or “02 - CAPTIONS SRT” from a
-      Media Tools run. Renamed files and older runs’ SEND FOR SHORTS.json, Captions.srt or grouped-timings.json work too.</p>
-    <p id="fileError" class="error-text is-hidden"></p>
-    <div id="fileInfo" class="facts is-hidden">
-      <div class="fact-label">File</div><div id="fileName" class="fact"></div>
-      <div class="fact-label">Timing</div><div id="timing" class="fact"></div>
-      <div class="fact-label">First caption</div><div id="firstCaption" class="fact"></div>
-      <div class="fact-label">Placement</div><div id="placementText" class="fact"></div>
+  <section class="group">
+    <h2>Caption file</h2>
+    <button id="choose" class="wide tall">Choose caption file…</button>
+    <div id="fileRow" class="file-row is-hidden">
+      <span id="fileName" class="file-name"></span>
+      <button id="change" class="quiet">Change</button>
     </div>
+    <p id="fileSummary" class="hint is-hidden"></p>
+    <p id="fileNote" class="hint is-hidden"></p>
+    <p id="fileError" class="error-text is-hidden" role="alert"></p>
   </section>
 
-  <section id="cueChoice" class="is-hidden">
-    <p class="label">This file has no word timings</p>
-    <label class="choice"><input type="radio" name="cueMode" value="keep" checked> Keep original timing</label>
-    <label class="choice"><input type="radio" name="cueMode" value="split"> Split approximately <span class="hint">(within each caption; times are estimated)</span></label>
+  <section class="group">
+    <h2><label for="preset">Style</label></h2>
+    <select id="preset" class="wide"></select>
+    <div id="sample" class="sample"><span id="sampleText"></span></div>
+    <div id="wordsRow" class="row"><label for="maxWords">Words per caption</label><select id="maxWords"></select></div>
+    <p id="oneWord" class="hint is-hidden">One word at a time.</p>
+    <p id="cueNote" class="hint is-hidden">This file has whole-caption timing; each caption keeps its original time.</p>
+    <label id="splitRow" class="check is-hidden"><input type="checkbox" id="split"> Split long captions (times are estimated)</label>
   </section>
 
-  <section class="look">
-    <label class="row">Style
-      <select id="preset"></select>
-    </label>
-    <label class="row">Words per caption
-      <select id="maxWords"></select>
-    </label>
-    <p class="hint" id="presetHint"></p>
-  </section>
-
-  <section>
-    <div id="preview"><span id="previewText">Your first caption shows here</span></div>
-    <p class="hint">Preview only: the font, colours, box and place in the frame come from the template in Premiere.</p>
-  </section>
-
-  <section>
-    <p class="label">Start</p>
-    <label class="choice"><input type="radio" name="placement" value="start" checked> At the sequence start (file time 0 = sequence start)</label>
-    <label class="choice"><input type="radio" name="placement" value="playhead"> Start at playhead</label>
+  <section class="group">
+    <div class="row"><label for="placement">Start at</label>
+      <select id="placement"><option value="start">Timeline start</option><option value="playhead">Playhead</option></select>
+    </div>
+    <p id="startTime" class="hint is-hidden"></p>
   </section>
 
   <p id="warning" class="warning is-hidden"></p>
 
-  <section class="actions">
-    <button id="import" class="primary" disabled>Add captions</button>
-    <button id="refresh">Update from sequence</button>
-    <p id="sequenceText" class="hint"></p>
+  <section class="group action">
+    <button id="import" class="primary wide tall">Add captions to timeline</button>
     <p id="importReason" class="hint"></p>
+    <div id="feedback" class="feedback is-hidden" role="status">
+      <p id="feedbackText"></p>
+      <div class="feedback-actions">
+        <button id="stop" class="is-hidden">Stop</button>
+        <button id="copy" class="quiet is-hidden">Copy details</button>
+      </div>
+    </div>
   </section>
 
-  <section class="check">
-    <p class="label">Check the templates (first time, and after a Premiere update)</p>
-    <p class="hint">Use a test sequence. Adds one test caption per style at the playhead on a new track, sets its length
-      and text, then reports what Premiere did. Delete the test captions afterwards.</p>
-    <button id="check">Check template</button>
-    <pre id="checkReport"></pre>
+  <section class="group">
+    <button id="troubleToggle" class="quiet disclosure">Troubleshooting ▸</button>
+    <div id="trouble" class="is-hidden">
+      <p class="label">Last import</p>
+      <pre id="lastReport">No import yet.</pre>
+      <button id="copyLast" class="quiet">Copy details</button>
+      <p id="copyNote" class="hint is-hidden"></p>
+      <p class="label">Test graphics</p>
+      <p class="hint">Inserts one sample graphic per style on a new track of the open timeline and reports what Premiere
+        did. Use a disposable sequence, and delete the samples afterwards. It never runs by itself.</p>
+      <button id="testInsert">Insert test graphics…</button>
+      <div id="testConfirm" class="is-hidden">
+        <p id="testConfirmText" class="hint"></p>
+        <button id="testGo" class="primary">Insert into this timeline</button>
+        <button id="testCancel" class="quiet">Cancel</button>
+      </div>
+      <pre id="checkReport"></pre>
+    </div>
   </section>
 </main>
 <script src="captions-core.js"></script>

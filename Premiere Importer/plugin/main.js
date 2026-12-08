@@ -5,18 +5,24 @@
    places one copy per caption and writes the words into its TextLayer control; the font, colour, box
    and position stay as the template has them.
 
+   Adding captions is traced stage by stage (preflight, sequence, track, template, insert, text,
+   transaction, readback, cleanup). Every caption is read back from the timeline before it counts as
+   added, and the last attempt's report, with names and paths taken out, is kept for Copy details.
+
    Premiere's plugin engine (UXP) isn't a browser: it has no Option constructor, no replaceChildren, no
-   :checked selector and no hidden attribute, so this file uses only plain element creation, text and
-   style. The buttons are wired first, so a later failure can't leave them dead, and every failure shows
-   in the status line under the title.
+   :checked selector, no hidden attribute and no <details>, so this file uses only plain element
+   creation, text and style. The buttons are wired first, so a later failure can't leave them dead.
 
    Opened in a browser with ?demo, the panel runs on a pretend 1080×1350, 29.97 fps sequence so its
-   controls and preview can be checked; nothing is inserted. Without ?demo it never pretends. */
+   controls and sample can be checked; nothing is inserted. Without ?demo it never pretends. */
 'use strict';
 
 const C = window.MTCaptions;
 const $ = id => document.getElementById(id);
 const LOOK_KEY = 'mediaTools.styledCaptions.look';
+const REPORT_KEY = 'mediaTools.styledCaptions.lastImport';
+const REPORT_LIMIT = 8000;
+const POLL_MS = 2000;
 const GLOW = 'MotionPulse - Text Glow (10%)';
 
 const env = (() => {
@@ -33,16 +39,25 @@ const ppro = env.ppro;
 const uxp = env.uxp;
 
 let picked = null;          // {name, text, parsed}: the file, read and checked
-let sequenceInfo = null;
-let sequenceError = '';
-let busy = '';              // '' or what is running: one thing at a time
+let seq = null;             // the active sequence as last read, or null
+let seqProblem = '';        // why there is none
+let shownKey = null;        // the sequence the header names, so Add never writes somewhere unannounced
+let busy = '';              // '' | 'adding' | 'testing': one thing at a time
+let stopRequested = false;
 let chosenWords = C.DEFAULTS.maxWords;   // the editor's own setting, kept while a style locks the count
+let resume = null;          // {id, done, total}: a stopped or failed import that can safely carry on
+let lastReport = '';
 
 // ---- Small DOM helpers that work in UXP and in browsers ------------------------------------------
 
 function setHidden(el, hidden) {
   const rest = el.className.split(' ').filter(c => c && c !== 'is-hidden');
   if (hidden) rest.push('is-hidden');
+  el.className = rest.join(' ');
+}
+function setClass(el, name, on) {
+  const rest = el.className.split(' ').filter(c => c && c !== name);
+  if (on) rest.push(name);
   el.className = rest.join(' ');
 }
 function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
@@ -56,19 +71,13 @@ function setSelect(select, value) {
   select.value = value;
   for (const option of select.querySelectorAll('option')) option.selected = option.value === value;
 }
-function radios(name) { return Array.from(document.querySelectorAll(`input[name="${name}"]`)); }
-function radioValue(name) {
-  const on = radios(name).find(r => r.checked);
-  return on ? on.value : radios(name)[0].value;
-}
-function setRadio(name, value) { for (const r of radios(name)) r.checked = r.value === value; }
-
-function setStatus(text, kind) {
-  $('status').textContent = text;
-  $('status').className = 'status' + (kind ? ' ' + kind : '');
+function show(id, text) {
+  $(id).textContent = text || '';
+  setHidden($(id), !text);
 }
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const clip = (text, max) => text.length > max ? text.slice(0, max - 1).replace(/\s+\S*$/, '') + '…' : text;
 
 // ---- Look: remembered between sessions -----------------------------------------------------------
 
@@ -85,7 +94,7 @@ function savedLook() {
 
 function currentLook() {
   return {preset: $('preset').value || C.DEFAULTS.preset, maxWords: chosenWords,
-          cueMode: radioValue('cueMode'), placement: radioValue('placement')};
+          cueMode: $('split').checked ? 'split' : 'keep', placement: $('placement').value === 'playhead' ? 'playhead' : 'start'};
 }
 
 function rememberLook() {
@@ -95,79 +104,69 @@ function rememberLook() {
 function buildMenus(look) {
   clear($('preset'));
   clear($('maxWords'));
-  for (const id of Object.keys(C.PRESETS)) addOption($('preset'), id, C.PRESETS[id].label);
-  for (let n = 1; n <= C.MAX_WORDS; n++) addOption($('maxWords'), String(n), n === 1 ? '1 (one word at a time)' : String(n));
+  addOption($('preset'), 'gold', C.PRESETS.gold.label);
+  addOption($('preset'), 'white', C.PRESETS.white.label);
+  for (let n = 1; n <= C.MAX_WORDS; n++) addOption($('maxWords'), String(n), String(n));
   setSelect($('preset'), look.preset);
   chosenWords = look.maxWords;
-  setRadio('cueMode', look.cueMode);
-  setRadio('placement', look.placement);
-  showWords();
-}
-
-// A style that locks the count shows it and can't be changed; switching back restores the editor's choice.
-function showWords() {
-  const style = C.preset($('preset').value || C.DEFAULTS.preset);
-  setSelect($('maxWords'), String(style.lockedWords || chosenWords));
-  $('maxWords').disabled = !!style.lockedWords;
-  $('presetHint').textContent = style.lockedWords
-    ? `${style.font}, white, no box. One word per caption while this style is chosen.${style.glow ? ` If the template doesn’t bring its glow, the panel says how to add ${GLOW} after importing.` : ''}`
-    : `${style.font}, gold on a black box.`;
+  setSelect($('maxWords'), String(chosenWords));
+  $('split').checked = look.cueMode === 'split';
+  setSelect($('placement'), look.placement);
 }
 
 // ---- The sequence ----------------------------------------------------------------------------------
 
 const ticksOf = time => Number(time.ticks !== undefined ? time.ticks : time.ticksNumber);
+const keyOf = info => info ? `${info.guid}|${info.name}` : null;
+
+function problem(message, stage) {
+  const e = new Error(message);
+  e.stage = stage;
+  return e;
+}
 
 async function readSequence() {
   if (env.kind === 'demo') {
-    return {demo: true, name: 'Demo sequence', tpf: 8475667200, zeroFrames: 0, playheadFrame: 300, endFrame: 1800,
-            width: 1080, height: 1350, trackCount: 2};
+    return {demo: true, name: 'Demo sequence', guid: 'demo', tpf: 8475667200, zeroFrames: 0, playheadFrame: 300, endFrame: 1800,
+            width: 1080, height: 1350};
   }
-  if (env.kind !== 'premiere') throw new Error('This panel only works inside Premiere.');
+  if (env.kind !== 'premiere') throw problem('This panel only works inside Premiere.', 'preflight');
   const project = await ppro.Project.getActiveProject();
-  if (!project) throw new Error('Open a project in Premiere, open the sequence for the captions, then click Update from sequence.');
+  if (!project) throw problem('Open a project in Premiere, then open the timeline for the captions.', 'sequence');
   const sequence = await project.getActiveSequence();
-  if (!sequence) throw new Error('Open the sequence for the captions in the Timeline, then click Update from sequence.');
+  if (!sequence) throw problem('Open a timeline in Premiere, then click Add again.', 'sequence');
   const tpf = Number(await sequence.getTimebase());
   const frame = async time => Math.round(ticksOf(await time) / tpf);
   const size = await sequence.getFrameSize();
-  return {project, sequence, editor: ppro.SequenceEditor.getEditor(sequence), name: sequence.name, tpf,
+  return {project, sequence, editor: ppro.SequenceEditor.getEditor(sequence), name: String(sequence.name),
+          projectName: project.name ? String(project.name) : '', guid: String(sequence.guid), tpf,
           zeroFrames: await frame(sequence.getZeroPoint()), playheadFrame: await frame(sequence.getPlayerPosition()),
-          endFrame: await frame(sequence.getEndTime()), width: size.width, height: size.height,
-          trackCount: await sequence.getVideoTrackCount()};
+          endFrame: await frame(sequence.getEndTime()), width: size.width, height: size.height};
 }
 
-async function updateSequence(announce) {
-  try {
-    sequenceInfo = await readSequence();
-    sequenceError = '';
-    if (announce) setStatus(`Found the sequence “${sequenceInfo.name}”.`, 'done');
-  } catch (e) {
-    sequenceInfo = null;
-    sequenceError = e.message;
-    if (announce) setStatus(e.message, 'error');
-  }
-  render();
+// Reads the active sequence again; the header follows it unless something is running.
+async function refreshSequence() {
+  if (busy) return;
+  try { seq = await readSequence(); seqProblem = ''; }
+  catch (e) { seq = null; seqProblem = C.errorInfo(e).message; }
+  if (!busy) render();
+}
+
+function showTimeline() {
+  const el = $('timeline');
+  if (seq) { el.textContent = `Timeline · ${seq.name}`; setClass(el, 'missing', false); }
+  else { el.textContent = env.kind === 'premiere' ? 'Open a timeline in Premiere' : seqProblem || 'Open a timeline in Premiere'; setClass(el, 'missing', true); }
+  shownKey = keyOf(seq);
 }
 
 // ---- What the panel shows ------------------------------------------------------------------------
 
-// The captions from the file alone (no sequence needed), or an error message.
 function captionsFromFile(look) {
   try { return {captions: C.buildCaptions(picked.parsed, look)}; }
   catch (e) { return {error: e.message}; }
 }
 
-function timingText(parsed, look, captions, words) {
-  if (parsed.timing === 'word') return `Word timings (accurate). Regrouped to at most ${plural(words, 'word', 'words')} per caption.`;
-  const estimated = captions.filter(c => c.estimated).length;
-  if (look.cueMode !== 'split') return 'Whole-caption timing (no word times), kept as the file has it.';
-  return estimated
-    ? `Whole-caption timing (no word times). Long captions are split; ${plural(estimated, 'caption has', 'captions have')} estimated times.`
-    : `Whole-caption timing (no word times). No caption has more than ${plural(words, 'word', 'words')}, so none needed splitting.`;
-}
-
-// Everything needed to add captions, checked in full, or the reason it can't be done yet.
+// Everything needed to add captions, checked in full: throws the reason it can't be done.
 function makePlan(info, look, captions, words) {
   const offset = look.placement === 'playhead' ? info.playheadFrame : 0;
   const frames = C.toFrames(captions, info.tpf, offset);
@@ -176,90 +175,227 @@ function makePlan(info, look, captions, words) {
           over: picked.parsed.timing === 'cue' && look.cueMode === 'keep' ? C.overLimit(captions, words) : 0};
 }
 
+function importIdFor(info, look, words, offset) {
+  return C.importId(picked.text, {preset: look.preset, words, cueMode: look.cueMode, offset, sequence: String(info.guid)});
+}
+
 function render() {
   const look = currentLook();
+  const style = C.preset(look.preset);
   const words = C.wordsFor(look);
-  let plan = null, reason = '', captions = null;
+  const cueFile = !!picked && picked.parsed.timing === 'cue';
+  let captions = null, plan = null, reason = '';
 
-  setHidden($('fileInfo'), !picked);
-  setHidden($('cueChoice'), !picked || picked.parsed.timing !== 'cue');
+  showTimeline();
+
+  // Caption file
+  setHidden($('choose'), !!picked);
+  setHidden($('fileRow'), !picked);
   if (picked) {
     const built = captionsFromFile(look);
-    captions = built.captions;
-    $('fileName').textContent = `${picked.name} (${picked.parsed.label})`;
-    $('timing').textContent = captions ? timingText(picked.parsed, look, captions, words) : built.error;
-    $('firstCaption').textContent = captions && captions.length ? `“${captions[0].text}”` : '';
+    captions = built.captions || null;
+    $('fileName').textContent = picked.name;
+    show('fileSummary', captions ? `${picked.parsed.label} · ${plural(captions.length, 'caption', 'captions')} · `
+      + (cueFile ? 'caption timing' : 'word timing') : '');
+    const estimated = captions ? captions.filter(c => c.estimated).length : 0;
+    show('fileNote', estimated ? `${plural(estimated, 'caption has', 'captions have')} estimated times.` : '');
     if (!captions) reason = built.error;
-  } else reason = 'Choose a captions file first.';
-
-  if (sequenceInfo) {
-    const info = sequenceInfo;
-    $('sequenceText').textContent = `Sequence: “${info.name}”, ${info.width}×${info.height}, ${C.framesPerSecond(info.tpf).toFixed(2)} fps.`;
-    if (captions) {
-      try { plan = makePlan(info, look, captions, words); } catch (e) { reason = e.message; }
-    }
   } else {
-    $('sequenceText').textContent = sequenceError || 'No sequence yet. Open one, then click Update from sequence.';
-    if (!reason) reason = 'Open the sequence for the captions, then click Update from sequence.';
+    show('fileSummary', '');
+    show('fileNote', '');
+    reason = 'Choose a caption file first.';
   }
 
-  if (picked) {
-    $('placementText').textContent = plan
-      ? `${plural(plan.frames.length, 'caption', 'captions')} in ${C.preset(look.preset).label} from `
-        + `${C.timecode(plan.frames[0].start, sequenceInfo.tpf, sequenceInfo.zeroFrames)} (file time 0 at `
-        + `${look.placement === 'playhead' ? 'the playhead' : 'the sequence start'}, ${C.timecode(plan.offset, sequenceInfo.tpf, sequenceInfo.zeroFrames)}) `
-        + `on a new video track in “${sequenceInfo.name}”.`
-      : `${look.placement === 'playhead' ? 'At the playhead' : 'At the sequence start'}, once a sequence is found.`;
+  // Style
+  setHidden($('wordsRow'), !!style.lockedWords || (cueFile && look.cueMode !== 'split'));
+  setHidden($('oneWord'), !style.lockedWords);
+  setHidden($('cueNote'), !cueFile || look.cueMode === 'split');
+  setHidden($('splitRow'), !cueFile);
+  sample(captions, look);
+
+  // Placement and plan
+  if (seq && captions) {
+    try { plan = makePlan(seq, look, captions, words); } catch (e) { reason = e.message; }
   }
+  show('startTime', seq && look.placement === 'playhead'
+    ? `Starts at ${C.timecode(seq.playheadFrame, seq.tpf, seq.zeroFrames)}, where the playhead is now.` : '');
   showWarnings(plan, look, words);
-  preview(captions, look);
-  if (busy) reason = busy === 'adding' ? 'Adding captions…' : 'Checking the templates…';
-  $('import').disabled = !plan || !!busy;
-  $('check').disabled = !!busy;
-  $('importReason').textContent = plan && !busy ? '' : reason;
+
+  // Action
+  const count = plan ? plan.frames.length : captions ? captions.length : 0;
+  let label = count ? `Add ${plural(count, 'caption', 'captions')} to timeline` : 'Add captions to timeline';
+  if (plan && resume && resume.id === importIdFor(seq, look, words, plan.offset) && resume.done < resume.total) {
+    label = `Add the remaining ${plural(resume.total - resume.done, 'caption', 'captions')}`;
+  }
+  $('import').textContent = label;
+  const ready = !!captions && !reason;
+  if (busy) reason = busy === 'adding' ? 'Adding captions…' : 'Inserting test graphics…';
+  $('import').disabled = !ready || !!busy;
+  $('importReason').textContent = ready && !busy ? '' : reason;
+  for (const id of ['choose', 'change', 'preset', 'maxWords', 'split', 'placement', 'testInsert', 'testGo']) $(id).disabled = !!busy;
+  if (!busy) $('maxWords').disabled = false;
   return plan;
 }
 
 function showWarnings(plan, look, words) {
   const warnings = [];
-  const info = sequenceInfo;
+  const info = seq;
   if (info) {
     const shape = C.designFit(info.width, info.height, look.preset);
-    if (!shape.sameShape) warnings.push(`The styles were designed for ${C.DESIGN.width}×${C.DESIGN.height} (4:5) and this sequence is `
+    if (!shape.sameShape) warnings.push(`The styles were designed for ${C.DESIGN.width}×${C.DESIGN.height} (4:5) and this timeline is `
       + `${info.width}×${info.height}, so check the captions’ size and position after adding them.`);
   }
   if (plan && !plan.fit.fits) warnings.push(info.endFrame === 0
-    ? 'The sequence is empty, so the captions will be longer than it.'
-    : `The captions run to ${C.timecode(plan.fit.lastFrame, info.tpf, info.zeroFrames)}, past the end of the sequence `
-      + `(${C.timecode(info.endFrame, info.tpf, info.zeroFrames)}). ${plural(plan.fit.beyond, 'caption starts', 'captions start')} after it ends. `
-      + (plan.offset ? 'Check the playhead, or ' : '') + 'they will still be added if you go on.');
+    ? 'The timeline is empty, so the captions will run longer than it.'
+    : `The captions run to ${C.timecode(plan.fit.lastFrame, info.tpf, info.zeroFrames)}, past the end of the timeline `
+      + `(${C.timecode(info.endFrame, info.tpf, info.zeroFrames)}). They will still be added.`);
   if (plan && plan.over) warnings.push(`${plural(plan.over, 'caption has', 'captions have')} more than ${plural(words, 'word', 'words')}. `
-    + 'Choose Split approximately to break them up.');
-  $('warning').textContent = warnings.join(' ');
-  setHidden($('warning'), !warnings.length);
+    + 'Tick Split long captions to break them up.');
+  show('warning', warnings.join(' '));
 }
 
-function preview(captions, look) {
+// A small sample of the first caption in the chosen style, cut short so long text stays readable.
+function sample(captions, look) {
   try {
     const style = C.preset(look.preset);
-    const width = sequenceInfo ? sequenceInfo.width : C.DESIGN.width, height = sequenceInfo ? sequenceInfo.height : C.DESIGN.height;
-    const box = $('preview');
-    const shown = box.clientWidth || 340;
-    box.style.height = `${Math.round(shown * height / width)}px`;
-    const text = $('previewText');
-    text.style.top = '72%';
-    text.style.transform = 'translateY(-50%)';
-    text.style.fontSize = `${Math.max(7, C.designFit(width, height, look.preset).fontSize * shown / width)}px`;
+    const text = $('sampleText');
+    text.textContent = clip(captions && captions.length ? captions[0].text : (style.lockedWords ? 'Word' : 'Your first caption'), 48);
     text.style.fontFamily = `"${style.font}", "Arial Narrow", Arial, sans-serif`;
-    text.style.fontWeight = '400';
-    clear(text);
-    const span = document.createElement('span');
-    span.textContent = captions && captions.length ? captions[0].text : (style.lockedWords ? 'Word' : 'Your first caption');
-    span.style.color = style.color;
-    span.style.backgroundColor = style.box ? '#000000' : 'transparent';
-    span.style.textShadow = style.glow ? '0 0 6px rgba(255,255,255,.55)' : 'none';
-    text.appendChild(span);
-  } catch (e) { /* the preview is decoration; never let it stop the panel */ }
+    text.style.fontSize = style.lockedWords ? '26px' : '19px';
+    text.style.whiteSpace = 'nowrap';
+    text.style.color = style.color;
+    text.style.backgroundColor = style.box ? '#000000' : 'transparent';
+    text.style.textShadow = style.glow ? '0 0 6px rgba(255,255,255,.55)' : 'none';
+    $('sample').style.backgroundColor = style.box ? '#3a3a40' : '#222225';
+  } catch (e) { /* the sample is decoration; never let it stop the panel */ }
+}
+
+// ---- Feedback next to Add ------------------------------------------------------------------------
+
+function feedback(text, kind, actions) {
+  const a = actions || {};
+  $('feedbackText').textContent = text || '';
+  $('feedback').className = 'feedback' + (kind ? ' ' + kind : '') + (text ? '' : ' is-hidden');
+  setHidden($('stop'), !a.stop);
+  setHidden($('copy'), !a.copy);
+}
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') { await navigator.clipboard.writeText(text); return true; }
+  } catch (e) { /* try the next way */ }
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.setContent === 'function') { await navigator.clipboard.setContent({'text/plain': text}); return true; }
+  } catch (e) { /* not available */ }
+  return false;
+}
+
+async function copyDetails(button) {
+  const text = lastReport || storedReport();
+  if (!text) return;
+  if (await copyText(text)) {
+    const was = button.textContent;
+    button.textContent = 'Copied';
+    setTimeout(() => { button.textContent = was; }, 1500);
+    show('copyNote', '');
+  } else {
+    openTrouble(true);
+    show('copyNote', 'Copying isn’t available here. Select the details above and copy them.');
+  }
+}
+
+// ---- The import report -----------------------------------------------------------------------------
+
+function storedReport() {
+  try { return localStorage.getItem(REPORT_KEY) || ''; } catch (e) { return ''; }
+}
+
+const STAGES = {
+  preflight: 'Check the caption file and style, then click Add again.',
+  sequence: 'Click in the timeline you want, then click Add again.',
+  track: 'Add an empty video track above your clips (Sequence › Add Tracks…), then click Add again.',
+  template: 'The plugin’s templates couldn’t be read. Reinstall Import Styled Captions.',
+  insert: 'Check that the caption track isn’t locked, then click Add again.',
+  text: 'The template’s text couldn’t be set. In Troubleshooting, run Insert test graphics… on a spare timeline and share Copy details.',
+  transaction: 'Premiere didn’t accept the change. Click Add again; captions already added are kept.',
+  readback: 'A caption came out different from what was asked, so it was taken out again. Share Copy details.',
+  cleanup: 'A half-made caption may be left on the timeline. Delete it by hand, then click Add again.',
+};
+
+function newAttempt(kind, look) {
+  return {kind, when: new Date().toISOString(), look, steps: [], error: null, committed: 0, total: 0, track: null, tracks: '', stopped: false};
+}
+
+// Steps are kept short: the checks before inserting, the first caption in detail, then only failures.
+function noteStep(attempt, stage, ok, detail) {
+  if (attempt.steps.length >= 60) return;
+  attempt.steps.push(`${ok ? 'ok' : 'FAIL'} ${stage}${detail ? ` (${detail})` : ''}`);
+}
+
+async function step(attempt, stage, fn, ctx) {
+  try {
+    const value = await fn();
+    if (!ctx || ctx.first) noteStep(attempt, stage, true, ctx ? `caption ${ctx.index + 1}` : '');
+    return value;
+  } catch (e) {
+    throw staged(e, stage, ctx);
+  }
+}
+
+function staged(e, stage, ctx) {
+  if (e && e.staged) return e;
+  const info = C.errorInfo(e);
+  const err = new Error(info.message);
+  err.staged = true;
+  err.code = info.code;
+  err.stage = (e && e.stage) || stage;
+  if (ctx) { err.index = ctx.index; err.frames = ctx.frames; }
+  return err;
+}
+
+function reportText(attempt) {
+  const lines = [];
+  const look = attempt.look || {};
+  lines.push(`Import Styled Captions ${C.PLUGIN_VERSION}${uxp && uxp.host ? ` · ${uxp.host.name} ${uxp.host.version}` : ''}`);
+  lines.push(`When: ${attempt.when}`);
+  lines.push(`What: ${attempt.kind === 'test' ? 'Insert test graphics' : 'Add captions'}`);
+  const e = attempt.error;
+  if (e) {
+    let where = `Failed at ${e.stage}`;
+    if (e.index !== undefined) where += ` on caption ${e.index + 1} of ${attempt.total}${e.frames ? ` (frames ${e.frames[0]}–${e.frames[1]})` : ''}`;
+    lines.push(`Result: ${where}. Added and verified: ${attempt.committed}.`);
+    lines.push(`Error: ${e.message}${e.code ? ` [${e.code}]` : ''}`);
+    if (e.cleanup) lines.push(`Cleanup: ${e.cleanup}`);
+  } else if (attempt.stopped) {
+    lines.push(`Result: Stopped. Added and verified: ${attempt.committed} of ${attempt.total}.`);
+  } else {
+    lines.push(`Result: Done. Added and verified: ${attempt.committed} of ${attempt.total}.`);
+  }
+  if (look.preset) {
+    lines.push(`Settings: ${C.PRESETS[look.preset].label}, ${C.wordsFor(look)} words, ${picked ? `${picked.parsed.timing} timing` : 'no file'}`
+      + `${picked && picked.parsed.timing === 'cue' ? `, ${look.cueMode === 'split' ? 'split' : 'kept'}` : ''}, start at ${look.placement === 'playhead' ? 'playhead' : 'timeline start'}`);
+  }
+  if (attempt.seq) {
+    lines.push(`Timeline: ${attempt.seq.width}×${attempt.seq.height}, ${C.framesPerSecond(attempt.seq.tpf).toFixed(3)} fps`
+      + `${attempt.tracks ? `; video tracks: ${attempt.tracks}` : ''}`);
+  }
+  if (attempt.track) lines.push(`Target: V${attempt.track.index + 1} (${attempt.track.isNew ? 'new track' : attempt.track.earlier ? 'earlier import' : 'empty track'})`);
+  lines.push('Steps:');
+  for (const s of attempt.steps) lines.push('  ' + s);
+  return lines.join('\n');
+}
+
+// Saved with private names and paths taken out, and kept to a bounded size.
+function saveReport(attempt) {
+  const secrets = [];
+  if (picked) secrets.push(picked.name, picked.parsed.title || '', picked.name.replace(/\.[^.]+$/, ''));
+  if (attempt.seq) secrets.push(attempt.seq.name, attempt.seq.projectName || '');
+  let text = C.scrub(reportText(attempt), secrets);
+  if (text.length > REPORT_LIMIT) text = text.slice(0, REPORT_LIMIT - 20) + '\n… (shortened)';
+  lastReport = text;
+  try { localStorage.setItem(REPORT_KEY, text); } catch (e) { /* kept for this session only */ }
+  $('lastReport').textContent = text;
+  return text;
 }
 
 // ---- Choosing a file (works with or without a sequence) ----------------------------------------------
@@ -268,19 +404,20 @@ function useFile(name, text) {
   let parsed;
   try { parsed = C.readFile(name, text); }
   catch (e) {
-    $('fileError').textContent = `“${name}” can’t be used: ${e.message}` + (picked ? ` Still using “${picked.name}”.` : '');
-    setHidden($('fileError'), false);
+    show('fileError', `“${name}” can’t be used: ${e.message}` + (picked ? ` Still using “${picked.name}”.` : ''));
     render();
     return false;
   }
   picked = {name, text, parsed};
-  setHidden($('fileError'), true);
-  setStatus('');
+  resume = null;
+  show('fileError', '');
+  feedback('');
   render();
   return true;
 }
 
 async function chooseFile() {
+  if (busy) return;
   if (env.kind === 'demo') {
     const input = document.createElement('input');
     input.type = 'file';
@@ -289,13 +426,10 @@ async function chooseFile() {
     input.click();
     return;
   }
-  if (env.kind !== 'premiere') { setStatus('This panel only works inside Premiere.', 'error'); return; }
+  if (env.kind !== 'premiere') { show('startup', 'This panel only works inside Premiere.'); return; }
   let entry = await uxp.storage.localFileSystem.getFileForOpening({types: ['json', 'srt']});
   if (Array.isArray(entry)) entry = entry[0];
-  if (!entry) {   // cancelled: keep what was chosen before
-    setStatus(picked ? `Still using “${picked.name}”.` : 'No file chosen.');
-    return;
-  }
+  if (!entry) return;   // cancelled: keep what was chosen before
   const text = await entry.read({format: uxp.storage.formats.utf8});
   useFile(entry.name, text);
 }
@@ -305,12 +439,52 @@ async function chooseFile() {
 async function templatePath(presetId) {
   const name = C.preset(presetId).template;
   const folder = await uxp.storage.localFileSystem.getPluginFolder();
-  try { return (await folder.getEntry(`templates/${name}`)).nativePath; }
-  catch (e) { throw new Error(`The template “${name}” is missing from the plugin. Reinstall Import Styled Captions.`); }
+  let entry;
+  try { entry = await folder.getEntry(`templates/${name}`); }
+  catch (e) {
+    const err = new Error(`The template “${name}” is missing from the plugin: ${C.errorInfo(e).message}`);
+    err.code = C.errorInfo(e).code;
+    throw err;
+  }
+  if (!entry || !entry.nativePath) throw new Error(`The template “${name}” has no file path.`);
+  if (entry.isFile === false) throw new Error(`The template “${name}” isn’t a file.`);
+  return entry.nativePath;
 }
 
 async function trackItems(track) {
   return (await track.getTrackItems(ppro.Constants.TrackItemType.CLIP, false)) || [];
+}
+
+async function isLocked(track) {
+  try { if (track && typeof track.isLocked === 'function') return !!(await track.isLocked()); } catch (e) { /* unknown: treat as unlocked */ }
+  return false;
+}
+
+// How many clips are on video track i, or -1 if there is no such track.
+async function countOn(info, index) {
+  if (index >= await info.sequence.getVideoTrackCount()) return -1;
+  return (await trackItems(await info.sequence.getVideoTrack(index))).length;
+}
+
+async function scanTracks(info) {
+  const tracks = [];
+  const count = await info.sequence.getVideoTrackCount();
+  for (let i = 0; i < count; i++) {
+    const track = await info.sequence.getVideoTrack(i);
+    tracks.push({index: i, count: (await trackItems(track)).length, locked: await isLocked(track)});
+  }
+  return tracks;
+}
+
+const describeTracks = tracks => tracks.map(t => `V${t.index + 1} ${t.count}${t.locked ? ' locked' : ''}`).join(', ');
+
+/* The track for new captions: the first empty, unlocked track above every track with clips on it, or else a
+   new one on top. Never a track with clips: a caption must not land on media. */
+function chooseTrack(tracks) {
+  let top = -1;
+  for (const t of tracks) if (t.count) top = t.index;
+  for (const t of tracks) if (t.index > top && !t.count && !t.locked) return {index: t.index, isNew: false};
+  return {index: tracks.length, isNew: true};
 }
 
 // Captions an earlier, interrupted import with the same id already made, and the track they are on.
@@ -344,7 +518,7 @@ async function snapshot(info, skipTrack) {
 }
 
 /* The template's text control (TextLayer, or else the first text parameter), every component and
-   parameter for the template check, and whether a glow effect came with the graphic. */
+   parameter for the test report, and whether a glow effect came with the graphic. */
 async function templateParams(item) {
   const chain = await item.getComponentChain();
   const found = {text: null, list: [], components: [], glow: false};
@@ -376,8 +550,7 @@ function textKeyframe(found, text) {
     value.setText(text);
     return param.createKeyframe(value);
   }
-  // Earlier versions hand the text over as JSON; only its textEditValue changes.
-  return param.createKeyframe(value.replace(/"textEditValue"\s*:\s*"(?:[^"\\]|\\.)*"/, `"textEditValue":${JSON.stringify(text)}`));
+  return param.createKeyframe(C.setLegacyText(value, text));   // earlier versions: JSON, set structurally
 }
 
 // The documented return is an array of track items; anything array-like, a single item or a promise works too.
@@ -389,154 +562,298 @@ async function insertedItems(result) {
   return [value];
 }
 
-// An unnamed graphic starting at this frame on the target track: the one just inserted, if the API didn't say.
-async function itemAt(info, trackIndex, startFrame) {
+/* When Premiere doesn't hand back the new graphic: the one unnamed clip at this frame on the track, but only
+   if the track gained exactly one clip and exactly one such clip is there. Anything less certain is no match. */
+async function itemAt(info, trackIndex, startFrame, expectedCount) {
   if (trackIndex >= await info.sequence.getVideoTrackCount()) return null;
-  for (const item of await trackItems(await info.sequence.getVideoTrack(trackIndex))) {
+  const items = await trackItems(await info.sequence.getVideoTrack(trackIndex));
+  if (items.length !== expectedCount) return null;
+  const matches = [];
+  for (const item of items) {
     if (Math.round(ticksOf(await item.getStartTime()) / info.tpf) === startFrame && !/\[mt[0-9a-f]{8}\]/.test(await item.getName()))
-      return item;
+      matches.push(item);
   }
-  return null;
+  return matches.length === 1 ? matches[0] : null;
 }
 
-async function removeItem(info, item) {
+async function freshSelection(info) {
+  if (ppro.TrackItemSelection && typeof ppro.TrackItemSelection.createEmptySelection === 'function') {
+    try { return {selection: await ppro.TrackItemSelection.createEmptySelection(), kept: null}; } catch (e) { /* use the sequence's */ }
+  }
   const selection = await info.sequence.getSelection();
-  for (const old of (await selection.getTrackItems()) || []) selection.removeItem(old);
-  selection.addItem(item, true);
-  let done = false;
-  info.project.lockedAccess(() => {
-    done = info.project.executeTransaction(action => {
-      action.addAction(info.editor.createRemoveItemsAction(selection, false, ppro.Constants.MediaType.ANY, false));
-    }, 'Remove caption');
-  });
-  return await Promise.resolve(done);
+  const kept = (await selection.getTrackItems()) || [];
+  for (const old of kept) selection.removeItem(old);
+  return {selection, kept};
 }
 
-/* One caption: insert the template, then length, name and text in one step. If anything after the insert
-   fails, the new graphic is removed again, so a retry never finds an unnamed leftover to double. */
-async function insertCaption(info, template, trackIndex, caption, name) {
-  let result;
-  info.project.lockedAccess(() => {
-    result = info.editor.insertMogrtFromPath(template, ppro.TickTime.createWithTicks(C.ticks(caption.start, info.tpf)), trackIndex, 0);
-  });
-  let item = (await insertedItems(result)).find(i => i && typeof i.getComponentChain === 'function');
-  if (!item) item = await itemAt(info, trackIndex, caption.start);
-  if (!item) throw new Error('Premiere didn’t add the caption graphic.');
+/* Removes one graphic this import made, leaving the editor's selection as it was, and checks it went. */
+async function removeItem(info, item, trackIndex, expectedAfter) {
+  const {selection, kept} = await freshSelection(info);
+  selection.addItem(item, true);
+  let done;
   try {
-    const found = await templateParams(item);
-    if (!found.text) throw new Error(`The template has no editable text (${C.TEXT_CONTROL}).`);
-    const textFrame = textKeyframe(found, caption.text);
-    let done = false;
     info.project.lockedAccess(() => {
       done = info.project.executeTransaction(action => {
-        action.addAction(item.createSetEndAction(ppro.TickTime.createWithTicks(C.ticks(caption.end, info.tpf))));
-        action.addAction(item.createSetNameAction(name));
-        action.addAction(found.text.param.createSetValueAction(textFrame, true));
-      }, 'Caption text and length');
+        action.addAction(info.editor.createRemoveItemsAction(selection, false, ppro.Constants.MediaType.ANY, false));
+      }, 'Remove caption');
     });
-    if (!(await Promise.resolve(done))) throw new Error('Premiere didn’t accept the caption’s text or length.');
+    done = await Promise.resolve(done);
+  } finally {
+    if (kept) {
+      try {
+        selection.removeItem(item);
+        for (const old of kept) selection.addItem(old, true);
+        if (typeof info.sequence.setSelection === 'function') await info.sequence.setSelection(selection);
+      } catch (e) { /* the selection couldn't be put back; the editor can reselect */ }
+    }
+  }
+  if (done === false) throw new Error('Premiere refused to remove it.');
+  if (expectedAfter !== undefined && await countOn(info, trackIndex) !== expectedAfter) throw new Error('It is still on the timeline.');
+}
+
+/* One caption: insert, find its text, then length, name and text in one transaction, then read it back.
+   If anything after the insert fails, the new graphic is removed again, so a retry never finds a leftover. */
+async function insertCaption(run, index, frames, name) {
+  const {info, template, attempt, track} = run;
+  const ctx = {index, frames: [frames.start, frames.end], first: run.count === run.startCount};
+  const items = await step(attempt, 'insert', async () => {
+    let result;
+    info.project.lockedAccess(() => {
+      result = info.editor.insertMogrtFromPath(template, ppro.TickTime.createWithTicks(C.ticks(frames.start, info.tpf)), track.index, 0);
+    });
+    return insertedItems(result);
+  }, ctx);
+  let item = items.find(i => i && typeof i.getComponentChain === 'function') || null;
+
+  if (ctx.first) {   // the first one proves the track: it gained exactly one clip, and nothing else moved
+    const after = await countOn(info, track.index);
+    if (after !== run.count + 1 || (run.before !== undefined && await snapshot(info, track.index) !== run.before)) {
+      const err = staged(problem(after === -1
+        ? `Premiere didn’t make a new video track V${track.index + 1} for the captions.`
+        : after !== run.count + 1 ? `The graphic didn’t land on V${track.index + 1} as expected.`
+        : 'Adding a caption moved other clips.', 'track'), 'track', ctx);
+      if (item) {
+        try { await removeItem(info, item, track.index); err.cleanup = 'the graphic was taken out again'; }
+        catch (c) { err.cleanup = `couldn’t take the graphic out: ${C.errorInfo(c).message}`; }
+      } else err.cleanup = 'Premiere didn’t say which graphic it made, so nothing was removed';
+      throw err;
+    }
+    noteStep(attempt, 'track', true, `V${track.index + 1} gained the graphic`);
+  }
+  if (!item) item = await itemAt(info, track.index, frames.start, run.count + 1);
+  if (!item) throw staged(problem('Premiere didn’t hand back the caption graphic, and it couldn’t be found for certain.', 'insert'), 'insert', ctx);
+
+  try {
+    const found = await step(attempt, 'text', async () => {
+      const f = await templateParams(item);
+      if (!f.text) throw new Error(`The template has no editable text (${C.TEXT_CONTROL}).`);
+      f.frame = textKeyframe(f, frames.text);
+      return f;
+    }, ctx);
+    await step(attempt, 'transaction', async () => {
+      let done = false;
+      info.project.lockedAccess(() => {
+        done = info.project.executeTransaction(action => {
+          action.addAction(item.createSetEndAction(ppro.TickTime.createWithTicks(C.ticks(frames.end, info.tpf))));
+          action.addAction(item.createSetNameAction(name));
+          action.addAction(found.text.param.createSetValueAction(found.frame, true));
+        }, 'Caption text and length');
+      });
+      if (!(await Promise.resolve(done))) throw new Error('Premiere didn’t accept the caption’s text, length and name.');
+    }, ctx);
+    await step(attempt, 'readback', async () => {
+      const start = Math.round(ticksOf(await item.getStartTime()) / info.tpf);
+      const end = Math.round(ticksOf(await item.getEndTime()) / info.tpf);
+      if (start !== frames.start || end !== frames.end) throw new Error(`Asked for frames ${frames.start}–${frames.end}, got ${start}–${end}.`);
+      if (await item.getName() !== name) throw new Error('The caption’s name didn’t stick.');
+      let value = null;
+      try { value = await found.text.param.getStartValue(); } catch (e) { value = null; }
+      const text = C.readTemplateText(value);
+      if (text === null) { if (ctx.first) noteStep(attempt, 'readback', true, 'text couldn’t be read back; times and name checked'); }
+      else if (text !== frames.text) throw new Error('The caption’s text read back differently from what was written.');
+    }, ctx);
     return {item, found};
   } catch (e) {
-    try { await removeItem(info, item); } catch (cleanup) { e.message += ' The half-made caption couldn’t be removed; delete it by hand.'; }
-    throw e;
+    const err = staged(e, 'text', ctx);
+    try { await removeItem(info, item, track.index, run.count); err.cleanup = 'the half-made graphic was taken out again'; }
+    catch (c) { err.cleanup = `couldn’t take the half-made graphic out: ${C.errorInfo(c).message}`; err.leftover = true; }
+    throw err;
   }
+}
+
+function failureText(attempt, e) {
+  let text = `Stopped at ${e.stage}`;
+  if (e.index !== undefined) text += ` on caption ${e.index + 1} of ${attempt.total}`;
+  text += `: ${e.message} `;
+  text += attempt.committed ? `${plural(attempt.committed, 'caption was', 'captions were')} added and checked. ` : 'Nothing was added. ';
+  text += e.leftover ? STAGES.cleanup : STAGES[e.stage] || '';
+  return text.trim();
 }
 
 async function addCaptions() {
   if (busy || env.kind === 'broken') return;
+  const look = currentLook();
+  const attempt = newAttempt('add', look);
   busy = 'adding';
+  stopRequested = false;
+  feedback('Checking…', '');
   render();
+  let info = null, id = null, finished = false;
   try {
-    if (!picked) throw new Error('Choose a captions file first.');
-    sequenceInfo = await readSequence();
-    sequenceError = '';
-    const look = currentLook();
-    const words = C.wordsFor(look);
-    const plan = makePlan(sequenceInfo, look, C.buildCaptions(picked.parsed, look), words);   // all checked first
-    rememberLook();
-    if (sequenceInfo.demo) { setStatus(`Preview only: in Premiere this adds ${plural(plan.frames.length, 'caption', 'captions')}.`, 'done'); return; }
-    const info = sequenceInfo;
-    const style = C.preset(look.preset);
-    const id = C.importId(picked.text, {preset: look.preset, words, cueMode: look.cueMode,
-                                        offset: plan.offset, sequence: String(info.sequence.guid)});
-    const earlier = await earlierImport(info, id);
-    const todo = C.pending(plan.frames, id, earlier.names);
-    const trackIndex = earlier.track !== null ? earlier.track : info.trackCount;
-    if (!todo.length) { setStatus(`These captions are already on V${trackIndex + 1}. Nothing was added.`, 'done'); return; }
-    const template = await templatePath(look.preset);
-    const before = await snapshot(info, trackIndex);
-    let count = 0, glow = false;
-    for (const index of todo) {
-      setStatus(`Adding caption ${count + 1} of ${todo.length}…`);
-      const {item, found} = await insertCaption(info, template, trackIndex, plan.frames[index], C.itemName(id, index));
-      if (count === 0) {
-        if (await snapshot(info, trackIndex) !== before) {
-          await removeItem(info, item);
-          throw new Error('Adding a caption moved other clips, so it was taken out again and nothing else was added. '
-                          + 'Run Check template and report what it says.');
-        }
-        glow = found.glow;
-      }
-      count++;
+    if (!picked) throw problem('Choose a caption file first.', 'preflight');
+    info = await step(attempt, 'sequence', () => readSequence());
+    attempt.seq = info;
+    if (keyOf(info) !== shownKey) {   // the timeline changed since the header named it: say so before writing
+      seq = info;
+      busy = '';
+      render();
+      feedback(`The timeline is now “${info.name}”. Click Add again to add the captions there.`, 'done');
+      finished = true;
+      return;
     }
-    const total = earlier.names.length + count;
-    let message = `Added ${plural(count, 'caption', 'captions')} in ${style.label} on V${trackIndex + 1}`
-      + (earlier.names.length ? ` (${total} in all, with the ${earlier.names.length} from the earlier try).` : '.')
-      + ' Each one is an editable graphic.';
-    if (style.glow && !glow) message += ` Glow: select every caption on V${trackIndex + 1} and drag ${GLOW} onto them from the Effects panel.`;
-    setStatus(message, 'done');
+    seq = info;
+    const words = C.wordsFor(look);
+    const plan = await step(attempt, 'preflight', () => makePlan(info, look, C.buildCaptions(picked.parsed, look), words));
+    attempt.total = plan.frames.length;
+    rememberLook();
+    if (info.demo) {
+      feedback(`Preview only: in Premiere this adds ${plural(plan.frames.length, 'caption', 'captions')} on a new video track.`, 'done');
+      finished = true;
+      return;
+    }
+    id = importIdFor(info, look, words, plan.offset);
+    const tracks = await step(attempt, 'track', () => scanTracks(info));
+    attempt.tracks = describeTracks(tracks);
+    const earlier = await earlierImport(info, id);
+    let track;
+    if (earlier.track !== null) {
+      track = {index: earlier.track, isNew: false, earlier: true};
+      if (tracks[earlier.track] && tracks[earlier.track].locked)
+        throw staged(problem(`V${earlier.track + 1}, where these captions are, is locked. Unlock it, then click Add again.`, 'track'), 'track');
+    } else track = chooseTrack(tracks);
+    attempt.track = track;
+    const todo = C.pending(plan.frames, id, earlier.names);
+    attempt.committed = earlier.names.length;
+    if (!todo.length) {
+      feedback(`These captions are already on V${track.index + 1}. Nothing was added.`, 'done');
+      finished = true;
+      return;
+    }
+    const template = await step(attempt, 'template', () => templatePath(look.preset));
+    const startCount = await countOn(info, track.index);
+    const run = {info, template, attempt, track, startCount: Math.max(0, startCount), count: Math.max(0, startCount),
+                 before: await snapshot(info, track.index)};
+    let added = 0, glow = false;
+    for (const index of todo) {
+      if (stopRequested) { attempt.stopped = true; break; }
+      if (!stopRequested) feedback(`Adding caption ${added + 1} of ${todo.length}…`, '', {stop: true});
+      const {found} = await insertCaption(run, index, plan.frames[index], C.itemName(id, index));
+      if (run.count === run.startCount) glow = found.glow;
+      run.count++;
+      added++;
+      attempt.committed++;
+    }
+    const where = `on V${track.index + 1}`;
+    if (attempt.stopped) {
+      resume = {id, done: attempt.committed, total: attempt.total};
+      feedback(`Stopped after adding ${plural(added, 'caption', 'captions')} ${where}. `
+        + `Click Add to add the remaining ${attempt.total - attempt.committed}.`, 'done');
+    } else {
+      resume = null;
+      const style = C.preset(look.preset);
+      let message = `Added ${plural(added, 'caption', 'captions')} ${where}.`;
+      if (earlier.names.length) message += ` ${attempt.committed} in all, with the ${earlier.names.length} from before.`;
+      if (style.glow && !glow) message += ` For the glow, select the captions on V${track.index + 1} and drag ${GLOW} onto them from the Effects panel.`;
+      feedback(message, 'done');
+    }
+    finished = true;
   } catch (e) {
-    setStatus(`${e.message} If some captions were added, click Add captions again: it adds only the missing ones.`, 'error');
+    const err = staged(e, 'preflight');
+    attempt.error = err;
+    noteStep(attempt, err.stage, false, err.index !== undefined ? `caption ${err.index + 1}` : '');
+    resume = id && !err.leftover && attempt.committed ? {id, done: attempt.committed, total: attempt.total} : null;
+    feedback(failureText(attempt, err), 'error', {copy: true});
   } finally {
     busy = '';
+    // Every failure is reported; a run that reached the timeline is too. A changed-timeline notice isn't.
+    if (attempt.error || (finished && id)) saveReport(attempt);
     render();
   }
 }
 
-// The prototype check from issue #3, runnable by whoever installs the plugin.
-async function checkTemplate() {
+// ---- Troubleshooting: the last report and test graphics -------------------------------------------
+
+function openTrouble(open) {
+  setHidden($('trouble'), !open);
+  $('troubleToggle').textContent = open ? 'Troubleshooting ▾' : 'Troubleshooting ▸';
+  $('troubleToggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) $('lastReport').textContent = lastReport || storedReport() || 'No import yet.';
+}
+
+async function askTest() {
   if (busy) return;
+  await refreshSequence();
+  if (!seq || seq.demo) {
+    $('checkReport').textContent = seq ? 'Preview only: open this panel in Premiere to insert test graphics.' : 'Open a timeline in Premiere first.';
+    return;
+  }
+  $('testConfirmText').textContent = `This adds two test graphics to “${seq.name}” on a new track at the playhead. `
+    + 'Use a spare timeline and delete them afterwards.';
+  setHidden($('testConfirm'), false);
+}
+
+// The prototype check from issue #3, run only when the editor asks for it.
+async function testGraphics() {
+  if (busy) return;
+  setHidden($('testConfirm'), true);
   const report = [];
   const say = line => { report.push(line); $('checkReport').textContent = report.join('\n'); };
-  if (env.kind !== 'premiere') { say('Open this panel in Premiere to check the templates.'); return; }
-  busy = 'checking';
+  if (env.kind !== 'premiere') { say('Open this panel in Premiere to insert test graphics.'); return; }
+  busy = 'testing';
   render();
   try {
-    say(`Premiere ${uxp.host.version}, ${uxp.host.name}; plugin ${C.PLUGIN_VERSION}`);
+    say(`${uxp.host.name} ${uxp.host.version}; plugin ${C.PLUGIN_VERSION}`);
     const info = await readSequence();
-    sequenceInfo = info;
-    sequenceError = '';
+    seq = info;
     const shape = C.designFit(info.width, info.height, 'gold');
-    say(`Sequence “${info.name}”: ${info.width}×${info.height}${shape.exact ? ' (the templates’ own size ✓)' : shape.sameShape ? ' (4:5 ✓)' : ' (not 4:5 ✗)'}, `
-        + `${C.framesPerSecond(info.tpf).toFixed(3)} fps, starts at ${C.timecode(0, info.tpf, info.zeroFrames)}`);
+    say(`Timeline: ${info.width}×${info.height}${shape.exact ? ' (the templates’ own size ✓)' : shape.sameShape ? ' (4:5 ✓)' : ' (not 4:5 ✗)'}, `
+        + `${C.framesPerSecond(info.tpf).toFixed(3)} fps`);
+    const tracks = await scanTracks(info);
+    say(`Video tracks: ${describeTracks(tracks) || 'none'}`);
+    const track = chooseTrack(tracks);
+    say(`Test track: V${track.index + 1} (${track.isNew ? 'new' : 'empty'})`);
     const fps = Math.round(C.framesPerSecond(info.tpf));
-    const before = await snapshot(info, info.trackCount);
+    const startCount = Math.max(0, await countOn(info, track.index));
+    const run = {info, attempt: newAttempt('test', null), track, startCount, count: startCount, before: await snapshot(info, track.index)};
     let at = info.playheadFrame;
-    for (const id of Object.keys(C.PRESETS)) {
+    for (const id of ['gold', 'white']) {
       const style = C.PRESETS[id];
-      const caption = {start: at, end: at + 2 * fps, text: style.lockedWords ? 'Testing' : 'Media Tools test'};
+      const frames = {start: at, end: at + 2 * fps, text: style.lockedWords ? 'Testing' : 'Media Tools "test" \\ $1 $&'};
       try {
-        const {item, found} = await insertCaption(info, await templatePath(id), info.trackCount, caption, `Template check [${id}]`);
+        run.template = await templatePath(id);
+        say(`\n${style.label}: template found ✓`);
+        const {item, found} = await insertCaption(run, run.count, frames, `Test graphic [${id}]`);
+        run.count++;
         const start = Math.round(ticksOf(await item.getStartTime()) / info.tpf), end = Math.round(ticksOf(await item.getEndTime()) / info.tpf);
-        say(`\n${style.label}: asked for frames ${caption.start}–${caption.end}, got ${start}–${end} ${start === caption.start && end === caption.end ? '✓' : '✗'}`);
+        say(`Frames: asked ${frames.start}–${frames.end}, got ${start}–${end} ✓`);
         say(`Text control: ${found.text.param.displayName} (${found.text.kind})${found.text.param.displayName === C.TEXT_CONTROL ? ' ✓' : ''}`);
         const value = found.text.value;
-        if (found.text.kind === 'text' && value.isUniformStyling())
+        if (found.text.kind === 'text' && typeof value.isUniformStyling === 'function' && value.isUniformStyling())
           say(`Font: ${value.getFontName()} ${value.getFontSize()} (designed: ${style.font} ${style.fontSize})`);
         say(`Components: ${found.components.join(', ')}`);
-        if (style.glow) say(`Glow inside the template: ${found.glow ? 'yes ✓' : `no; add ${GLOW} to the clips after importing`}`);
+        if (style.glow) say(`Glow inside the template: ${found.glow ? 'yes ✓' : `no; add ${GLOW} after importing`}`);
         say('Parameters:\n  ' + found.list.join('\n  '));
       } catch (e) {
-        say(`\n${style.label}: FAILED ✗ ${e.message}`);
+        const err = staged(e, 'insert');
+        say(`${style.label}: FAILED at ${err.stage} ✗ ${err.message}${err.code ? ` [${err.code}]` : ''}${err.cleanup ? ` (${err.cleanup})` : ''}`);
       }
       at += 3 * fps;
     }
-    say(`\nOther clips moved: ${await snapshot(info, info.trackCount) === before ? 'no ✓' : 'YES ✗'}`);
-    say('\nNext, by hand: check both test captions look like the designs (fonts, gold and box, white), '
-        + `drag ${GLOW} onto the white one, edit one caption’s text, save, close and reopen the project, `
-        + 'and check they are still editable and the glow is still there. Then delete them.');
+    say(`\nOther clips moved: ${await snapshot(info, track.index) === run.before ? 'no ✓' : 'YES ✗'}`);
+    say('\nNext, by hand: check both look like the designs, drag the glow onto the white one if it has none, edit one '
+        + 'caption’s text, save, close and reopen the project, and check they are still editable. Then delete them.');
   } catch (e) {
-    say(`Stopped: ${e.message}`);
+    say(`Stopped: ${C.errorInfo(e).message}`);
   } finally {
     busy = '';
     render();
@@ -547,32 +864,45 @@ async function checkTemplate() {
 
 function on(id, event, handler) {
   $(id).addEventListener(event, () => {
-    Promise.resolve().then(handler).catch(e => setStatus(e.message || String(e), 'error'));
+    Promise.resolve().then(handler).catch(e => feedback(C.errorInfo(e).message, 'error'));
   });
 }
 
 function start() {
   // 1. The buttons first, so nothing that fails later can leave them dead.
   on('choose', 'click', chooseFile);
+  on('change', 'click', chooseFile);
   on('import', 'click', addCaptions);
-  on('check', 'click', checkTemplate);
-  on('refresh', 'click', () => updateSequence(true));
-  on('preset', 'change', () => { showWords(); rememberLook(); render(); });
+  on('stop', 'click', () => { if (busy !== 'adding') return; stopRequested = true; feedback('Stopping after this caption…', '', {}); });
+  on('copy', 'click', () => copyDetails($('copy')));
+  on('copyLast', 'click', () => copyDetails($('copyLast')));
+  on('troubleToggle', 'click', () => openTrouble(/is-hidden/.test($('trouble').className)));
+  on('testInsert', 'click', askTest);
+  on('testGo', 'click', testGraphics);
+  on('testCancel', 'click', () => setHidden($('testConfirm'), true));
+  on('preset', 'change', () => { rememberLook(); render(); });
   on('maxWords', 'change', () => { chosenWords = Number($('maxWords').value) || chosenWords; rememberLook(); render(); });
-  for (const name of ['cueMode', 'placement']) {
-    for (const radio of radios(name)) {
-      // UXP doesn't always group radio buttons by name, so the group is kept exclusive here.
-      on(radio.id || (radio.id = `${name}-${radio.value}`), 'click', () => { setRadio(name, radio.value); rememberLook(); render(); });
-    }
-  }
+  on('split', 'change', () => { rememberLook(); render(); });
+  on('placement', 'change', () => { rememberLook(); render(); });
   // 2. The menus and saved choices.
-  try { buildMenus(savedLook()); } catch (e) { setStatus(`The style menus couldn’t be set up: ${e.message}`, 'error'); }
+  try { buildMenus(savedLook()); } catch (e) { show('startup', `The style menus couldn’t be set up: ${e.message}`); }
+  lastReport = storedReport();
   if (env.kind === 'broken') {
-    setStatus(`This panel couldn’t reach Premiere (${env.error.message}). Close and reopen it; if this stays, reinstall the plugin.`, 'error');
+    show('startup', `This panel couldn’t reach Premiere (${C.errorInfo(env.error).message}). Close and reopen it; if this stays, reinstall the plugin.`);
   }
-  // 3. What's on screen, then the sequence.
-  try { render(); } catch (e) { setStatus(`The panel couldn’t show everything: ${e.message}`, 'error'); }
-  updateSequence(false);
+  // 3. What's on screen, then the sequence, kept current while the panel is open.
+  try { render(); } catch (e) { show('startup', `The panel couldn’t show everything: ${e.message}`); }
+  refreshSequence();
+  if (env.kind === 'premiere') {
+    try {
+      if (uxp.entrypoints && typeof uxp.entrypoints.setup === 'function')
+        uxp.entrypoints.setup({panels: {importStyledCaptions: {show() { refreshSequence(); }}}});
+    } catch (e) { /* the show hook is a nicety; the timer below still follows the timeline */ }
+    window.addEventListener('focus', () => refreshSequence());
+    document.addEventListener('visibilitychange', () => refreshSequence());
+    const poll = () => { refreshSequence().then(() => setTimeout(poll, POLL_MS), () => setTimeout(poll, POLL_MS)); };
+    setTimeout(poll, POLL_MS);
+  }
 }
 
 // Once, when the panel's elements exist (the script is at the end of the page, so usually at once).
@@ -580,7 +910,7 @@ let started = false;
 function startOnce() {
   if (started) return;
   started = true;
-  try { start(); } catch (e) { setStatus(`The panel didn’t start: ${e.message}`, 'error'); }
+  try { start(); } catch (e) { show('startup', `The panel didn’t start: ${e.message}`); }
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startOnce);
 else startOnce();

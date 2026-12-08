@@ -2,20 +2,21 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Import Styled Captions: panel start-up and controls</title>
+<title>Import Styled Captions: panel</title>
 <style>
   body { font: 14px/1.5 system-ui, sans-serif; margin: 24px; background: #18181b; color: #eee; }
   .pass { color: #7ddc9a; } .fail { color: #ff8a80; font-weight: 600; }
   pre { white-space: pre-wrap; margin: 2px 0 8px 18px; color: #ccc; }
-  iframe { width: 420px; height: 900px; border: 1px solid #444; background: #fff; }
+  iframe { width: 360px; height: 900px; border: 1px solid #444; background: #fff; }
 </style>
 </head>
 <body>
-<h1>Import Styled Captions: panel start-up and controls</h1>
-<p>Loads the real <code>plugin/index.html</code>, <code>captions-core.js</code> and <code>main.js</code> in a frame that
-behaves like Premiere's plugin engine where it matters: there is no global <code>Option</code> and no
-<code>replaceChildren</code>, <code>require('uxp')</code> and <code>require('premierepro')</code> are pretend versions,
-and nothing runs in demo mode. Serve the repository folder over http and open
+<h1>Import Styled Captions: panel</h1>
+<p>Loads the real <code>plugin/index.html</code>, <code>captions-core.js</code> and <code>main.js</code> in a 360 px wide
+frame that behaves like Premiere's plugin engine where it matters: there is no global <code>Option</code> and no
+<code>replaceChildren</code>, and <code>require('uxp')</code> and <code>require('premierepro')</code> are pretend
+versions with tracks, locks, selections and transactions. These are browser mocks, not Premiere: they check the
+panel's own logic and what it asks of the host. Serve the repository folder over http and open
 <code>/Premiere%20Importer/test/panel.test.html</code>. Results are also in <code>window.TEST_RESULT</code>.</p>
 <div id="summary"></div>
 <ol id="results"></ol>
@@ -27,9 +28,10 @@ const test = (name, fn) => results.push([name, fn]);
 function eq(a, b, what) { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what || 'value'}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); }
 function ok(v, what) { if (!v) throw new Error(what || 'expected true'); }
 const tick = () => new Promise(r => setTimeout(r, 0));
+const wait = ms => new Promise(r => setTimeout(r, ms));
 async function until(cond, what, ms = 3000) {
   const end = Date.now() + ms;
-  while (Date.now() < end) { if (cond()) return; await new Promise(r => setTimeout(r, 10)); }
+  while (Date.now() < end) { if (cond()) return; await wait(10); }
   throw new Error(`timed out waiting for ${what}`);
 }
 
@@ -39,17 +41,20 @@ const FIXTURES = ['01 - PREMIERE CAPTIONS - Sunday Sermon.json', '02 - CAPTIONS 
                   'Sunday Sermon - Captions.srt', 'grouped-timings.json'];
 let PAGE = '';
 const STAMP = Date.now();
+const TPF = 8475667200;   // 29.97 fps
 
-/* The pretend Premiere. Everything the panel calls, recorded; one tick of delay on the async calls,
-   as a real host has, so double clicks really overlap. */
+/* The pretend Premiere. Everything the panel calls, recorded; one tick of delay on the async calls, as a
+   real host has, so double clicks really overlap. Options (the test's config, changeable on window.__test):
+   sequence {name, guid, playhead, tracks: [{clips, locked}]}, noNewTracks (an insert past the last track
+   lands on the last one, as a silent fallback would), failText (no TextLayer), legacyText (JSON text values),
+   failTransactionAt (that caption's transaction returns false), garbleText (the text reads back wrong),
+   returnNothing (insert returns no item), doubleInsert (one insert makes two clips), noClipboard. */
 const MOCK = String.raw`
 (function () {
   'use strict';
-  const T = window.__test = {picker: 0, inserts: 0, transactions: 0, removed: 0, queue: [], sequence: null,
-                             failText: false, noRequire: false, blockStorage: false};
-  const cfg = window.parent.__nextConfig || {};
-  Object.assign(T, cfg);
-  // Premiere's engine has neither of these; main.js must not need them.
+  const T = window.__test = {picker: 0, inserts: 0, transactions: 0, captionTransactions: 0, removed: 0, queue: [],
+                             sequence: null, clipboard: null, _seqs: {}};
+  Object.assign(T, window.parent.__nextConfig || {});
   try { delete window.Option; } catch (e) {}
   if (typeof window.Option !== 'undefined') window.Option = undefined;
   Element.prototype.replaceChildren = undefined;
@@ -57,17 +62,26 @@ const MOCK = String.raw`
     try { Object.defineProperty(window, 'localStorage', {configurable: true, get() { throw new Error('storage is off'); }}); }
     catch (e) { T.storageNotBlocked = true; }
   }
+  Object.defineProperty(navigator, 'clipboard', {configurable: true,
+    value: T.noClipboard ? {} : {writeText: async t => { T.clipboard = t; }}});
   if (T.noRequire) return;
   const later = v => new Promise(r => setTimeout(() => r(v), 1));
-  const TPF = 8475667200;   // 29.97 fps
+  const TPF = ${TPF};
   const time = ticks => ({ticks: String(ticks), ticksNumber: ticks});
-  function makeItem(track, startTicks) {
-    let name = '', endTicks = startTicks + TPF * 30;
-    const text = {setText() {}, isUniformStyling: () => true, getFontName: () => 'Coolvetica-Regular', getFontSize: () => 65};
-    const param = {displayName: 'TextLayer', getStartValue: async () => (T.failText ? null : {value: text}),
-                   createKeyframe: v => ({v}), createSetValueAction: () => ({})};
+  function makeItem(track, startTicks, clipName) {
+    let name = clipName || '', endTicks = startTicks + TPF * 30;
+    const text = {_t: 'Template text', _p: null, setText(s) { this._p = s; }, getText() { return this._t; },
+                  isUniformStyling: () => true, getFontName: () => 'Coolvetica-Regular', getFontSize: () => 65};
+    let legacy = '{"mTextParam":{"mStyleSheet":{"mFontName":"Coolvetica"},"textEditValue":"Template text"},"other":"$1"}';
+    const param = {displayName: 'TextLayer',
+      getStartValue: async () => (T.failText ? null : T.legacyText ? {value: legacy} : {value: text}),
+      createKeyframe: v => ({v}),
+      createSetValueAction: kf => ({run() {
+        if (typeof kf.v === 'string') legacy = T.garbleText ? legacy : kf.v;
+        else text._t = T.garbleText ? 'garbled' : kf.v._p;
+      }})};
     const component = {getDisplayName: async () => 'Graphic Parameters', getParamCount: () => 1, getParam: () => param};
-    const item = {
+    return {
       track,
       getName: async () => name,
       getStartTime: async () => time(startTicks),
@@ -76,47 +90,64 @@ const MOCK = String.raw`
       createSetEndAction: t => ({run() { endTicks = Number(t.ticks); }}),
       createSetNameAction: n => ({run() { name = n; }}),
     };
-    return item;
   }
   function makeSequence(spec) {
-    const video = [[]], audio = [[]];
-    const trackOf = list => ({getTrackItems: async () => list.slice()});
+    const plan = spec.tracks || [{clips: 1}];   // by default, the video on V1
+    const video = plan.map(() => []), audio = [[]];
+    const locked = plan.map(t => !!t.locked);
+    plan.forEach((t, i) => { for (let c = 0; c < (t.clips || 0); c++) video[i].push(makeItem(i, c * TPF * 100, 'clip.mp4')); });
+    const trackOf = (list, i) => ({getTrackItems: async () => list.slice(), isLocked: async () => !!locked[i]});
     let selected = [];
+    const selection = {getTrackItems: async () => selected.slice(), removeItem: x => { selected = selected.filter(s => s !== x); },
+                       addItem: x => { if (!selected.includes(x)) selected.push(x); }};
     const seq = {
-      name: spec.name, guid: 'guid-1',
+      name: spec.name, guid: spec.guid || 'guid-' + spec.name,
       getTimebase: async () => String(TPF),
       getZeroPoint: async () => time(0),
-      getPlayerPosition: async () => time(0),
+      getPlayerPosition: async () => time((spec.playhead || 0) * TPF),
       getEndTime: async () => time(TPF * 1800),
       getFrameSize: async () => ({width: 1080, height: 1350}),
       getVideoTrackCount: async () => video.length,
-      getVideoTrack: async i => trackOf(video[i]),
+      getVideoTrack: async i => trackOf(video[i], i),
       getAudioTrackCount: async () => audio.length,
-      getAudioTrack: async i => trackOf(audio[i]),
-      getSelection: async () => ({getTrackItems: async () => selected.slice(), removeItem: x => { selected = selected.filter(s => s !== x); },
-                                  addItem: x => { selected.push(x); }}),
-      _video: video,
+      getAudioTrack: async i => trackOf(audio[i], -1),
+      getSelection: async () => selection,
+      _video: video, _selected: () => selected, _select: x => selected.push(x),
     };
     seq._editor = {
       insertMogrtFromPath(path, at, trackIndex) {
         T.inserts++;
         T.templates = (T.templates || []).concat(path);
-        while (video.length <= trackIndex) video.push([]);
-        const item = makeItem(trackIndex, Number(at.ticks));
-        video[trackIndex].push(item);
-        return [item];
+        let index = trackIndex;
+        if (index >= video.length) {
+          if (T.noNewTracks) index = video.length - 1;
+          else while (video.length <= index) { video.push([]); locked.push(false); }
+        }
+        if (locked[index]) throw new Error('The track is locked.');
+        const item = makeItem(index, Number(at.ticks));
+        video[index].push(item);
+        if (T.doubleInsert) video[index].push(makeItem(index, Number(at.ticks)));
+        const out = T.returnNothing ? [] : [item];
+        return T.slowInsert ? new Promise(r => setTimeout(() => r(out), T.slowInsert)) : out;
       },
-      createRemoveItemsAction: selection => ({run: async () => {
-        for (const x of await selection.getTrackItems()) { const list = video[x.track]; list.splice(list.indexOf(x), 1); T.removed++; }
+      createRemoveItemsAction: sel => ({run: async () => {
+        for (const x of await sel.getTrackItems()) { const list = video[x.track]; list.splice(list.indexOf(x), 1); T.removed++; }
       }}),
     };
     return seq;
   }
   const project = {
-    getActiveSequence: async () => later(T.sequence ? (T._seq || (T._seq = makeSequence(T.sequence))) : null),
+    name: 'Private Project Name',
+    getActiveSequence: async () => {
+      if (!T.sequence) return later(null);
+      const s = T._seqs[T.sequence.name] || (T._seqs[T.sequence.name] = makeSequence(T.sequence));
+      T._seq = s;
+      return later(s);
+    },
     lockedAccess: fn => fn(),
-    executeTransaction(fn) {
+    executeTransaction(fn, name) {
       T.transactions++;
+      if (name === 'Caption text and length' && ++T.captionTransactions === T.failTransactionAt) return false;
       const actions = [];
       fn({addAction: a => actions.push(a)});
       actions.forEach(a => a.run && a.run());
@@ -141,7 +172,7 @@ const MOCK = String.raw`
           return next ? {name: next.name, read: async () => next.text} : null;   // null: the editor cancelled
         },
         async getPluginFolder() {
-          return {getEntry: async p => ({nativePath: '/plugin/' + p})};
+          return {getEntry: async p => ({nativePath: 'C:\\Users\\someone\\AppData\\plugins\\styled\\' + p, isFile: true})};
         },
       },
     },
@@ -156,11 +187,13 @@ const MOCK = String.raw`
 // A fresh panel for each test: the real page, with the pretend host put in before its scripts.
 async function panel(config = {}) {
   window.__nextConfig = config;
-  // Each test starts from fresh settings unless it is checking that they are remembered.
-  if (!config.keepSettings) localStorage.removeItem('mediaTools.styledCaptions.look');
+  if (!config.keepSettings) {
+    localStorage.removeItem('mediaTools.styledCaptions.look');
+    localStorage.removeItem('mediaTools.styledCaptions.lastImport');
+  }
   const frame = document.getElementById('frame');
-  // Always the files on disk, never a cached copy.
   const html = PAGE.replace('<head>', '<head><base href="../plugin/">')
+                   .replace('href="panel.css"', `href="panel.css?v=${STAMP}"`)
                    .replace('<script src="captions-core.js">', `<script>${MOCK}<\/script><script src="captions-core.js?v=${STAMP}">`)
                    .replace('<script src="main.js">', `<script src="main.js?v=${STAMP}">`);
   await new Promise(resolve => { frame.onload = resolve; frame.srcdoc = html; });
@@ -170,12 +203,13 @@ async function panel(config = {}) {
     hidden: id => /\bis-hidden\b/.test($(id).className),
     text: id => $(id).textContent,
     click: id => $(id).click(),
-    choose: async (file) => {
+    feedbackKind: () => (/\b(done|error)\b/.exec($('feedback').className) || [''])[0],
+    choose: async (file, button = 'choose') => {
       const before = P.T.picker;
       if (file !== undefined) P.T.queue.push(file);
-      P.click('choose');
+      P.click(button);
       await until(() => P.T.picker === before + 1, 'the picker');
-      await new Promise(r => setTimeout(r, 30));
+      await wait(30);
     },
     select: async (id, value) => {
       const s = $(id);
@@ -183,178 +217,409 @@ async function panel(config = {}) {
       s.dispatchEvent(new w.Event('change'));
       await tick(); await tick();
     },
+    check: async (id, on) => {
+      $(id).checked = on;
+      $(id).dispatchEvent(new w.Event('change'));
+      await tick(); await tick();
+    },
+    refresh: async () => { w.dispatchEvent(new w.Event('focus')); await wait(40); },
+    // Click Add and wait for the outcome next to it.
+    add: async () => {
+      P.click('import');
+      await tick(); await tick();
+      await until(() => P.feedbackKind() !== '', 'the result next to Add', 10000);
+      return P.text('feedbackText');
+    },
   };
-  await new Promise(r => setTimeout(r, 30));
+  await wait(40);
   return P;
 }
 const file = name => ({name, text: FIX[name]});
+const SERMON = '01 - PREMIERE CAPTIONS - Sunday Sermon.json';
+const ONE_CUE = {name: '02 - CAPTIONS SRT - One Line.srt', text: '1\n00:00:01,000 --> 00:00:03,000\nGrace and peace "to you" \\ $1 $&\n'};
+const names = list => Promise.all(list.map(i => i.getName()));
 
-test('Starts with no global Option and no replaceChildren: menus filled, no error, not demo', async () => {
+// ---- Start-up and the file ----------------------------------------------------------------------------
+
+test('Starts with no global Option and no replaceChildren; asks for a timeline and a file; not demo', async () => {
   const P = await panel();
   eq(P.w.eval('typeof Option'), 'undefined', 'Option');
   eq(typeof P.d.body.replaceChildren, 'undefined', 'replaceChildren');
-  eq(Array.from(P.$('preset').options).map(o => o.value), ['white', 'gold'], 'styles');
-  eq(P.$('maxWords').options.length, 12, 'word counts');
+  eq(Array.from(P.$('preset').options).map(o => o.value), ['gold', 'white'], 'styles');
   eq(P.$('preset').value, 'gold', 'default style');
-  ok(!/error/.test(P.$('status').className), `status: ${P.text('status')}`);
-  ok(!/Demo sequence|Preview only: in Premiere/.test(P.d.body.textContent), 'no demo text');
+  eq(P.$('placement').value, 'start', 'default placement');
+  ok(P.hidden('startup'), `no start-up error: ${P.text('startup')}`);
+  eq(P.text('timeline'), 'Open a timeline in Premiere', 'header');
+  ok(P.$('import').disabled && P.text('importReason') === 'Choose a caption file first.', `reason beside Add: ${P.text('importReason')}`);
+  ok(!/Demo sequence|Preview only/.test(P.d.body.textContent), 'no demo text');
+  ok(P.hidden('trouble'), 'Troubleshooting starts closed');
+  eq(P.T.inserts, 0, 'nothing inserted by itself');
 });
 
 test('One click on Choose calls the file picker exactly once', async () => {
   const P = await panel();
-  P.T.queue.push(file('01 - PREMIERE CAPTIONS - Sunday Sermon.json'));
+  P.T.queue.push(file(SERMON));
   P.click('choose');
   await until(() => P.T.picker > 0, 'the picker');
-  await new Promise(r => setTimeout(r, 50));
+  await wait(50);
   eq(P.T.picker, 1, 'picker calls');
 });
 
-test('A chosen file shows its name and word timing at once, with no sequence open', async () => {
+test('A chosen file: name, Change, compact count; Add enabled even before a timeline is open', async () => {
   const P = await panel();
-  await P.choose(file('01 - PREMIERE CAPTIONS - Sunday Sermon.json'));
-  ok(!P.hidden('fileInfo'), 'file details shown');
-  ok(P.text('fileName').includes('01 - PREMIERE CAPTIONS - Sunday Sermon.json'), P.text('fileName'));
-  ok(/^Word timings/.test(P.text('timing')), P.text('timing'));
-  ok(P.hidden('cueChoice'), 'no cue choice for word timings');
-  ok(/sequence/i.test(P.text('sequenceText')), `sequence line: ${P.text('sequenceText')}`);
-  ok(P.$('import').disabled, 'Add captions waits for a sequence');
-  ok(/sequence/i.test(P.text('importReason')), `reason: ${P.text('importReason')}`);
-  ok(P.hidden('fileError'), 'no file error');
+  await P.choose(file(SERMON));
+  ok(P.hidden('choose') && !P.hidden('fileRow'), 'the file row replaces the big button');
+  eq(P.text('fileName'), SERMON, 'file name');
+  ok(/· \d+ captions · word timing$/.test(P.text('fileSummary')), P.text('fileSummary'));
+  ok(!P.$('import').disabled, 'a stale “no timeline” does not disable Add');
+  ok(/^Add \d+ captions to timeline$/.test(P.text('import')), P.text('import'));
+  const said = await P.add();
+  eq(P.feedbackKind(), 'error', 'an inline error');
+  ok(/Open a timeline in Premiere/.test(said), said);
+  ok(!P.hidden('copy'), 'Copy details offered');
 });
 
-test('Whole-caption files show their timing and the keep/split choice; legacy and new names both work', async () => {
+test('Whole-caption files: original timing by default, splitting is an explicit option', async () => {
   const P = await panel();
   for (const name of ['02 - CAPTIONS SRT - Sunday Sermon.srt', 'Sunday Sermon - Captions.srt', '01 - PREMIERE CAPTIONS - Sunday Welcome.json']) {
-    await P.choose(file(name));
-    ok(P.text('fileName').includes(name), name);
-    ok(/^Whole-caption timing/.test(P.text('timing')), `${name}: ${P.text('timing')}`);
-    ok(!P.hidden('cueChoice'), `${name}: cue choice shown`);
+    await P.choose(file(name), P.hidden('choose') ? 'change' : 'choose');
+    ok(/caption timing$/.test(P.text('fileSummary')), `${name}: ${P.text('fileSummary')}`);
+    ok(!P.hidden('splitRow') && !P.$('split').checked, `${name}: split offered, off`);
+    ok(!P.hidden('cueNote') && P.hidden('wordsRow'), `${name}: keeps its timing, no words menu`);
   }
+  const kept = Number(P.text('fileSummary').match(/(\d+) captions/)[1]);
+  await P.check('split', true);
+  ok(P.hidden('cueNote') && !P.hidden('wordsRow'), 'splitting shows Words per caption');
+  await P.select('maxWords', '2');
+  ok(Number(P.text('fileSummary').match(/(\d+) captions/)[1]) > kept, 'split gives more captions');
+  ok(/estimated times/.test(P.text('fileNote')), P.text('fileNote'));
   for (const name of ['Sunday Sermon - SEND FOR SHORTS.json', 'grouped-timings.json']) {
-    await P.choose(file(name));
-    ok(/^Word timings/.test(P.text('timing')), `${name}: ${P.text('timing')}`);
+    await P.choose(file(name), 'change');
+    ok(/word timing$/.test(P.text('fileSummary')) && P.hidden('splitRow') && !P.hidden('wordsRow'), `${name}: ${P.text('fileSummary')}`);
   }
 });
 
-test('Cancel keeps the earlier file; choosing again replaces it', async () => {
-  const P = await panel();
-  await P.choose(file('01 - PREMIERE CAPTIONS - Sunday Sermon.json'));
-  await P.choose(null);   // cancelled
-  ok(P.text('fileName').includes('Sunday Sermon.json'), 'still the first file');
-  ok(/Still using/.test(P.text('status')), `status: ${P.text('status')}`);
-  await P.choose(file('02 - CAPTIONS SRT - Sunday Sermon.srt'));
-  ok(P.text('fileName').includes('02 - CAPTIONS SRT'), 'the new file');
-  eq(P.T.picker, 3, 'picker calls');
-});
-
-test('Corrupt JSON is a file error, kept apart from the sequence, and the earlier file stays', async () => {
-  const P = await panel();
-  await P.choose(file('01 - PREMIERE CAPTIONS - Sunday Sermon.json'));
-  await P.choose({name: '01 - PREMIERE CAPTIONS - Broken.json', text: '{"cues": [ not json'});
-  ok(!P.hidden('fileError'), 'file error shown');
-  ok(/Broken\.json/.test(P.text('fileError')) && /Still using/.test(P.text('fileError')), P.text('fileError'));
-  ok(P.text('fileName').includes('Sunday Sermon.json'), 'earlier file kept');
-  ok(!/Broken/.test(P.text('sequenceText')), 'sequence line not about the file');
-  await P.choose(file('02 - CAPTIONS SRT - Sunday Sermon.srt'));
-  ok(P.hidden('fileError'), 'error cleared by a good file');
-});
-
-test('A first file that is corrupt leaves nothing chosen and says why', async () => {
-  const P = await panel();
-  await P.choose({name: 'notes.json', text: '{"something": "else", "cues": []}'});
-  ok(!P.hidden('fileError') && /01 - PREMIERE CAPTIONS/.test(P.text('fileError')), P.text('fileError'));
-  ok(P.hidden('fileInfo'), 'no file details');
-  ok(/Choose a captions file/.test(P.text('importReason')), P.text('importReason'));
-});
-
-test('Update from sequence: says what to open, then names the sequence it found', async () => {
-  const P = await panel();
-  P.click('refresh');
-  await until(() => /error/.test(P.$('status').className), 'the no-sequence message');
-  ok(/Open the sequence/.test(P.text('status')), P.text('status'));
-  P.T.sequence = {name: 'Short 4x5'};
-  P.click('refresh');
-  await until(() => /Found the sequence “Short 4x5”/.test(P.text('status')), 'the found message');
-  ok(/Short 4x5/.test(P.text('sequenceText')), P.text('sequenceText'));
-  ok(P.$('import').disabled && /captions file/.test(P.text('importReason')), 'still needs a file');
-  await P.choose(file('01 - PREMIERE CAPTIONS - Sunday Sermon.json'));
-  ok(!P.$('import').disabled, 'Add captions enabled with a file and a sequence');
-  eq(P.text('importReason'), '', 'no reason shown');
-});
-
-test('White single-word locks one word; Gold restores the editor’s own count', async () => {
+test('White single-word shows “One word at a time”; Gold brings back the editor’s count; remembered', async () => {
   const P = await panel();
   await P.select('maxWords', '6');
   await P.select('preset', 'white');
-  eq([P.$('maxWords').value, P.$('maxWords').disabled], ['1', true], 'white');
+  ok(P.hidden('wordsRow') && !P.hidden('oneWord'), 'white: one word');
   await P.select('preset', 'gold');
-  eq([P.$('maxWords').value, P.$('maxWords').disabled], ['6', false], 'gold');
-  const saved = JSON.parse(P.w.localStorage.getItem('mediaTools.styledCaptions.look'));
-  eq([saved.preset, saved.maxWords], ['gold', 6], 'remembered');
+  ok(!P.hidden('wordsRow') && P.hidden('oneWord'), 'gold: words menu');
+  eq(P.$('maxWords').value, '6', 'gold keeps 6');
   await P.select('preset', 'white');
   const Q = await panel({keepSettings: true});
-  eq([Q.$('preset').value, Q.$('maxWords').value, Q.$('maxWords').disabled], ['white', '1', true], 'white on reopening');
+  eq(Q.$('preset').value, 'white', 'white on reopening');
   await Q.select('preset', 'gold');
-  eq(Q.$('maxWords').value, '6', 'the editor’s count is still there after reopening');
+  eq(Q.$('maxWords').value, '6', 'the count is still there after reopening');
 });
 
-test('Placement radios stay exclusive when clicked', async () => {
+test('The sample shows the first caption in the style and stays readable with long text', async () => {
   const P = await panel();
-  const [start, playhead] = Array.from(P.d.querySelectorAll('input[name="placement"]'));
-  playhead.click(); await tick(); await tick();
-  eq([start.checked, playhead.checked], [false, true]);
-  start.click(); await tick(); await tick();
-  eq([start.checked, playhead.checked], [true, false]);
+  const long = 'This is an extremely long first caption that goes on and on well past what fits in a narrow dock sample';
+  await P.choose({name: '02 - CAPTIONS SRT - Long.srt', text: `1\n00:00:01,000 --> 00:00:05,000\n${long}\n`});
+  const s = P.text('sampleText');
+  ok(s.length <= 48 && s.endsWith('…') && long.startsWith(s.slice(0, -1)), s);
+  const box = P.$('sample').getBoundingClientRect();
+  ok(box.height >= 44 && box.height <= 56, `sample height ${box.height}`);
+  ok(P.$('sampleText').getBoundingClientRect().right <= box.right + 1, 'text inside the sample');
 });
 
-test('A double click on Add captions adds each caption once; Check template waits meanwhile', async () => {
+test('Cancel keeps the file; Change replaces it', async () => {
+  const P = await panel();
+  await P.choose(file(SERMON));
+  await P.choose(null, 'change');
+  eq(P.text('fileName'), SERMON, 'still the first file');
+  await P.choose(file('02 - CAPTIONS SRT - Sunday Sermon.srt'), 'change');
+  eq(P.text('fileName'), '02 - CAPTIONS SRT - Sunday Sermon.srt', 'the new file');
+  eq(P.T.picker, 3, 'picker calls');
+});
+
+test('Corrupt JSON is a file error and the earlier file stays; a good file clears it', async () => {
+  const P = await panel();
+  await P.choose(file(SERMON));
+  await P.choose({name: '01 - PREMIERE CAPTIONS - Broken.json', text: '{"cues": [ not json'}, 'change');
+  ok(!P.hidden('fileError') && /Broken\.json/.test(P.text('fileError')) && /Still using/.test(P.text('fileError')), P.text('fileError'));
+  eq(P.text('fileName'), SERMON, 'earlier file kept');
+  await P.choose(file('02 - CAPTIONS SRT - Sunday Sermon.srt'), 'change');
+  ok(P.hidden('fileError'), 'error cleared');
+});
+
+test('A first file that is corrupt leaves nothing chosen and says why beside Add', async () => {
+  const P = await panel();
+  await P.choose({name: 'notes.json', text: '{"something": "else", "cues": []}'});
+  ok(!P.hidden('fileError'), 'file error shown');
+  ok(!P.hidden('choose') && P.hidden('fileRow'), 'still asking for a file');
+  eq(P.text('importReason'), 'Choose a caption file first.', 'reason');
+});
+
+// ---- The timeline -----------------------------------------------------------------------------------
+
+test('A timeline opened after the panel is picked up by itself, and a switch is followed', async () => {
+  const P = await panel();
+  await P.choose(file(SERMON));
+  eq(P.text('timeline'), 'Open a timeline in Premiere', 'none yet');
+  P.T.sequence = {name: 'Short 4x5'};
+  await P.refresh();
+  eq(P.text('timeline'), 'Timeline · Short 4x5', 'found on focus');
+  P.T.sequence = {name: 'Second short'};
+  await until(() => P.text('timeline') === 'Timeline · Second short', 'the timer to follow the switch', 4000);
+  eq(P.text('fileName'), SERMON, 'file kept');
+  eq(P.$('preset').value, 'gold', 'style kept');
+});
+
+test('If the timeline changed since the header named it, Add names the new one and writes nothing', async () => {
   const P = await panel({sequence: {name: 'Short 4x5'}});
-  await P.select('preset', 'gold');
-  await P.choose(file('01 - PREMIERE CAPTIONS - Sunday Sermon.json'));
-  await until(() => !P.$('import').disabled, 'Add captions enabled');
+  await P.choose(file(SERMON));
+  P.T.sequence = {name: 'The other timeline'};
+  const said = await P.add();
+  ok(/now “The other timeline”/.test(said) && /Click Add again/.test(said), said);
+  eq(P.T.inserts, 0, 'nothing inserted');
+  eq(P.text('timeline'), 'Timeline · The other timeline', 'header updated');
+  const second = await P.add();
+  ok(/^Added \d+ captions on V2\.$/.test(second), second);
+});
+
+// ---- Adding ---------------------------------------------------------------------------------------
+
+test('One cue: added, read back and named; quotes, backslashes and $ kept exactly', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}});
+  await P.choose(ONE_CUE);
+  eq(P.text('import'), 'Add 1 caption to timeline', 'label');
+  eq(await P.add(), 'Added 1 caption on V2.', 'result');
+  const [item] = P.T._seq._video[1];
+  ok(/^Caption 0001 \[mt[0-9a-f]{8}\]$/.test(await item.getName()), 'named');
+  const chain = await item.getComponentChain();
+  const value = await chain.getComponentAtIndex(0).getParam(0).getStartValue();
+  eq(value.value.getText(), 'Grace and peace "to you" \\ $1 $&', 'text');
+  eq(Number((await item.getStartTime()).ticks) / TPF, 30, 'starts at 1 s');
+});
+
+test('One cue on an older Premiere (JSON text): replaced structurally, other fields untouched', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, legacyText: true});
+  await P.choose(ONE_CUE);
+  eq(await P.add(), 'Added 1 caption on V2.', 'result');
+  const [item] = P.T._seq._video[1];
+  const raw = (await (await item.getComponentChain()).getComponentAtIndex(0).getParam(0).getStartValue()).value;
+  const doc = JSON.parse(raw);
+  eq(doc.mTextParam.textEditValue, 'Grace and peace "to you" \\ $1 $&', 'text');
+  eq([doc.other, doc.mTextParam.mStyleSheet.mFontName], ['$1', 'Coolvetica'], 'the rest');
+});
+
+test('Many cues, double-clicked: each caption once; adding again adds nothing', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, slowInsert: 20});
+  await P.choose(file(SERMON));
+  const n = Number(P.text('import').match(/Add (\d+)/)[1]);
   P.click('import'); P.click('import');
-  await tick();
-  ok(P.$('check').disabled, 'Check template disabled while adding');
-  P.click('check');
-  await until(() => /Added \d+ captions/.test(P.text('status')), 'the finished message', 8000);
-  const added = Number(P.text('status').match(/Added (\d+) captions/)[1]);
-  ok(added > 1, 'several captions');
-  eq(P.T.inserts, added, 'inserted once each');
+  await until(() => !P.hidden('stop'), 'Stop while adding');
+  ok(P.$('import').disabled && P.$('choose').disabled && P.$('preset').disabled, 'controls wait while adding');
+  ok(!P.hidden('stop'), 'Stop offered while adding');
+  await until(() => P.feedbackKind() === 'done', 'the result', 10000);
+  eq(P.text('feedbackText'), `Added ${n} captions on V2.`, 'result');
+  eq(P.T.inserts, n, 'inserted once each');
   ok(P.T.templates.every(p => /Gold with black box\.mogrt$/.test(p)), 'gold template');
-  eq(P.text('checkReport'), '', 'Check template did not run');
-  ok(!P.$('check').disabled && !P.$('import').disabled, 'buttons back');
-  // Adding again finds them all and adds nothing.
-  P.click('import');
-  await until(() => /already on V2/.test(P.text('status')), 'the nothing-to-add message', 8000);
-  eq(P.T.inserts, added, 'no doubles');
+  ok(P.hidden('stop') && P.hidden('copy'), 'no Stop or Copy after success');
+  const again = await P.add();
+  eq(again, 'These captions are already on V2. Nothing was added.', 'second time');
+  eq(P.T.inserts, n, 'no doubles');
 });
 
-test('The same word-timed JSON imports again at another words-per-caption, on its own track', async () => {
+test('Another words-per-caption or style goes on its own new track', async () => {
   const P = await panel({sequence: {name: 'Short 4x5'}});
-  await P.select('preset', 'gold');
   await P.select('maxWords', '4');
-  await P.choose(file('01 - PREMIERE CAPTIONS - Sunday Sermon.json'));
-  await until(() => !P.$('import').disabled, 'Add captions enabled');
-  P.click('import');
-  await until(() => /Added \d+ captions.* on V2/.test(P.text('status')), 'the first import', 8000);
-  const four = Number(P.text('status').match(/Added (\d+)/)[1]);
+  await P.choose(file(SERMON));
+  ok(/on V2\.$/.test(await P.add()), 'first on V2');
+  const four = P.T._seq._video[1].length;
   await P.select('maxWords', '2');
-  P.click('import');
-  await until(() => /Added \d+ captions.* on V3/.test(P.text('status')), 'the second import', 8000);
-  const two = Number(P.text('status').match(/Added (\d+)/)[1]);
-  ok(two > four, `2 words per caption gives more captions (${two}) than 4 (${four})`);
-  eq(P.T.inserts, four + two, 'each import inserted its own captions');
-  eq([P.T._seq._video[1].length, P.T._seq._video[2].length], [four, two], 'tracks');
+  ok(/on V3\.$/.test(await P.add()), 'second on V3');
+  ok(P.T._seq._video[2].length > four, 'more captions at 2 words');
   await P.select('preset', 'white');
-  P.click('import');
-  await until(() => /Added \d+ captions in White single-word on V4/.test(P.text('status')), 'the white import', 8000);
-  const one = Number(P.text('status').match(/Added (\d+)/)[1]);
-  ok(one >= two, `one word per caption (${one})`);
+  ok(/on V4\./.test(await P.add()), 'white on V4');
 });
 
-/* Scrolling: the panel is one scroll area inside whatever height Premiere gives it. These run in a
-   browser frame of that height; the real dock, floating panel and trackpad still need Premiere. */
-async function shortPanel(height, config) {
+test('Playhead placement: the start time is shown, and the first caption starts there', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5', playhead: 300}});
+  await P.choose(ONE_CUE);
+  ok(P.hidden('startTime'), 'no start time for Timeline start');
+  await P.select('placement', 'playhead');
+  ok(/00:00:10:00/.test(P.text('startTime')), P.text('startTime'));
+  await P.add();
+  eq(Number((await P.T._seq._video[1][0].getStartTime()).ticks) / TPF, 330, 'playhead + 1 s');
+  const Q = await panel({sequence: {name: 'Short 4x5'}, keepSettings: true});
+  eq(Q.$('placement').value, 'playhead', 'placement remembered');
+});
+
+test('Stop: stops between captions, says how many, and Add carries on with only the rest', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, slowInsert: 20});
+  await P.choose(file(SERMON));
+  const n = Number(P.text('import').match(/Add (\d+)/)[1]);
+  P.click('import');
+  await until(() => P.T.inserts >= 3, 'a few captions');
+  P.click('stop');
+  await until(() => P.feedbackKind() === 'done', 'stopped', 10000);
+  const done = P.T._seq._video[1].length;
+  ok(new RegExp(`^Stopped after adding ${done} captions on V2\\. Click Add to add the remaining ${n - done}\\.$`).test(P.text('feedbackText')), P.text('feedbackText'));
+  eq(P.text('import'), `Add the remaining ${n - done} captions`, 'resume label');
+  const said = await P.add();
+  ok(new RegExp(`^Added ${n - done} captions on V2\\. ${n} in all`).test(said), said);
+  eq(P.T._seq._video[1].length, n, 'all there once');
+  eq(new Set(await names(P.T._seq._video[1])).size, n, 'no doubles');
+});
+
+test('Occupied and locked tracks are never used: an empty unlocked track above the clips, else a new one', async () => {
+  const P = await panel({sequence: {name: 'Edit', tracks: [{clips: 2}, {clips: 0, locked: true}, {clips: 0}]}});
+  await P.choose(ONE_CUE);
+  eq(await P.add(), 'Added 1 caption on V3.', 'empty track above the clips');
+  const Q = await panel({sequence: {name: 'Edit', tracks: [{clips: 1}, {clips: 0}, {clips: 1}]}});
+  await Q.choose(ONE_CUE);
+  eq(await Q.add(), 'Added 1 caption on V4.', 'new track above the highest clip');
+  eq([Q.T._seq._video[0].length, Q.T._seq._video[1].length, Q.T._seq._video[2].length], [1, 0, 1], 'other tracks untouched');
+});
+
+test('If Premiere makes no new track and drops the graphic onto media, it is taken out and the error says what to do', async () => {
+  const P = await panel({sequence: {name: 'Edit', tracks: [{clips: 1}]}, noNewTracks: true});
+  await P.choose(file(SERMON));
+  const said = await P.add();
+  eq(P.feedbackKind(), 'error', 'error');
+  ok(/^Stopped at track on caption 1 of \d+: Premiere didn’t make a new video track V2/.test(said), said);
+  ok(/Nothing was added\./.test(said) && /Add an empty video track above your clips/.test(said), said);
+  eq([P.T.inserts, P.T.removed, P.T._seq._video[0].length], [1, 1, 1], 'inserted once, removed, media alone');
+  ok(!P.hidden('copy'), 'Copy details');
+  ok(/^Add \d+ captions to timeline$/.test(P.text('import')), 'no resume offered');
+});
+
+test('An ambiguous match is never deleted: two unnamed clips and no item returned', async () => {
+  const P = await panel({sequence: {name: 'Edit'}, returnNothing: true, doubleInsert: true});
+  await P.choose(ONE_CUE);
+  const said = await P.add();
+  ok(/^Stopped at track/.test(said) && /nothing was removed|Nothing was added/.test(said), said);
+  eq(P.T.removed, 0, 'nothing deleted on a guess');
+  const R = await panel({sequence: {name: 'Edit'}, returnNothing: true});
+  await R.choose(ONE_CUE);
+  eq(await R.add(), 'Added 1 caption on V2.', 'a single certain match is used');
+});
+
+test('No editable TextLayer: the graphic is removed, nothing left, stage named', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, failText: true});
+  await P.choose(file(SERMON));
+  const said = await P.add();
+  ok(/^Stopped at text on caption 1 of \d+: The template has no editable text \(TextLayer\)\./.test(said), said);
+  eq([P.T.inserts, P.T.removed, P.T._seq._video[1].length], [1, 1, 0], 'inserted, removed, none left');
+});
+
+test('Text that reads back wrong is caught at readback and taken out', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, garbleText: true});
+  await P.choose(ONE_CUE);
+  const said = await P.add();
+  ok(/^Stopped at readback on caption 1 of 1/.test(said), said);
+  eq(P.T._seq._video[1].length, 0, 'none left');
+});
+
+test('Partial failure: honest count, retry adds only the rest, no doubles, selection kept', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, failTransactionAt: 3});
+  await P.choose(file(SERMON));
+  const n = Number(P.text('import').match(/Add (\d+)/)[1]);
+  const said = await P.add();
+  ok(new RegExp(`^Stopped at transaction on caption 3 of ${n}: .*2 captions were added and checked\\.`).test(said), said);
+  eq(P.T._seq._video[1].length, 2, 'the two good ones stay');
+  eq(P.text('import'), `Add the remaining ${n - 2} captions`, 'resume offered');
+  P.T.failTransactionAt = 0;
+  const marker = {track: 0, getName: async () => 'editor pick'};
+  P.T._seq._select(marker);
+  const again = await P.add();
+  ok(new RegExp(`^Added ${n - 2} captions on V2\\. ${n} in all, with the 2 from before\\.`).test(again), again);
+  eq(P.T._seq._video[1].length, n, 'all there');
+  eq(new Set(await names(P.T._seq._video[1])).size, n, 'no doubles');
+  eq(P.T._seq._selected(), [marker], 'the editor’s selection');
+});
+
+test('Removing after a failure keeps the editor’s selection', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, failText: true});
+  await P.choose(ONE_CUE);
+  await P.wait;
+  await P.refresh();
+  const marker = {track: 0, getName: async () => 'editor pick'};
+  P.T._seq._select(marker);
+  await P.add();
+  eq(P.T._seq._selected(), [marker], 'selection put back');
+  eq(P.T.removed, 1, 'only the caption removed');
+});
+
+// ---- Details ------------------------------------------------------------------------------------------
+
+test('Copy details: stage, counts, settings and steps, with no file, timeline or project names and no paths', async () => {
+  const P = await panel({sequence: {name: 'Pastor Smith Private Timeline'}, failTransactionAt: 2});
+  await P.choose({name: '01 - PREMIERE CAPTIONS - Secret Service Title.json', text: FIX[SERMON]});
+  await P.add();
+  P.click('copy');
+  await until(() => P.T.clipboard, 'the clipboard');
+  const t = P.T.clipboard;
+  ok(/^Import Styled Captions 1\.0\.3 · Premiere Pro 27\.0\.0/.test(t), t.split('\n')[0]);
+  ok(/Result: Failed at transaction on caption 2 of \d+ \(frames \d+–\d+\)\. Added and verified: 1\./.test(t), t);
+  ok(/Settings: Gold with black box, 4 words, word timing, start at timeline start/.test(t), 'settings');
+  ok(/Target: V2 \(new track\)/.test(t) && /Steps:\n  ok sequence/.test(t) && /FAIL transaction \(caption 2\)/.test(t), t);
+  ok(!/Secret Service|Pastor Smith|Private Project|someone|AppData|plugins/.test(t), 'names and paths removed:\n' + t);
+  ok(!/Grace|God|Jesus|church/i.test(t), 'no transcript text');
+  ok(t.length <= 8000, 'bounded');
+});
+
+test('The last report survives closing the panel and opens first in Troubleshooting', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, failText: true});
+  await P.choose(ONE_CUE);
+  await P.add();
+  const Q = await panel({sequence: {name: 'Short 4x5'}, keepSettings: true});
+  P.d = null;
+  Q.click('troubleToggle');
+  await tick(); await tick();
+  ok(!Q.hidden('trouble') && Q.$('troubleToggle').getAttribute('aria-expanded') === 'true', 'opened');
+  ok(/Failed at text on caption 1 of 1/.test(Q.text('lastReport')), Q.text('lastReport'));
+  Q.click('copyLast');
+  await until(() => Q.T.clipboard, 'copied');
+  ok(/Failed at text/.test(Q.T.clipboard), 'copied from the stored report');
+});
+
+test('Without a clipboard, Copy details opens the report to select by hand', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, failText: true, noClipboard: true});
+  await P.choose(ONE_CUE);
+  await P.add();
+  P.click('copy');
+  await until(() => !P.hidden('copyNote'), 'the note');
+  ok(!P.hidden('trouble') && /Failed at text/.test(P.text('lastReport')), 'report shown');
+});
+
+test('Insert test graphics: never automatic, asks first naming the timeline, Cancel does nothing', async () => {
+  const P = await panel({sequence: {name: 'Spare timeline'}});
+  P.click('troubleToggle');
+  await tick();
+  P.click('testInsert');
+  await until(() => !P.hidden('testConfirm'), 'the confirm step');
+  ok(/“Spare timeline”/.test(P.text('testConfirmText')), P.text('testConfirmText'));
+  P.click('testCancel');
+  await tick(); await wait(30);
+  ok(P.hidden('testConfirm'), 'closed');
+  eq(P.T.inserts, 0, 'nothing inserted');
+  P.click('testInsert');
+  await until(() => !P.hidden('testConfirm'), 'the confirm step again');
+  P.click('testGo');
+  await until(() => /Other clips moved: no ✓/.test(P.text('checkReport')), 'the report', 8000);
+  eq(P.T.inserts, 2, 'one per style');
+  ok(!/FAILED/.test(P.text('checkReport')), P.text('checkReport'));
+  ok(/Frames: asked \d+–\d+, got \d+–\d+ ✓/.test(P.text('checkReport')), 'frames checked');
+});
+
+test('Insert test graphics on JSON text (older Premiere): quotes, backslash and $ read back exactly', async () => {
+  const P = await panel({sequence: {name: 'Spare'}, legacyText: true});
+  P.click('troubleToggle');
+  P.click('testInsert');
+  await until(() => !P.hidden('testConfirm'), 'confirm');
+  P.click('testGo');
+  await until(() => /Other clips moved/.test(P.text('checkReport')), 'the report', 8000);
+  ok(!/FAILED/.test(P.text('checkReport')), P.text('checkReport'));
+});
+
+// ---- Layout in a narrow dock ------------------------------------------------------------------------
+
+async function sizedPanel(height, config) {
   document.getElementById('frame').style.height = height + 'px';
   const P = await panel(config);
   P.main = P.d.querySelector('main');
@@ -366,90 +631,89 @@ async function shortPanel(height, config) {
 }
 const fullHeight = () => { document.getElementById('frame').style.height = ''; };
 
-test('In a short dock the panel scrolls inside itself and reaches Add captions and Check template', async () => {
+test('At 360×520: one column, exact spacing, and Add is on screen or one short scroll away', async () => {
   try {
-    const P = await shortPanel(360, {sequence: {name: 'Short 4x5'}});
-    await P.choose(file('01 - PREMIERE CAPTIONS - Sunday Sermon.json'));
+    const P = await sizedPanel(520, {sequence: {name: 'Short 4x5'}});
+    await P.choose(file(SERMON));
+    const cs = el => P.w.getComputedStyle(el);
+    eq(cs(P.main).paddingLeft, '16px', 'outer padding');
+    eq([cs(P.d.querySelector('h1')).fontSize, cs(P.d.querySelector('h1')).fontWeight], ['18px', '600'], 'title');
+    eq(cs(P.d.querySelector('h2')).fontSize, '14px', 'group heading');
+    eq(cs(P.d.querySelector('.group')).marginBottom, '16px', 'group gap');
+    eq(Math.round(P.$('import').getBoundingClientRect().height), 40, 'Add height');
+    const scrollbar = P.main.offsetWidth - P.main.clientWidth;
+    eq(Math.round(P.$('import').getBoundingClientRect().width), 360 - 32 - scrollbar, 'Add full width');
+    const choose = await panel();
+    eq(Math.round(choose.$('choose').getBoundingClientRect().height), 36, 'Choose height');
     const page = P.d.scrollingElement;
     ok(page.scrollHeight <= page.clientHeight + 1, 'the page itself doesn’t scroll');
-    ok(P.main.scrollHeight > P.main.clientHeight, 'the content is taller than the panel');
-    ok(Math.abs(P.main.clientHeight - 360) <= 2, `the scroll area fills the panel (${P.main.clientHeight})`);
-    ok(!P.inView('check'), 'Check template starts below the fold');
-    P.main.scrollTop = P.main.scrollHeight;   // the wheel or trackpad, to the end
+    const below = P.$('import').getBoundingClientRect().bottom - P.main.getBoundingClientRect().bottom;
+    ok(below <= 120, `Add is ${Math.round(below)} px below the fold`);
+    ok(P.main.scrollWidth <= P.main.clientWidth + 1, 'no sideways scrolling');
+    P.$('import').focus();
     await tick();
-    ok(P.inView('check') && P.inView('import'), 'both buttons reachable by scrolling');
-    P.main.scrollTop = 0;
-    P.$('import').focus();                    // the keyboard: focus brings it into view
+    ok(P.inView('import'), 'focus brings Add into view');
+    P.main.scrollTop = P.main.scrollHeight;
     await tick();
-    ok(P.inView('import'), 'focus scrolls Add captions into view');
+    ok(P.inView('troubleToggle'), 'Troubleshooting reachable');
   } finally { fullHeight(); }
 });
 
-test('Long diagnostics, a warning and long names: still all reachable, nothing widens the panel', async () => {
+test('Keyboard order follows the page: file, style, placement, Add, Troubleshooting', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}});
+  await P.choose(file(SERMON));
+  const order = Array.from(P.d.querySelectorAll('button, select, input'))
+    .filter(el => !/\bis-hidden\b/.test(el.className) && el.offsetParent !== null).map(el => el.id);
+  eq(order, ['change', 'preset', 'maxWords', 'placement', 'import', 'troubleToggle'], 'tab order');
+});
+
+test('Long names, a long report and a warning: nothing widens the panel, a refresh doesn’t jump', async () => {
   try {
-    const P = await shortPanel(420, {sequence: {name: 'A sequence with a very long name that goes on and on and on'}});
+    const P = await sizedPanel(420, {sequence: {name: 'A timeline with a very long name that goes on and on and on and on'}, failText: true});
     await P.choose({name: '01 - PREMIERE CAPTIONS - ' + 'A really long service title '.repeat(6) + '.json',
                     text: FIX['01 - PREMIERE CAPTIONS - Sunday Welcome.json']});
-    ok(!P.hidden('warning') || !P.hidden('cueChoice'), 'extra sections showing');
-    P.click('check');
-    await until(() => /Other clips moved/.test(P.text('checkReport')), 'the template report', 8000);
-    ok(P.text('checkReport').split('\n').length > 15, 'a long report');
+    await P.check('split', false);
+    await P.add();
+    P.click('troubleToggle');
+    await tick();
     ok(P.main.scrollWidth <= P.main.clientWidth + 1, `no sideways scrolling (${P.main.scrollWidth} > ${P.main.clientWidth})`);
-    P.main.scrollTop = P.main.scrollHeight;
+    P.main.scrollTop = 200;
     await tick();
-    ok(P.inView('checkReport') || P.main.scrollTop + P.main.clientHeight >= P.main.scrollHeight - 1, 'the report’s end is reachable');
-    // A refresh doesn't jump: what's on screen stays where it was (the panel never scrolls by itself).
-    const where = () => Math.round(P.$('check').getBoundingClientRect().top - P.main.getBoundingClientRect().top);
+    const where = () => Math.round(P.$('import').getBoundingClientRect().top - P.main.getBoundingClientRect().top);
     const before = where();
-    P.click('refresh');
-    await until(() => /Found the sequence/.test(P.text('status')), 'the refresh');
-    await tick();
-    ok(Math.abs(where() - before) <= 20, `Check template moved from ${before} to ${where()} px`);
+    await P.refresh();
+    ok(Math.abs(where() - before) <= 20, `Add moved from ${before} to ${where()} px`);
   } finally { fullHeight(); }
 });
 
 test('Resizing the panel: the scroll area follows the new height', async () => {
   try {
-    const P = await shortPanel(700);
+    const P = await sizedPanel(700);
     ok(Math.abs(P.main.clientHeight - 700) <= 2, `700: ${P.main.clientHeight}`);
     document.getElementById('frame').style.height = '380px';
-    await new Promise(r => setTimeout(r, 50));
+    await wait(50);
     ok(Math.abs(P.main.clientHeight - 380) <= 2, `380: ${P.main.clientHeight}`);
-    P.main.scrollTop = P.main.scrollHeight;
-    await tick();
-    ok(P.inView('check'), 'Check template reachable after shrinking');
   } finally { fullHeight(); }
 });
 
-test('A template with no editable TextLayer: the inserted graphic is removed again', async () => {
-  const P = await panel({sequence: {name: 'Short 4x5'}, failText: true});
-  await P.choose(file('01 - PREMIERE CAPTIONS - Sunday Sermon.json'));
-  await until(() => !P.$('import').disabled, 'Add captions enabled');
-  P.click('import');
-  await until(() => /error/.test(P.$('status').className), 'the error', 8000);
-  ok(/TextLayer/.test(P.text('status')), P.text('status'));
-  await until(() => P.T.removed === 1, 'the removal');
-  eq([P.T.inserts, P.T.removed, P.T._seq._video[1].length], [1, 1, 0], 'inserted, removed, none left');
-});
+// ---- Start-up problems --------------------------------------------------------------------------------
 
 test('With saved settings unreadable, the panel still starts', async () => {
   const P = await panel({blockStorage: true});
   ok(!P.T.storageNotBlocked, 'this browser let the test block storage');
-  let threw = false;
-  try { P.w.localStorage; } catch (e) { threw = true; }
-  ok(threw, 'storage really is unreadable in the frame');
   eq(P.$('preset').options.length, 2, 'styles');
-  ok(!/error/.test(P.$('status').className), `status: ${P.text('status')}`);
+  ok(P.hidden('startup'), P.text('startup'));
   await P.select('preset', 'white');
-  eq(P.$('maxWords').value, '1');
+  ok(!P.hidden('oneWord'), 'white works');
 });
 
 test('Without Premiere’s modules: a visible error, and the buttons still answer', async () => {
   const P = await panel({noRequire: true});
-  ok(/error/.test(P.$('status').className) && /couldn’t reach Premiere/.test(P.text('status')), P.text('status'));
-  ok(!/Demo sequence|Preview only: in Premiere/.test(P.d.body.textContent), 'did not fall back to demo');
+  ok(!P.hidden('startup') && /couldn’t reach Premiere/.test(P.text('startup')), P.text('startup'));
+  ok(!/Demo sequence|Preview only/.test(P.d.body.textContent), 'did not fall back to demo');
+  P.$('startup').textContent = '';
   P.click('choose');
-  await until(() => /only works inside Premiere/.test(P.text('status')), 'the button’s answer');
+  await until(() => /only works inside Premiere/.test(P.text('startup')), 'the button’s answer');
 });
 
 (async function run() {

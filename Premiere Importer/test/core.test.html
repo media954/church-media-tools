@@ -251,6 +251,42 @@ test('Presets: the exported templates, their 4:5 design and the TextLayer contro
   ok(C.importId('x', {preset: 'white'}) !== C.importId('x', {preset: 'gold'}), 'the style is part of the import id');
 });
 
+test('Older templates: the text is replaced structurally; quotes, backslashes and $ patterns kept exactly', () => {
+  const value = JSON.stringify({mTextParam: {mStyleSheet: {mFontName: 'Coolvetica'}, textEditValue: 'Old'}, other: '$1'});
+  for (const text of ['He said "go"', 'back\\slash', 'cost $1 and $& and $$', 'line\nbreak', '']) {
+    const out = JSON.parse(C.setLegacyText(value, text));
+    eq(out.mTextParam.textEditValue, text, JSON.stringify(text));
+    eq([out.other, out.mTextParam.mStyleSheet.mFontName], ['$1', 'Coolvetica'], 'the rest untouched');
+    eq(C.readTemplateText(C.setLegacyText(value, text)), text, 'reads back');
+  }
+  // Not valid JSON: the one field is still set, with $ kept.
+  const broken = '{"textEditValue":"Old", trailing';
+  eq(C.setLegacyText(broken, 'a $& b'), '{"textEditValue":"a $& b", trailing');
+  throws(() => C.setLegacyText('{"x":1}', 'a'), /no textEditValue/);
+});
+
+test('Reading text back: MogrtText, JSON, or null when it can’t be read', () => {
+  eq(C.readTemplateText({value: {getText: () => 'Hi'}}), 'Hi');
+  eq(C.readTemplateText('{"a":{"textEditValue":"Yo"}}'), 'Yo');
+  eq([C.readTemplateText(null), C.readTemplateText('not json'), C.readTemplateText({value: 3})], [null, null, null]);
+});
+
+test('Errors of every shape become a message and a code', () => {
+  eq(C.errorInfo(new Error('boom')), {message: 'boom'});
+  eq(C.errorInfo('plain'), {message: 'plain'});
+  eq(C.errorInfo(null), {message: 'Unknown error (nothing was reported).'});
+  eq(C.errorInfo({code: 12, message: 'host'}), {message: 'host', code: '12'});
+  eq(C.errorInfo({number: -5}), {message: '{"number":-5}', code: '-5'});
+  const e = new TypeError('bad'); eq(C.errorInfo(e), {message: 'bad', code: 'TypeError'});
+});
+
+test('Details to share: names and paths are taken out', () => {
+  const t = C.scrub('File Sunday Sermon.json in C:\\Users\\pat\\Desktop\\x.json and /Users/pat/Movies/a b; seq Main Edit; v 1.0.3 at 29.970 fps',
+                    ['Sunday Sermon.json', 'Main Edit', 'ab']);
+  ok(!/Sunday|Main Edit|\bpat\b|Users/.test(t), t);
+  ok(/<name>/.test(t) && /<path>/.test(t) && /1\.0\.3/.test(t) && /29\.970 fps/.test(t), t);
+});
+
 (async () => {
   await load();
   let failed = 0;

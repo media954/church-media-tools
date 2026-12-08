@@ -54,9 +54,9 @@ to the captions the way the glow is added.
 
 ## Install
 
-1. Download [`Import Styled Captions 1.0.2.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.2.ccx)
+1. Download [`Import Styled Captions 1.0.3.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.3.ccx)
    (it's kept in the repository at `Premiere Importer/release/`). From a terminal on the Mac:
-   `curl -L -o "$HOME/Downloads/Import Styled Captions 1.0.2.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.2.ccx"`
+   `curl -L -o "$HOME/Downloads/Import Styled Captions 1.0.3.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.3.ccx"`
 2. Quit Premiere, then double-click the `.ccx` file. Creative Cloud installs it (it may say the plugin isn't from the
    Adobe marketplace; that's expected for a plugin made for this church).
 3. Open Premiere. The panel is under **Window › UXP Plugins › Import Styled Captions** (in some versions the menu is
@@ -67,63 +67,86 @@ inside the unzipped `.ccx` (it's a zip file), then **Load**.
 
 ## Use
 
-1. Open the sequence the captions are for (a 1080 × 1350 short is what the styles were designed for; another shape
-   works, and the panel reminds you to check size and position).
-2. In the panel, **Choose captions file…**. It shows the file, its timing, the first caption and where it will go.
-3. Choose the **Style**, and for Gold with black box the **Words per caption**. The preview gives an idea of the look;
-   Premiere shows the real one. The plugin remembers your choices.
-4. Choose where file time 0 goes: **the sequence start** (for a recording that starts at the start of the sequence)
-   or **Start at playhead**. If the captions run past the end of the sequence, the panel says so first.
-5. **Add captions**. They go on a new video track above everything else; nothing else in the sequence changes. The
-   panel says how many it added and on which track.
+The panel is one column, made for a narrow dock. Top to bottom:
+
+- **Styled captions**, with the timeline it will write to underneath (**Timeline · name**), or **Open a timeline in
+  Premiere**. It follows the timeline by itself: when the panel opens or gets focus, and every two seconds while idle.
+- **Caption file**: **Choose caption file…**. Once chosen, the file name with **Change**, and a short count such as
+  *Premiere Captions · 21 captions · word timing*.
+- **Style**: *Gold with black box* or *White single-word*, with a small sample of the first caption. Gold with word
+  timings shows **Words per caption**; White shows *One word at a time*.
+- **Start at**: *Timeline start* (the default) or *Playhead*. With Playhead the panel shows the time it will start at.
+- **Add N captions to timeline**. Progress, the result (for example *Added 21 captions on V3.*) and any error appear
+  right under it. While adding, **Stop** stops after the current caption.
+
+Open the timeline the captions are for (a 1080 × 1350 short is what the styles were designed for; another shape
+works, and the panel reminds you to check size and position), choose the file, then click Add. If the timeline
+changed since the panel named it, Add writes nothing, shows the new name, and asks you to click again. The plugin
+remembers the style, words and placement.
+
+**Which track.** Captions go on the first empty, unlocked video track above all your clips, or on a new track at the
+top if there is none. They never go on a track with clips. After the first caption the plugin checks that the track
+gained exactly that graphic and that no other clip moved; if Premiere didn't make the new track or put the graphic
+somewhere else, it takes the graphic out again, stops, and says: add an empty video track above your clips
+(**Sequence › Add Tracks…**), then click Add again.
+
+**Every caption is checked.** After each caption's text, length and name are set (in one step), the plugin reads back
+its start, end, name and text from the timeline. A caption only counts as added once that matches. If anything fails
+after the graphic is inserted, that graphic is removed again (checking Premiere really removed it, and leaving your
+selection as it was); a graphic is only removed when the plugin knows for certain which one it made.
 
 Each caption is a separate graphic: double-click it in the Program Monitor to fix a word, or drag its ends.
 
-The panel scrolls inside itself (wheel, trackpad, or Tab to move between controls), so in a short dock the
-lower settings, **Add captions** and **Check template** are still reachable.
+The panel scrolls inside itself (wheel, trackpad, or Tab to move between controls). At the panel's smallest size
+(360 × 520) everything up to Add is on screen once a file is chosen, or one short scroll away.
 
 ### Files with no word times
 
-An SRT, or a transcript from YouTube subtitles, only has times for whole captions. Choose:
-
-- **Keep original timing**: one graphic per caption, exactly as the file times it. Captions with more words than the
-  limit are counted in the panel (with White single-word, that's almost all of them).
-- **Split approximately**: long captions are cut into pieces of at most the limit, inside the caption's own time,
-  each piece getting time in proportion to its letters. These times are estimates; check them by ear.
+An SRT, or a transcript from YouTube subtitles, only has times for whole captions. By default each caption keeps its
+original time, as the file has it. Tick **Split long captions (times are estimated)** to cut long captions into
+pieces of at most the words per caption, inside the caption's own time, each piece getting time in proportion to its
+letters. These times are estimates; check them by ear.
 
 ### If it stops part way
 
-Click **Add captions** again with the same file and settings. Every caption carries a short code in its name (for
+The message under Add says at which stage it stopped (preflight, sequence, track, template, insert, text,
+transaction, readback or cleanup), on which caption, how many were added and checked, and what to do. When carrying
+on is safe, the button becomes **Add the remaining N captions**. Every caption carries a short code in its name (for
 example `Caption 0012 [mt1a2b3c4d]`), so the plugin finds the ones already made and adds only the rest, on the same
 track. It never doubles a caption.
 
 Before adding anything, the plugin checks the whole file: times, lengths, overlaps and text. A file it can't use
-stops with a message and the sequence isn't touched. After the first caption it checks that no other clip moved and
-that the template's text could be set; if not, it removes that caption and stops.
+stops with a message and the timeline isn't touched.
+
+## Troubleshooting
+
+At the bottom of the panel, closed until you open it:
+
+- **Last import**: the report of the last Add (kept after closing the panel): plugin and Premiere version, the result
+  and the first failed stage, the error and its code, the settings, the timeline's size, frame rate and tracks, the
+  track used, and each step. **Copy details** (also under Add after a failure) copies it to share. It contains no
+  caption text, no file, timeline or project names, and no file paths. If copying isn't available, the report opens
+  to select and copy by hand.
+- **Insert test graphics…**: the prototype check from the issue. It never runs by itself: it first names the
+  timeline and asks you to confirm. Use a spare timeline. It adds one sample graphic per style at the playhead on an
+  empty or new track, asking for an exact length of two seconds, with text that includes quotes, a backslash and `$`
+  signs, and reports the template found, the frames asked for and given, the text control (`TextLayer` expected),
+  the font against the design, whether the glow came with the white template, the template's parameters, and whether
+  any other clip moved.
+
+  Then by hand: compare both with the designs (fonts resolved, gold and box, white with glow), add the glow to the
+  white one if needed, edit one caption's text, save, close and reopen the project, and check they are still editable
+  and the glow is still there. Delete the test graphics and note the result in the issue.
 
 ## Packaging (after changing the plugin or a template)
 
 1. Copy the two exported templates into `Premiere Importer/plugin/templates/`, named exactly
    `White single-word.mogrt` and `Gold with black box.mogrt`.
-2. Run `python3 "Premiere Importer/build.py"`. It makes `Premiere Importer/dist/Import Styled Captions 1.0.2.ccx`, and
+2. Run `python3 "Premiere Importer/build.py"`. It makes `Premiere Importer/dist/Import Styled Captions 1.0.3.ccx`, and
    refuses if a template is missing.
 3. Raise `version` in `Premiere Importer/plugin/manifest.json` first, so Premiere sees an update, and copy the new
    `.ccx` into `Premiere Importer/release/` (replacing the old one) so the download link above serves it. It can also be
    attached to a GitHub release.
-
-## Check template (the prototype from the issue)
-
-Before using the plugin on a real project, and after a Premiere update, open the panel, scroll to **Check the
-templates** and click **Check template** with a 1080 × 1350 sequence open. It:
-
-- records the Premiere version and the sequence's size, frame rate and start timecode;
-- adds one test caption per style at the playhead on a new track, asking for an exact length of two seconds;
-- reports the frames asked for and given, the text control it found (`TextLayer` expected), the font Premiere
-  reports against the design, whether the glow came with the white template, and whether any other clip moved.
-
-Then by hand: compare both with the designs (fonts resolved, gold and box, white with glow), add the glow to the white
-one if needed, edit one caption's text, save, close and reopen the project, and check they are still editable and
-the glow is still there. Delete the test captions and note the result in the issue.
 
 ## Checked so far
 
@@ -137,18 +160,31 @@ On Windows, without Premiere (there's no Premiere on the development PC):
 - `Premiere Importer/test/core.test.html`: checks of reading, grouping, frames, the two styles and retries, on files
   made by Media Tools' own exporters (`make_fixtures.py`). Serve the repository folder over http and open the page to
   run them.
-- `Premiere Importer/test/panel.test.html`: the real panel started the way Premiere's plugin engine starts it (no
-  `Option`, no `replaceChildren`, pretend `premierepro` and `uxp` modules, no demo mode). It checks that the menus fill,
-  one click opens the file picker once, a file shows its name and timing with no sequence open, cancel and corrupt
-  files keep the earlier choice, Update from sequence says what it found, the style lock and restore, a double click
-  adds each caption once, a template without `TextLayer` has its graphic removed again, and the panel still starts
-  with saved settings unreadable or without Premiere's modules. Run against the 1.0.0 panel, 13 of its 14 checks fail.
-  Since 1.0.2 it also checks scrolling in frames 360 to 700 px high (the buttons and a long Check template report are
-  reachable, the page itself never scrolls, nothing widens the panel, a refresh doesn't move what's on screen, and a
-  resize keeps the scroll area at the panel's height) and that one word-timed file can be added at 4 words, again at
-  2 and again in White single-word, each on its own track.
+  Since 1.0.3 it also checks writing older (JSON) template text structurally, with quotes, backslashes and `$`
+  patterns kept exactly; reading text back; turning any thrown value into a message and code; and taking names and
+  paths out of shared details. 36 checks.
+- `Premiere Importer/test/panel.test.html`: the real panel in a 360 px frame, started the way Premiere's plugin
+  engine starts it (no `Option`, no `replaceChildren`, no demo mode), with a pretend `premierepro` and `uxp` that
+  have tracks with clips, locked tracks, a selection, transactions and a clipboard. These are browser mocks, not
+  Premiere. 35 checks, including: one cue, then many (double-clicked: each once; again: nothing added); a timeline
+  opened after the panel, and a switch, followed by themselves; a changed timeline making Add stop and name it;
+  Playhead placement with its start time; Stop and carrying on; occupied and locked tracks never used; a host that
+  doesn't make the new track and drops the graphic onto media (taken out, the track error, nothing left); an
+  ambiguous match never deleted; no `TextLayer`; text that reads back wrong; a failed transaction on caption 3 with
+  an honest count and a retry that adds only the rest with no doubles and the editor's selection kept; Copy details
+  without names, paths or caption text; the report surviving the panel closing; no clipboard; Insert test graphics
+  asking first and never running by itself; and the 360 × 520 layout (spacing, sizes, Add within one short scroll,
+  keyboard order, no sideways scrolling, a refresh not moving what's on screen).
 - The panel in a browser with `?demo` on a pretend 1080 × 1350 sequence, for the look.
 
-**Not yet checked in Premiere**: inserting the templates, writing `TextLayer`, trimming, the glow, the fonts,
-the "nothing else moved" check, retrying, saving and reopening, installing the `.ccx`, and scrolling in the real dock
-and floating panel with a mouse wheel, a trackpad and the keyboard.
+**Not yet checked in Premiere** (no Premiere on the development PC, on Windows or Mac): installing the `.ccx`;
+inserting the templates and whether `insertMogrtFromPath` makes the new track (the plugin now checks and says so if
+not); writing and reading back `TextLayer`; trimming; locked-track detection (`isLocked` is used when Premiere offers
+it); restoring the selection after a removal; the automatic timeline refresh; Copy details (clipboard permission);
+the glow and fonts; saving and reopening; and the real dock at 360 × 520 with a mouse wheel, a trackpad and the
+keyboard.
+
+On the Mac, to check 1.0.3: install it; with a spare timeline, run **Insert test graphics…** and keep its report;
+add one cue, then a full file; open another timeline with the panel open and watch the header follow; try Playhead;
+click Stop part way and carry on; lock the top empty track and add; resize the dock to its smallest; save, close and
+reopen the project. After any failure, use **Copy details** and paste the report in the issue.

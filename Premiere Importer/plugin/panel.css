@@ -1,44 +1,63 @@
-/* Media Tools' own colours (Media Downloader/assets/interface.css defaults). Only colours differ from
-   the first version; sizes and layout are unchanged. */
-/* One scroll area: main is pinned to the panel's own edges (whatever size Premiere gives the dock or the
-   floating window) and scrolls vertically inside them. The page itself never scrolls, so nothing jumps
-   when sections appear or disappear. */
+/* Media Tools' colours. One scroll area: main is pinned to the panel's own edges (whatever size Premiere
+   gives the dock or the floating window) and scrolls inside them; the page itself never scrolls, so
+   nothing jumps when sections appear or disappear. Laid out as one column for a narrow dock. */
 html, body { height: 100%; margin: 0; overflow: hidden; }
 body { color: #eeeef1; background: #171719; font: 13px/1.4 system-ui, sans-serif; }
 main { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow-x: hidden; overflow-y: auto;
-       box-sizing: border-box; padding: 12px 14px 18px; background: #1c1c1f; }
-/* Long file names, statuses and reports wrap instead of widening the panel. */
-p, .fact, .warning, .status, pre { overflow-wrap: break-word; word-wrap: break-word; word-break: break-word; }
-h1 { font-size: 16px; font-weight: 700; margin: 0 0 12px; color: #eeeef1; }
-section { margin-bottom: 14px; }
-.is-hidden { display: none; }
-.hint { color: #a5a5ae; font-size: 12px; margin: 4px 0 0; }
-.label { font-weight: 600; margin: 0 0 4px; color: #eeeef1; }
-.row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-.row select { width: 140px; }
-.choice { display: flex; align-items: center; margin: 4px 0; }
-.choice input { margin-right: 6px; }
-.choice .hint { margin: 0 0 0 5px; }
-.facts { margin: 10px 0 0; padding: 8px 10px; background: #222225; border: 1px solid #38383f; border-radius: 4px; }
-.fact-label { color: #a5a5ae; font-size: 11px; margin-top: 6px; }
-.fact-label:first-child { margin-top: 0; }
-.fact { margin: 0; }
+       box-sizing: border-box; padding: 16px; background: #1c1c1f; }
+p, .file-name, .warning, pre, .feedback { overflow-wrap: break-word; word-wrap: break-word; word-break: break-word; }
+p { margin: 0; }
+/* Doubled so it outranks every display rule below (flex rows, block buttons). */
+.is-hidden.is-hidden { display: none; }
 
-button { margin-right: 8px; color: #eeeef1; background: #29292e; border: 1px solid #38383f; border-radius: 4px; padding: 4px 10px; }
+.head { margin-bottom: 16px; }
+h1 { font-size: 18px; font-weight: 600; margin: 0; color: #eeeef1; }
+.timeline { font-size: 12.5px; color: #a5a5ae; margin-top: 2px; }
+.timeline.missing { color: #ef8a7d; }
+
+.group { margin-bottom: 16px; }
+h2 { font-size: 14px; font-weight: 600; margin: 0 0 6px; color: #eeeef1; }
+h2 label { font: inherit; }
+.label { font-weight: 600; margin: 10px 0 6px; }
+.hint { color: #a5a5ae; font-size: 12px; margin-top: 6px; }
+.error-text { color: #ef8a7d; font-size: 12.5px; margin-top: 6px; }
+
+button { color: #eeeef1; background: #29292e; border: 1px solid #38383f; border-radius: 4px; padding: 4px 10px; font-size: 13px; }
 button:hover { background: #323238; }
+button:focus, select:focus, input:focus { outline: 2px solid #aebcf7; outline-offset: 1px; }
 button.primary { font-weight: 600; color: #171719; background: #aebcf7; border-color: #aebcf7; }
 button.primary:hover { background: #c3cdf9; }
-button:focus { outline: 2px solid #aebcf7; outline-offset: 1px; }
 button:disabled, button.primary:disabled { color: #6d6d76; background: #222225; border-color: #38383f; }
-select { color: #eeeef1; background: #29292e; border: 1px solid #38383f; }
-select:focus { outline: 2px solid #aebcf7; }
+button.quiet { background: transparent; border-color: transparent; color: #aebcf7; padding: 2px 4px; }
+button.quiet:hover { background: #29292e; }
+button.wide, select.wide { display: block; width: 100%; box-sizing: border-box; }
+button.tall { height: 36px; }
+.action button.tall { height: 40px; }
+select { color: #eeeef1; background: #29292e; border: 1px solid #38383f; border-radius: 4px; height: 28px; }
 select:disabled { color: #6d6d76; }
 
-#preview { position: relative; width: 100%; height: 180px; background: #222225; border: 1px solid #38383f; overflow: hidden; }
-#previewText { position: absolute; left: 7%; right: 7%; top: 80%; text-align: center; font-weight: 700; font-family: Arial, sans-serif; line-height: 1.2; }
-#previewText span { padding: 2px 6px; }
-.warning { color: #eeeef1; background: #30364c; border-left: 3px solid #aebcf7; padding: 6px 8px; }
-.status { min-height: 18px; margin: 0 0 10px; }
-.status.error, .error-text { color: #ef8a7d; }
-.status.done { color: #aebcf7; }
-pre { white-space: pre-wrap; font-size: 11px; color: #a5a5ae; }
+.file-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; background: #222225;
+            border: 1px solid #38383f; border-radius: 4px; }
+.file-name { flex: 1; min-width: 0; margin-right: 8px; }
+
+.sample { position: relative; height: 52px; margin-top: 6px; background: #222225; border: 1px solid #38383f;
+          border-radius: 4px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+#sampleText { max-width: 92%; text-align: center; line-height: 1.15; padding: 1px 6px; overflow: hidden; }
+
+.row { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
+.row select { width: 150px; }
+.check { display: flex; align-items: center; margin-top: 6px; color: #eeeef1; }
+.check input { margin-right: 6px; }
+
+.warning { color: #eeeef1; background: #30364c; border-left: 3px solid #aebcf7; padding: 6px 8px; margin-bottom: 16px; }
+.feedback { margin-top: 6px; padding: 6px 8px; border-radius: 4px; background: #222225; border: 1px solid #38383f; }
+.feedback.done { border-color: #aebcf7; }
+.feedback.error { border-color: #ef8a7d; }
+.feedback.error #feedbackText { color: #ef8a7d; }
+.feedback-actions { margin-top: 4px; }
+.feedback-actions button { margin-right: 6px; }
+
+.disclosure { padding-left: 0; }
+#testConfirm button { margin-right: 6px; margin-top: 6px; }
+#testInsert { margin-top: 6px; }
+pre { white-space: pre-wrap; font-size: 11px; color: #a5a5ae; margin: 6px 0; }
