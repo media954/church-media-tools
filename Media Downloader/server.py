@@ -90,6 +90,7 @@ def save_preferences(req):
             if not valid_warmth(req['warmth']):
                 raise ValueError('Choose a grey tone between 0 and 100 in steps of 5.')
             data['warmth'] = req['warmth']
+            data.pop('greys', None)  # the old Cool/Warm choice, now carried by the slider
         data.pop('appearance',None)  # left over from the old appearance settings
         temp=PREFERENCES.with_suffix('.tmp');temp.write_text(json.dumps(data));temp.replace(PREFERENCES)
     return data

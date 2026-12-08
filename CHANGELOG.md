@@ -1,5 +1,15 @@
 # Media Tools release notes
 
+## Livelier buttons and a working grey slider (after build 8ee1b70)
+
+- **The grey tone slider now visibly works.** Its warm end was only a couple of RGB steps from cool, so moving it changed almost nothing. It now blends to the warm grey from the brief (tuned to the same lightness as cool, so text contrast holds). The track shows cool-to-warm, and the knob grows while held and springs back.
+- **Press squeeze is back.** Every button squeezes slightly when pressed and springs back; tabs squeeze only their word and icon. The trim handles and playhead never move.
+- **Buttons come alive.** Buttons lift a pixel on hover (the white primary also glows). Recent-recording cards rise and cast a soft shadow. The page arrows lean the way they turn, the play icon grows, and the link icon tilts while you type a link.
+- **Icons act out their tab.** When chosen, Download's arrow drops into its tray, Captions pops, History's clock winds back a full turn, and the gear turns half a turn. On hover each gives a small hint of the same. Each page's title icon rises in when the page opens, and the chosen accent's dot pops.
+- **Underline restored** under the header highlight.
+- Reduce Motion turns all of this off.
+- Fixed in the previous version: the Windows preview didn't fill in the new grey setting, and the old Cool/Warm preference is now cleared once a slider value is saved.
+
 ## Grey tone slider and quieter controls
 
 - **Settings › Appearance** now has a Cool to Warm slider with a live preview and a subtle warm endpoint. The slider and accent are saved independently. Existing Cool and Warm selections carry forward to their corresponding endpoints.

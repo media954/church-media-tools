@@ -33,21 +33,24 @@
   --accent-surface: #30364c;
   --accent-hover: #3a4260;
 }
-/* Both ends are close to neutral. Blend the surfaces as the slider moves. */
+/* Grey tone (Settings › Appearance): the slider blends every surface from the cool default to the
+   warm grey from the brief (#191816 canvas, #272421 card…), tuned to the same lightness as cool so
+   contrast holds all the way along. The warm end has to be warm enough to see: a few RGB steps
+   (as in the previous version) made the slider look broken. */
 @supports (color: color-mix(in srgb, black, white)) {
   :root {
-    --bg: color-mix(in srgb, #171719, #191817 var(--warmth));
-    --panel: color-mix(in srgb, #1c1c1f, #1e1d1c var(--warmth));
-    --card: color-mix(in srgb, #222225, #242321 var(--warmth));
-    --control: color-mix(in srgb, #29292e, #2c2b28 var(--warmth));
-    --control-hover: color-mix(in srgb, #323238, #353431 var(--warmth));
-    --line: color-mix(in srgb, #38383f, #3c3a37 var(--warmth));
-    --line-strong: color-mix(in srgb, #45454d, #494743 var(--warmth));
-    --hover-border: color-mix(in srgb, #50505a, #54524e var(--warmth));
-    --focus-border: color-mix(in srgb, #6e6e78, #72706c var(--warmth));
-    --screen: color-mix(in srgb, #111113, #131211 var(--warmth));
-    --ink: color-mix(in srgb, #eeeef1, #f0eeeb var(--warmth));
-    --muted: color-mix(in srgb, #a5a5ae, #a9a6a2 var(--warmth));
+    --bg: color-mix(in srgb, #171719, #181715 var(--warmth));
+    --panel: color-mix(in srgb, #1c1c1f, #1e1c1a var(--warmth));
+    --card: color-mix(in srgb, #222225, #25221f var(--warmth));
+    --control: color-mix(in srgb, #29292e, #2c2925 var(--warmth));
+    --control-hover: color-mix(in srgb, #323238, #35322e var(--warmth));
+    --line: color-mix(in srgb, #38383f, #3b3834 var(--warmth));
+    --line-strong: color-mix(in srgb, #45454d, #494541 var(--warmth));
+    --hover-border: color-mix(in srgb, #50505a, #54514c var(--warmth));
+    --focus-border: color-mix(in srgb, #6e6e78, #726f6a var(--warmth));
+    --screen: color-mix(in srgb, #111113, #13110d var(--warmth));
+    --ink: color-mix(in srgb, #eeeef1, #f1eeea var(--warmth));
+    --muted: color-mix(in srgb, #a5a5ae, #aba59e var(--warmth));
   }
 }
 :root[data-accent=violet] { --accent: #c8b3ef; --accent-surface: #3a3349; --accent-hover: #473e5c; }
@@ -86,21 +89,26 @@ button {
   gap: 7px;
   white-space: nowrap;
 }
-/* One filled action, quiet secondary buttons and text utilities. */
+/* One filled action, quiet secondary buttons and text utilities.
+   Buttons feel alive: they lift a pixel on hover, squeeze when pressed and spring back.
+   Tabs squeeze only their word and icon; the trim handles and playhead never move. */
 button {
   border-color: transparent;
-  transition: background-color .16s ease, border-color .16s ease, color .16s ease;
+  transition: background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .2s ease,
+              transform .32s cubic-bezier(.34, 1.56, .64, 1);
 }
-button:hover:not(:disabled) { background: var(--control-hover); }
+button:hover:not(:disabled) { background: var(--control-hover); transform: translateY(-1px); }
 select:hover:not(:disabled) { border-color: var(--hover-border); }
-button:active:not(:disabled) { background: var(--line-strong); transition-duration: .06s; }
-button:disabled { opacity: .5; cursor: default; }
-.rail button { transition: none; }
-@media (prefers-reduced-motion: reduce) {
-  button { transition: none !important; }
+button:active:not(:disabled) {
+  background: var(--line-strong); transform: scale(.94);
+  transition-duration: .06s, .06s, .06s, .06s, .08s; transition-timing-function: ease-out;
 }
+button:disabled { opacity: .5; cursor: default; transform: none; }
+.rail button, .rail button:hover:not(:disabled), .rail button:active:not(:disabled) { transition: none; transform: translateX(-50%); }
+/* Inside grouped controls a lift would open a gap; they only squeeze. */
+.toggle button:hover:not(:disabled), .stepper .step-button:hover:not(:disabled) { transform: none; }
 button.primary { background: var(--primary); color: var(--primary-ink); font-weight: 600; }
-button.primary:hover:not(:disabled) { background: #ffffff; }
+button.primary:hover:not(:disabled) { background: #ffffff; box-shadow: 0 8px 20px -10px #ffffff80; }
 button.primary:active:not(:disabled) { background: var(--timeline); }
 button.ghost, button.danger { background: transparent; }
 button.ghost { color: var(--muted); }
@@ -171,8 +179,10 @@ h2 { font-size: 15px; font-weight: 600; }
   transition: color .16s ease;
 }
 .tabs button:hover:not(:disabled) { color: var(--ink); background: transparent; }
+.tabs button:hover:not(:disabled), .tabs button:active:not(:disabled) { transform: none; background: transparent; }
 .tabs button.active, .tabs button.active:hover { color: var(--accent); }
-.tab-label { display: inline-flex; align-items: center; gap: 7px; }
+.tab-label { display: inline-flex; align-items: center; gap: 7px; transition: transform .32s cubic-bezier(.34, 1.56, .64, 1); }
+.tabs button:active:not(:disabled) .tab-label { transform: scale(.88); transition-duration: .08s; transition-timing-function: ease-out; }
 /* Destination pictograms: muted at rest, the accent when that tab is chosen; the same drawing
    sits at the start of each page's title. Rounded 1.75 px strokes on a 24 px grid. */
 .symbols { position: absolute; width: 0; height: 0; overflow: hidden; }
@@ -188,6 +198,9 @@ h1:has(.page-icon) { display: flex; align-items: center; gap: 9px; }
 .tab-glider {
   position: absolute; z-index: 0; top: 0; bottom: 0; left: 0; right: 100%;
   overflow: hidden; pointer-events: none;
+}
+.tab-glider::after {
+  content: ""; position: absolute; inset: auto 12px 0; height: 2px; border-radius: 2px; background: var(--accent);
 }
 .tab-glider::before {
   content: ""; position: absolute; inset: 10px 1px; border-radius: 8px; background: var(--accent-surface);
@@ -372,7 +385,29 @@ summary:hover { color: var(--ink); }
 }
 .appearance-row > label, .appearance-row > h2 { font-size: 14px; font-weight: 600; }
 .tone-control { max-width: 300px; }
-#warmth { display: block; width: 100%; height: 22px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+/* The slider's track runs from cool grey to warm grey, so it shows what it does; the knob grows
+   a little while held and springs back. */
+#warmth {
+  display: block; width: 100%; height: 24px; margin: 0; padding: 0; cursor: pointer;
+  -webkit-appearance: none; appearance: none; background: transparent;
+}
+#warmth::-webkit-slider-runnable-track {
+  height: 8px; border-radius: 4px;
+  background: linear-gradient(to right, #4a4a55, #5a4c3c); box-shadow: inset 0 0 0 1px #ffffff14;
+}
+#warmth::-moz-range-track { height: 8px; border-radius: 4px; background: linear-gradient(to right, #4a4a55, #5a4c3c); }
+#warmth::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 20px; height: 20px; margin-top: -6px; border-radius: 50%;
+  background: var(--ink); border: 3px solid var(--accent); box-shadow: 0 2px 6px #0009;
+  transition: transform .28s cubic-bezier(.34, 1.56, .64, 1);
+}
+#warmth::-moz-range-thumb {
+  width: 14px; height: 14px; border-radius: 50%; background: var(--ink); border: 3px solid var(--accent);
+}
+#warmth:hover::-webkit-slider-thumb { transform: scale(1.08); }
+#warmth:active::-webkit-slider-thumb { transform: scale(1.22); transition-duration: .12s; }
+#warmth:focus-visible { outline: none; }
+#warmth:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--accent-surface), 0 2px 6px #0009; }
 .tone-ends { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
 #appearanceStatus { color: var(--danger); font-size: 13px; }
 #appearanceStatus:empty { display: none; }
@@ -400,6 +435,9 @@ summary:hover { color: var(--ink); }
 .pager { display: flex; align-items: center; gap: 2px; }
 .pager span { color: var(--muted); font-size: 12px; margin-right: 6px; font-variant-numeric: tabular-nums; }
 .pager button { min-height: 28px; width: 28px; padding: 0; font-size: 17px; line-height: 1; }
+/* Page arrows lean the way they turn. */
+.pager button[data-step="1"]:hover:not(:disabled) { transform: translateX(2px); }
+.pager button[data-step="-1"]:hover:not(:disabled) { transform: translateX(-2px); }
 
 .export-options { padding-block: 8px; }
 .export-options summary {
@@ -462,7 +500,11 @@ label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; whi
   min-width: 0; display: flex; gap: 10px; padding: 9px 12px; justify-content: flex-start; text-align: left;
   background: var(--card); border: 1px solid var(--line); border-radius: 10px;
 }
-.recent-grid .recent:hover:not(:disabled) { background: var(--control); border-color: var(--line-strong); }
+.recent-grid .recent:hover:not(:disabled) {
+  background: var(--control); border-color: var(--line-strong); transform: translateY(-2px);
+  box-shadow: 0 10px 18px -14px #000;
+}
+.recent-grid .recent:active:not(:disabled) { transform: scale(.97); box-shadow: none; }
 .recent-grid .recent-empty { grid-column: 1 / -1; }
 .recent img { width: 14px; height: 14px; margin-top: 3px; align-self: flex-start; opacity: .6; }
 .recent span { min-width: 0; display: block; }
@@ -497,4 +539,42 @@ dialog .row { display: flex; align-items: center; justify-content: space-between
   .background-inner { flex-wrap: wrap; }
   .background-inner progress { flex: 1; }
   #updatesNav span { display: none; }
+}
+
+/* ---------- Motion: icons and small moments ---------- */
+.tab-icon, .gear-icon, .page-icon, .swatch-dot, #play img, .link-form img {
+  transform-box: fill-box; transform-origin: center;
+  transition: transform .4s cubic-bezier(.34, 1.56, .64, 1);
+}
+/* Each destination's icon acts out what it does when the tab is chosen, and hints at it on hover. */
+@keyframes icon-drop { 0% { transform: none; } 35% { transform: translateY(3px); } 65% { transform: translateY(-1.5px); } 100% { transform: none; } }
+@keyframes icon-pop { 0% { transform: scale(1); } 40% { transform: scale(1.2); } 70% { transform: scale(.94); } 100% { transform: scale(1); } }
+@keyframes icon-rewind { from { transform: rotate(0); } to { transform: rotate(-360deg); } }
+@keyframes gear-turn { from { transform: rotate(0); } to { transform: rotate(180deg); } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(4px) scale(.9); } to { opacity: 1; transform: none; } }
+#downloadNav.active .tab-icon { animation: icon-drop .55s ease-out; }
+#lyricsNav.active .tab-icon { animation: icon-pop .5s ease-out; }
+#historyNav.active .tab-icon { animation: icon-rewind .65s cubic-bezier(.3, .8, .3, 1); }
+#updatesNav.active .gear-icon { animation: gear-turn .65s cubic-bezier(.3, .8, .3, 1); }
+#downloadNav:hover .tab-icon { transform: translateY(1.5px); }
+#lyricsNav:hover .tab-icon { transform: scale(1.1); }
+#historyNav:hover .tab-icon { transform: rotate(-35deg); }
+#updatesNav:hover .gear-icon { transform: rotate(60deg); }
+/* The page's own icon rises in each time the page opens. */
+.page-icon { animation: rise-in .45s cubic-bezier(.2, .8, .3, 1.2); }
+/* The chosen accent's dot pops; play and link icons nudge. */
+.swatch[aria-checked=true] .swatch-dot { animation: icon-pop .45s ease-out; }
+.swatch:hover .swatch-dot { transform: scale(1.15); }
+#play:hover:not(:disabled) img { transform: scale(1.18); }
+.link-form:focus-within img { transform: rotate(-12deg) scale(1.08); }
+
+@media (prefers-reduced-motion: reduce) {
+  button, .tab-label, .tab-icon, .gear-icon, .page-icon, .swatch-dot, #play img, .link-form img {
+    transition: none !important; animation: none !important;
+  }
+  button:hover:not(:disabled), button:active:not(:disabled), .recent-grid .recent:hover:not(:disabled),
+  .tabs button:active:not(:disabled) .tab-label, .tab-icon, .gear-icon, .swatch-dot, #play img, .link-form img {
+    transform: none !important;
+  }
+  .rail button, .rail button:hover:not(:disabled), .rail button:active:not(:disabled) { transform: translateX(-50%) !important; }
 }
