@@ -1,5 +1,15 @@
 # Media Tools release notes
 
+## Captions, preview and polish
+
+- **Lyrics is now Captions.** The tab, page and buttons say Captions (**Make captions**, **Set up captions**), since it works for any recording, not just songs. Output files and folders are unchanged. The download subtitle option is now called **Subtitles** so the two don't get mixed up.
+- **Show early by** starts at 0 seconds and has large − and + buttons (hold to keep stepping) instead of the small arrows.
+- **Show After Effects scripts** is gone from the Captions page.
+- **Download preview** shows the video's thumbnail only; it no longer fetches still frames as you move the playhead.
+- **Export options** is open by default.
+- **Live download status.** Beside "Downloading" the status line says what is happening now: which track (video or audio), how much has arrived and how fast, or steps like "Talking to YouTube" and "Joining the video and audio".
+- Buttons squeeze in slightly when pressed and spring back (off when the Mac's Reduce Motion is on).
+
 ## Downloading improvements
 
 - **Download engine updates without a rebuild.** Settings › Downloading › **Update download engine** installs the newest yt-dlp into Application Support. It checks the newest version on PyPI, checks the file against PyPI's checksum, and checks that the new version starts before using it. The app also checks once a week on its own. **Use previous version** undoes a bad release, and the weekly check won't reinstall that version.

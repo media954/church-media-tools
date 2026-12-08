@@ -52,6 +52,14 @@ button {
 }
 button:hover:not(:disabled), select:hover:not(:disabled) { background: var(--control-hover); }
 button:disabled { opacity: .5; cursor: default; }
+/* Every button squeezes in a little when pressed and springs back. */
+button { transition: transform .26s cubic-bezier(.34, 1.56, .64, 1); }
+button:active:not(:disabled) { transform: scale(.94); transition-duration: .07s; transition-timing-function: ease-out; }
+.rail button, .rail button:active:not(:disabled) { transition: none; transform: translateX(-50%); }
+@media (prefers-reduced-motion: reduce) {
+  button { transition: none; }
+  button:active:not(:disabled):not(.handle):not(.playhead) { transform: none; }
+}
 button.primary { background: var(--primary); color: var(--primary-ink); border-color: transparent; font-weight: 600; }
 button.primary:hover:not(:disabled) { background: #ffffff; }
 button.ghost { background: transparent; border-color: transparent; color: var(--muted); }
@@ -326,6 +334,7 @@ summary:hover { color: var(--ink); }
 .settings-grid select { width: 100%; min-width: 0; }
 .settings-grid .checks { grid-column: 5; grid-row: 1 / span 2; display: grid; gap: 8px; padding-left: 8px; }
 label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; white-space: nowrap; }
+.stage-detail { color: var(--muted); font-variant-numeric: tabular-nums; }
 .with-note { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .note-dot {
   flex: none; width: 18px; height: 18px; border-radius: 50%;
@@ -333,9 +342,27 @@ label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; whi
   border: 1px solid var(--line-strong); color: var(--muted); font-size: 11px; font-weight: 600;
 }
 .note-dot::before { content: "i"; }
-.with-unit { display: flex; align-items: center; gap: 8px; }
-.with-unit input { width: 76px; }
-.lyrics-grid #aeScripts { justify-self: end; }
+/* Show early by: big − and + buttons either side of the value (hold to keep stepping). */
+.stepper {
+  justify-self: start; display: inline-flex; align-items: stretch;
+  border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; background: var(--control);
+}
+.stepper .step-button {
+  min-width: 42px; min-height: 36px; padding: 0; border: 0; border-radius: 0;
+  background: transparent; font-size: 19px; font-weight: 600; line-height: 1;
+}
+.stepper .step-value {
+  display: flex; align-items: center; gap: 4px; padding: 0 10px 0 4px;
+  border-inline: 1px solid var(--line-strong); background: var(--bg, transparent);
+}
+.stepper .step-value input {
+  width: 46px; min-height: 0; padding: 0; border: 0; background: transparent;
+  text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; -moz-appearance: textfield; appearance: textfield;
+}
+.stepper .step-value input::-webkit-inner-spin-button,
+.stepper .step-value input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.stepper .step-value span { font-size: 12px; }
+.stepper:focus-within { border-color: var(--accent); }
 
 /* Recent: one row of cards, as many as fit. The arrows in the header turn the page. */
 .recent-grid { display: grid; grid-template-columns: repeat(var(--per, 4), minmax(0, 1fr)); gap: 8px; }
@@ -374,7 +401,7 @@ dialog .row { display: flex; align-items: center; justify-content: space-between
 
 @media (max-width: 660px) {
   .settings-grid { grid-template-columns: auto minmax(0, 1fr); }
-  .settings-grid .checks, .lyrics-grid #aeScripts { grid-column: 1 / -1; grid-row: auto; justify-self: start; padding: 0; }
+  .settings-grid .checks { grid-column: 1 / -1; grid-row: auto; justify-self: start; padding: 0; }
   .background-inner { flex-wrap: wrap; }
   .background-inner progress { flex: 1; }
   #updatesNav span { display: none; }

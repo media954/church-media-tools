@@ -15,7 +15,7 @@
     <div class="brand"><img src="/assets/victory-faith-white.png" alt=""><strong>Media Tools</strong></div>
     <nav class="tabs" aria-label="Media Tools">
       <button id="downloadNav" data-tab="download" class="active" aria-current="page" aria-controls="downloadTab">Download</button>
-      <button id="lyricsNav" data-tab="lyrics" aria-controls="lyricsTab">Lyrics</button>
+      <button id="lyricsNav" data-tab="lyrics" aria-controls="lyricsTab">Captions</button>
       <button id="historyNav" data-tab="history" aria-controls="historyTab">History</button>
     </nav>
     <div class="topbar-end">
@@ -45,7 +45,7 @@
       <section id="batchPanel" class="card batch-panel hidden" aria-labelledby="batchHeading">
         <div class="section-head">
           <h2 id="batchHeading">Several links</h2>
-          <span id="batchNote" class="muted">Each link is saved as a whole video with the export options below. Captions aren’t added.</span>
+          <span id="batchNote" class="muted">Each link is saved as a whole video with the export options below. Subtitles aren’t added.</span>
         </div>
         <ol id="batchList" class="batch-list"></ol>
       </section>
@@ -78,7 +78,7 @@
           <div class="screen" id="screen">
             <img id="frameImage" alt="Video preview" class="hidden">
             <span id="previewPlaceholder" class="muted">Preview unavailable</span>
-            <p id="frameStatus">Silent frame preview</p>
+            <p id="frameStatus" class="hidden">Thumbnail</p>
           </div>
           <section class="trim hidden" id="trimTools" aria-label="Trim video">
             <div class="trim-header">
@@ -104,7 +104,7 @@
           </section>
         </div>
       </div>
-      <details id="exportOptions" class="card export-options hidden">
+      <details id="exportOptions" class="card export-options hidden" open>
         <summary><strong>Export options</strong><span id="optionsSummary"></span></summary>
         <div id="exportPane" class="settings-grid">
           <label for="kind">Format</label>
@@ -121,7 +121,7 @@
           </div>
           <label for="destination">Save to</label>
           <div class="destination"><input id="destination" readonly value="Downloads"><button id="chooseFolder">Change…</button></div>
-          <label for="subtitle">Captions</label>
+          <label for="subtitle">Subtitles</label>
           <select id="subtitle"><option value="">Off</option></select>
         </div>
       </details>
@@ -137,7 +137,7 @@
           </div>
           <div class="job-actions">
             <button id="finder" class="hidden">Show in Finder</button>
-            <button id="toLyrics" class="hidden">Prepare lyrics</button>
+            <button id="toLyrics" class="hidden">Make captions</button>
             <button id="cancel" class="hidden">Cancel</button>
             <button id="download" class="primary hidden" disabled>Download video</button>
           </div>
@@ -151,8 +151,8 @@
 
     <section id="lyricsTab" class="page hidden" aria-labelledby="lyricsHeading">
       <div class="page-head">
-        <h1 id="lyricsHeading">Prepare lyrics</h1>
-        <p class="muted">Turn a song recording into timed lyric screens for After Effects. Everything runs on this Mac.</p>
+        <h1 id="lyricsHeading">Make captions</h1>
+        <p class="muted">Turn any recording (songs, sermons, announcements) into timed captions for After Effects. Everything runs on this Mac.</p>
       </div>
       <section class="card lyric-workflow" aria-label="Recording and timing">
         <div class="field">
@@ -179,8 +179,11 @@
       <label for="lyricMode">Mode</label>
       <select id="lyricMode"><option value="original">Original · fastest</option><option value="timing-trial">Timing trial · slower, extra word alignment</option></select>
       <label for="lyricLead">Show early by</label>
-      <div class="with-unit"><input id="lyricLead" type="number" inputmode="decimal" min="0" max="5" step="0.1" value="0.5"><span class="muted">seconds</span></div>
-      <button id="aeScripts">Show After Effects scripts</button>
+      <div class="stepper" role="group" aria-label="Show early by">
+        <button type="button" id="leadDown" class="step-button" aria-label="Show 0.1 seconds less early">−</button>
+        <div class="step-value"><input id="lyricLead" type="number" inputmode="decimal" min="0" max="5" step="0.1" value="0"><span class="muted">sec</span></div>
+        <button type="button" id="leadUp" class="step-button" aria-label="Show 0.1 seconds earlier">+</button>
+      </div>
     </div>
         </div>
       </section>
@@ -190,13 +193,13 @@
             <b id="lyricHeadline"></b>
             <div id="lyricMessage" role="status"></div>
             <small id="lyricSetupNote" class="muted"></small>
-            <div id="lyricMetrics" class="meter hidden"><progress id="lyricProgress" max="100" aria-label="Lyrics progress"></progress><div class="metrics"><b id="lyricPercent"></b><span id="lyricElapsed"></span><span id="lyricEta"></span></div></div>
+            <div id="lyricMetrics" class="meter hidden"><progress id="lyricProgress" max="100" aria-label="Captions progress"></progress><div class="metrics"><b id="lyricPercent"></b><span id="lyricElapsed"></span><span id="lyricEta"></span></div></div>
           </div>
           <div class="job-actions">
             <button id="lyricFinder" class="hidden">Reveal grouped SRT</button>
             <button id="lyricFolder" class="hidden">Show output folder</button>
             <button id="lyricCancel" class="hidden">Cancel</button>
-            <button id="lyricStart" class="primary" disabled>Prepare lyrics</button>
+            <button id="lyricStart" class="primary" disabled>Make captions</button>
           </div>
         </div>
         <details id="lyricDetails" class="job-details hidden"><summary>Details</summary><pre id="lyricLog"></pre></details>
@@ -277,6 +280,6 @@
     </div>
   </aside>
 </div>
-<dialog id="playback"><div class="row"><b>Play selection</b><label><input type="checkbox" id="cc"> Captions</label><button id="closePlayback">Back to frames</button></div><div id="playerHost"></div><p id="playbackNote"></p></dialog>
+<dialog id="playback"><div class="row"><b>Play selection</b><label><input type="checkbox" id="cc"> Subtitles</label><button id="closePlayback">Close</button></div><div id="playerHost"></div><p id="playbackNote"></p></dialog>
 </body>
 </html>

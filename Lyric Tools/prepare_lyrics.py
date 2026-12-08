@@ -277,7 +277,7 @@ def main():
     if args.mode == 'timing-trial':
         from timing_review import write_review
         write_review(output, args.source, raw_data, data, report)
-    stage('Grouping lyrics', 94 if not trial else 96, 99.9, 2)
+    stage('Grouping captions', 94 if not trial else 96, 99.9, 2)
     count = write_outputs(output, data, args.lead, duration)
     with (output / 'START HERE.txt').open('a', encoding='utf-8') as notes:
         notes.write('\nPROCESSING MODE\n' + timing_status + '\n')

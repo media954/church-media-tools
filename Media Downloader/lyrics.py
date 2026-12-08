@@ -66,15 +66,15 @@ def missing_parts(p):
 def status(p, machine):
     if machine != 'arm64':
         return {'state': 'unsupported',
-                'message': 'Prepare Lyrics needs an Apple silicon Mac.'}
+                'message': 'Captions need an Apple silicon Mac.'}
     missing = missing_parts(p)
     started = p['env'].exists() or p['models'].exists()
     if missing and not started:
         return {'state': 'needs-setup',
-                'message': 'Lyrics need a one-time setup (about 4 GB download).'}
+                'message': 'Captions need a one-time setup (about 4 GB download).'}
     if missing:
         return {'state': 'needs-repair',
-                'message': 'Part of the lyrics setup is missing. Repair downloads only what is missing.',
+                'message': 'Part of the captions setup is missing. Repair downloads only what is missing.',
                 'details': 'Missing: ' + '; '.join(missing) + '.'}
     stamp = p['env'] / STAMP
     if not stamp.exists() and not p.get('bundled'):
@@ -86,7 +86,7 @@ def status(p, machine):
         current = False
     if not current:
         return {'state': 'needs-update',
-                'message': 'This version needs an update to the lyrics setup.'}
+                'message': 'This version needs an update to the captions setup.'}
     return {'state': 'ready', 'message': 'Ready.'}
 
 
@@ -99,9 +99,9 @@ def command(p, source, mode, lead):
     try:
         lead = float(lead)
     except (TypeError, ValueError):
-        raise ValueError('Reading lead must be a number of seconds.') from None
+        raise ValueError('Show early by must be a number of seconds.') from None
     if not math.isfinite(lead) or not 0 <= lead <= 5:
-        raise ValueError('Reading lead must be between 0 and 5 seconds.')
+        raise ValueError('Show early by must be between 0 and 5 seconds.')
     return [str(p['python']), str(p['scripts'] / 'prepare_lyrics.py'), str(path),
             '--mode', mode, '--lead', f'{lead:g}']
 
@@ -119,14 +119,14 @@ def environment(p):
 
 def prepare(job, req, run, p):
     if status(p, req.get('machine', 'arm64'))['state'] != 'ready':
-        raise ValueError('Finish the lyrics setup first.')
-    args = command(p, req.get('source'), req.get('mode', 'original'), req.get('lead', 0.5))
+        raise ValueError('Finish the captions setup first.')
+    args = command(p, req.get('source'), req.get('mode', 'original'), req.get('lead', 0))
     p['output'].mkdir(parents=True, exist_ok=True)
     # prepare_lyrics.py announces its own phases (VFPHASE) and reports transcription progress.
     progress.phase(job, 0, 2, 'Starting', expected=2)
     run(job, args, environment(p))
     if not job.get('result'):
-        raise RuntimeError('Lyrics finished without a result. Check Details.')
+        raise RuntimeError('Captions finished without a result. Check Details.')
     job.update(stage='Complete', percent=100)
 
 
@@ -188,7 +188,7 @@ def install_pip(job, run, p, base_python, env, download=fetch):
     finally:
         installer.unlink(missing_ok=True)
     if not environment_works(p['python']):
-        raise RuntimeError('Python’s package installer (pip) could not be set up for lyrics.')
+        raise RuntimeError('Python’s package installer (pip) could not be set up for captions.')
 
 
 def setup(job, req, run, p, base_python):
@@ -205,7 +205,7 @@ def setup(job, req, run, p, base_python):
     if not environment_works(p['python']):
         install_pip(job, run, p, base_python, env)
     # pip can't say how far along it is; a typical install takes two to three minutes.
-    progress.phase(job, 4, 30, 'Installing lyrics packages', expected=150)
+    progress.phase(job, 4, 30, 'Installing caption packages', expected=150)
     run(job, [str(p['python']), '-m', 'pip', 'install', '--disable-pip-version-check',
               '-r', str(p['requirements'])], env)
     # fetch_models.py reports the bytes it has downloaded (VFFRACTION).

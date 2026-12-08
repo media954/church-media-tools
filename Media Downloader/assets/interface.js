@@ -2,11 +2,10 @@ const TOKEN = new URLSearchParams(location.search).get('token');
 const $ = id => document.getElementById(id);
 let info = null, a = 0, b = 0, v0 = 0, v1 = 1, current = 0, section = false;
 let job = null, busy = false, player = null, lastFile = null, playReady = false;
-let frameTimer = null, frameRequest = null, frameWanted = null, frameSerial = 0;
 let historyRows = [], pending = false, isLocked = false;
 let configuration = Promise.resolve(), metrics = {}, tickKey = '';
 const show = (id, visible) => $(id).classList.toggle('hidden', !visible);
-// Shared with tools.js (Prepare lyrics and Updates pages); hooks are filled in there.
+// Shared with tools.js (Captions and Updates pages); hooks are filled in there.
 window.vf = {};
 
 async function api(path, data, signal) {
@@ -32,7 +31,7 @@ function fail(error) {
 const TABS = ['download', 'lyrics', 'history', 'updates'];
 let page = 'download';
 let backgroundJob = null;
-const PAGE_LABELS = {download: 'Download', lyrics: 'Lyrics', updates: 'Update'};
+const PAGE_LABELS = {download: 'Download', lyrics: 'Captions', updates: 'Update'};
 
 function renderBackgroundJob() {
   const visible = backgroundJob && backgroundJob.owner !== page;
@@ -267,49 +266,18 @@ function setFrame(src) {
   $('frameImage').src = src;
   show('frameImage', true);
   show('previewPlaceholder', false);
+  show('frameStatus', true);
 }
 $('frameImage').onerror = () => {
   show('frameImage',false);
   show('previewPlaceholder',true);
+  show('frameStatus',false);
 };
+// The preview shows the video's thumbnail only; moving the playhead just moves the timeline.
 function seek(t) {
   if (!info) return;
   current = Math.max(0, Math.min(Math.max(0,info.duration-.01),t));
   draw();
-  frameWanted = { url: info.url, time: current, serial: ++frameSerial };
-  $('frameStatus').textContent = 'Fetching still frame · '+time(current);
-  clearTimeout(frameTimer);
-  frameTimer = setTimeout(() => {
-    // A frame still loading for an older position is no longer wanted: drop it and ask
-    // for the new one (the server stops the old work when the newer request arrives).
-    if (frameRequest) frameRequest.abort();
-    else fetchFrame();
-  }, 160);
-}
-async function fetchFrame() {
-  if (frameRequest || !frameWanted) return;
-  const controller = new AbortController();
-  frameRequest = controller;
-  const wanted = frameWanted;
-  frameWanted = null;
-  try {
-    const result = await api('/frame', wanted, controller.signal);
-    if (wanted.serial !== frameSerial) return;
-    $('frameImage').onload = () => {
-      if (wanted.serial !== frameSerial) return;
-      $('frameStatus').textContent = 'Silent frame preview · '+time(result.time);
-      if (metrics.firstFrameMs == null) metrics.firstFrameMs = Math.round(performance.now()-metrics.loadAt);
-      updateTiming();
-    };
-    setFrame(result.image);
-  } catch (error) {
-    if (wanted.serial === frameSerial && error.name !== 'AbortError') {
-      $('frameStatus').textContent = 'Still frame unavailable · '+error.message;
-    }
-  } finally {
-    if (frameRequest === controller) frameRequest = null;
-    if (frameWanted) fetchFrame();
-  }
 }
 function railTime(event) {
   const rect = $('rail').getBoundingClientRect();
@@ -340,8 +308,6 @@ for (const id of ['startHandle','endHandle','playhead','rail']) {
     if (!element.hasPointerCapture(event.pointerId)) return;
     update(railTime(event));
     element.releasePointerCapture(event.pointerId);
-    clearTimeout(frameTimer);
-    fetchFrame();
   };
   element.onkeydown = event => {
     if (!info || isLocked || !['ArrowLeft','ArrowRight'].includes(event.key)) return;
@@ -438,7 +404,7 @@ function updateTiming() {
   const lines = [];
   for (const [key, label] of [
     ['inspectionMs','Source inspection'],['readyMs','Controls ready'],['thumbnailMs','Thumbnail visible'],
-    ['firstFrameMs','First still frame'],['transferMs','Time to first transfer progress']
+    ['transferMs','Time to first transfer progress']
   ]) {
     if (Number.isFinite(metrics[key])) lines.push(label+': '+(metrics[key]/1000).toFixed(2)+' s');
   }
@@ -453,19 +419,15 @@ function resetVideo() {
   info = null;
   section = false;
   lastFile = null;
-  frameWanted = null;
-  ++frameSerial;
-  frameRequest?.abort();
-  clearTimeout(frameTimer);
   $('frameImage').onload = null;
   $('frameImage').removeAttribute('src');
   show('frameImage',false);
   show('previewPlaceholder',true);
-  $('frameStatus').textContent = 'Silent frame preview';
+  show('frameStatus',false);
+  $('exportOptions').open = true;
   $('log').textContent = '';
   $('detailSummary').textContent = '';
   $('detailsTab').open = false;
-  $('exportOptions').open = false;
   for (const id of ['detailsTab','jobFooter','mediaWorkspace','exportOptions','download','finder','toLyrics','jobMetrics','batchPanel','clipOffer']) show(id,false);
   $('batchList').replaceChildren();
   showDownloadStart(true);
@@ -506,7 +468,7 @@ async function track(id, owner, onState, onLost, every = 400) {
       if (!state.state) throw new Error('The app no longer knows about this job. Check your folder or History.');
       onState(state);
       if (state.state !== 'running') return state;
-      active.message = state.stage || 'Working…';
+      active.message = state.detail ? `${state.stage} · ${state.detail}` : state.stage || 'Working…';
       active.percent = state.percent;
       renderBackgroundJob();
       await new Promise(resolve => setTimeout(resolve, every));
@@ -518,6 +480,15 @@ async function track(id, owner, onState, onLost, every = 400) {
     }
   }
 }
+// The stage in plain text, with what is happening right now beside it in grey ("Downloading · Video track · 12 of 80 MB").
+function showStage(element, state) {
+  element.replaceChildren(state.stage || 'Working…');
+  if (!state.detail) return;
+  const detail = document.createElement('span');
+  detail.className = 'stage-detail';
+  detail.textContent = ' · ' + state.detail;
+  element.append(detail);
+}
 function reconnecting(ms) {
   return 'Reconnecting to the app’s background service…' +
     (ms > 20000 ? ' If this doesn’t clear, quit and reopen Media Tools; your job may still finish.' : '');
@@ -526,7 +497,8 @@ async function watch(id, operation) {
   job = id;
   show('cancel',true);
   const state = await track(id, 'download', state => {
-    $('message').textContent = state.state === 'running' ? state.stage : state.message;
+    if (state.state === 'running') showStage($('message'), state);
+    else $('message').textContent = state.message;
     jobMeter.update(state);
     $('log').textContent = state.log || '';
     if (Array.isArray(state.items)) renderBatch(state.items);

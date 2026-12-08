@@ -148,7 +148,59 @@ def cookie_args():
 def base():
     # Retries ride out short network drops inside yt-dlp; run_with_retry handles longer ones.
     return [sys.executable,'-m','yt_dlp','--ignore-config','--no-playlist','--no-colors','--newline','--socket-timeout','30',
-            '--retries','10','--fragment-retries','10','--retry-sleep','exp=1:20',*cookie_args(),'--concurrent-fragments','4','--extractor-args','youtube:skip=translated_subs','--progress-template','download:VFPROGRESS %(info.format_id)s %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s','--progress-delta','0.3','--ffmpeg-location',str(FFMPEG),'--js-runtimes','node:'+str(NODE)]
+            '--retries','10','--fragment-retries','10','--retry-sleep','exp=1:20',*cookie_args(),'--concurrent-fragments','4','--extractor-args','youtube:skip=translated_subs','--progress-template','download:VFPROGRESS %(info.format_id)s %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(info.vcodec)s %(info.acodec)s %(progress.speed)s','--progress-delta','0.3','--ffmpeg-location',str(FFMPEG),'--js-runtimes','node:'+str(NODE)]
+
+# What yt-dlp is doing, in a few words, shown beside the stage ("Downloading · Video track · 12 of 80 MB").
+STEPS=((re.compile(r'^\[Merger\]'),'Joining the video and audio'),
+       (re.compile(r'^\[ExtractAudio\]'),'Extracting the audio'),
+       (re.compile(r'^\[(?:VideoRemuxer|VideoConvertor)\]'),'Repackaging the video'),
+       (re.compile(r'^\[Fixup\w*\]'),'Tidying up the file'),
+       (re.compile(r'^\[EmbedSubtitle\]'),'Adding subtitles'),
+       (re.compile(r'^\[info\] .*Downloading \d+ format'),'Choosing the best quality'),
+       (re.compile(r'^\[info\] .*(?:subtitles|Writing video subtitles)',re.I),'Getting subtitles'),
+       (re.compile(r'^\[(?:hlsnative|dashsegments)\] Downloading (?:m3u8|MPD)? ?manifest',re.I),'Reading the stream list'),
+       (re.compile(r'^\[(?:hlsnative|dashsegments)\] Total fragments: (\d+)'),'Downloading in {} pieces'))
+SITE=re.compile(r'^\[([A-Za-z][\w:]*)\] [^\s:]+: (?:Downloading|Extracting)')
+SITE_NAMES={'youtube':'YouTube','tiktok':'TikTok','instagram':'Instagram','facebook':'Facebook','vimeo':'Vimeo',
+            'twitter':'X','generic':'the website'}
+NOT_SITES={'info','download','hlsnative','dashsegments','ffmpeg'}
+
+def activity(line):
+    """A short description of a yt-dlp output line, or None when it says nothing worth showing."""
+    for pattern,text in STEPS:
+        match=pattern.search(line)
+        if match: return text.format(*match.groups())
+    match=SITE.match(line)
+    if match:
+        key=match[1].split(':')[0]
+        if key.lower() not in NOT_SITES:
+            return 'Talking to '+SITE_NAMES.get(key.lower(),key)
+    return None
+
+def size(n):
+    if n>=1e9: return f'{n/1e9:.1f} GB'
+    if n>=1e8: return f'{n/1e6:.0f} MB'
+    if n>=1e6: return f'{n/1e6:.1f} MB'
+    return f'{max(n,0)/1e3:.0f} KB'
+
+def transfer_detail(fields):
+    """'Video track · 12.4 of 80 MB · 3.1 MB/s' from a VFPROGRESS line's fields."""
+    def number(i):
+        try: value=float(fields[i])
+        except (IndexError,ValueError): return 0.0
+        return value if value>0 and value==value else 0.0
+    vcodec=fields[5] if len(fields)>5 else 'NA'; acodec=fields[6] if len(fields)>6 else 'NA'
+    parts=[]
+    if vcodec=='none' and acodec not in ('none','NA'): parts.append('Audio track')
+    elif acodec=='none' and vcodec not in ('none','NA'): parts.append('Video track')
+    received=number(2); total=number(3) or number(4)
+    if total:
+        done,whole=size(received),size(total)
+        parts.append(f'{done[:-3]} of {whole}' if done[-3:]==whole[-3:] else f'{done} of {whole}')
+    elif received: parts.append(size(received))
+    speed=number(7)
+    if speed: parts.append(size(speed)+'/s')
+    return ' · '.join(parts) or None
 
 def run(job, args, env=None):
     with LOCK:
@@ -224,6 +276,7 @@ def run(job, args, env=None):
                         progress.fraction(job,sum(min(job['received'].get(k,0),v) for k,v in totals.items())/sum(totals.values()))
                 if job.get('stage') != 'Processing':
                     job['stage']='Downloading'
+                    job['detail']=transfer_detail(fields)
             elif line.startswith(('out_time_us=', 'out_time_ms=')):
                 if job.get('direct_transfer'):
                     mark_transfer(job)
@@ -237,6 +290,9 @@ def run(job, args, env=None):
             elif line.startswith(('[Merger]','[VideoRemuxer]','[ExtractAudio]')) and job.get('stage')!='Processing':
                 lo,hi,expected=job.get('after_transfer',(90,95,5))
                 progress.phase(job,lo,hi,'Processing',expected)
+            if not line.startswith(('VF','{')):
+                step=activity(line)
+                if step: job['detail']=step
             if not line.startswith(('{', 'VFSOURCE ', 'VFRESULT ')): job['log']=(job.get('log','')+line)[-12000:]
     proc.stdout.close()
     code=proc.wait()
@@ -594,7 +650,7 @@ def download(job,req):
 LINK=re.compile(r'https://.*?(?=https://|[\s<>"\',]|$)')
 # What one download leaves on the job; cleared before the next link in a list starts.
 ITEM_KEYS=('totals','received','selected_source','is_section','process_duration','after_transfer','download_started_at',
-           'transfer_ms','media_duration','folder','result','file','direct_transfer','span','phase_started','expected','inspection_ms')
+           'transfer_ms','media_duration','folder','result','file','direct_transfer','span','phase_started','expected','inspection_ms','detail')
 
 def links_in(text, limit=20):
     """The supported video links in some text, in order, without repeats."""
@@ -795,7 +851,7 @@ def lyrics_job(job,req):
     lyrics.prepare(job,dict(req,machine=platform.machine()),run,lyrics_paths())
 
 def lyrics_setup_job(job,req):
-    if platform.machine()!='arm64': raise ValueError('Prepare Lyrics needs an Apple silicon Mac.')
+    if platform.machine()!='arm64': raise ValueError('Captions need an Apple silicon Mac.')
     lyrics.setup(job,req,run,lyrics_paths(),sys.executable)
 
 def update_job(job,req):
@@ -912,10 +968,6 @@ class Handler(BaseHTTPRequestHandler):
                     script=job.get('swap') if job.get('state')=='done' else None
                 if not script: raise ValueError('Run the update first.')
                 updater.launch_swap(script); result={'ok':True}
-            elif self.path=='/lyrics/scripts':
-                script=lyrics_paths()['scripts']/'Import Editable Lyrics.jsx'
-                if not script.is_file(): raise ValueError('The After Effects scripts are missing from this copy of the app.')
-                subprocess.run(['open','-R',str(script)],check=True); result={'ok':True}
             elif self.path=='/cancel':
                 with LOCK:
                     job=JOBS[req['job']]; job['cancel']=True; proc=job.get('proc')

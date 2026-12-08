@@ -26,6 +26,7 @@ def phase(job, lo, hi, stage=None, expected=None):
     job.update(span=(float(lo), float(hi)), phase_started=time.monotonic(), expected=expected)
     if stage:
         job['stage'] = stage
+        job.pop('detail', None)
 
 
 def fraction(job, value):

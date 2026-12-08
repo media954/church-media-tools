@@ -101,6 +101,15 @@ def job_state(key):
         if elapsed < t + seconds:
             # Like the app: one figure for the whole job, never blank.
             state.update(state='running', stage=stage, percent=round(elapsed / total * 100, 1))
+            if stage == 'Downloading':
+                # Like the app: which track, how much and how fast, beside the stage.
+                part = (elapsed - t) / seconds
+                track = 'Video track' if part < .75 else 'Audio track'
+                whole = 84.2 if part < .75 else 6.1
+                share = part / .75 if part < .75 else (part - .75) / .25
+                state['detail'] = f'{track} · {whole * share:.1f} of {whole} MB · 6.4 MB/s'
+            elif stage == 'Processing':
+                state['detail'] = 'Joining the video and audio'
             return state
         t += seconds
 
@@ -168,7 +177,7 @@ class Handler(BaseHTTPRequestHandler):
             if lyrics_ready:
                 return self.reply({'state': 'ready', 'message': 'Ready.', 'recent': recent})
             return self.reply({'state': 'needs-setup', 'recent': recent,
-                               'message': 'Lyrics need a one-time setup (about 4 GB download).'})
+                               'message': 'Captions need a one-time setup (about 4 GB download).'})
         if p.path == '/job':
             return self.reply(job_state(parse_qs(p.query).get('id', [''])[0]))
         self.reply({'error': 'Not found'}, 404)
@@ -214,14 +223,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/lyrics/setup':
             lyrics_ready = True
             return self.reply(plan([('Creating Python environment', 1.5, False),
-                                    ('Installing lyrics packages', 3, False),
+                                    ('Installing caption packages', 3, False),
                                     ('Downloading models (about 3.5 GB)', 4, True)], result={'setup': True}))
         if path == '/lyrics':
             name = Path(str(req.get('source', 'Recording'))).stem
             srt = f'{DOWNLOADS}/Lyrics/{name} - 2026-12-07/IMPORT - Grouped Lyrics.srt'
             return self.reply(plan([('Reading recording', 1, False), ('Transcribing', 10, True),
                                     *([('Aligning timing', 2, False)] if req.get('mode') == 'timing-trial' else []),
-                                    ('Grouping lyrics', 1, False)],
+                                    ('Grouping captions', 1, False)],
                                    result={'folder': str(Path(srt).parent), 'srt': srt, 'screens': 42}, file=srt,
                                    log='Preparing locally. No assistant or cloud API is used.\n[preview] Pretend transcript.\n'))
         if path == '/update/check':
@@ -237,7 +246,7 @@ class Handler(BaseHTTPRequestHandler):
                 if req.get('job') in JOBS:
                     JOBS[req['job']]['cancelled'] = True
             return self.reply({'ok': True})
-        if path in ('/folder', '/open-folder', '/lyrics/scripts', '/update/restart'):
+        if path in ('/folder', '/open-folder', '/update/restart'):
             return self.reply({'ok': True})
         self.reply({'error': 'Unknown request'}, 400)
 

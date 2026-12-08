@@ -1,4 +1,4 @@
-// Prepare lyrics and Updates pages. Loaded after interface.js, which provides window.vf.
+// Captions and Updates pages. Loaded after interface.js, which provides window.vf.
 (() => {
   const vf = window.vf;
   const $ = id => document.getElementById(id);
@@ -32,20 +32,59 @@
     return s.state === 'cancelled' ? null : s;
   }
 
-  // ---------- Prepare lyrics ----------
+  // ---------- Captions ----------
   const lyricUI = {owner: 'lyrics', message: 'lyricMessage', metrics: 'lyricMetrics', meter: new vf.Meter('lyric'),
     details: 'lyricDetails', log: 'lyricLog'};
   let lyricState = null, lyricSource = '', lyricJob = null, lyricFile = null, lyricFolder = null, lastOutcome = null;
 
   function lyricControls(disabled) {
-    for (const id of ['chooseRecording', 'lyricMode', 'lyricLead']) $(id).disabled = disabled;
+    for (const id of ['chooseRecording', 'lyricMode', 'lyricLead', 'leadDown', 'leadUp']) $(id).disabled = disabled;
     for (const button of $('lyricRecent').querySelectorAll('button')) button.disabled = disabled;
+    if (!disabled) renderLead();
   }
+
+  // Show early by: 0–5 seconds in tenths. The − and + buttons step it; holding one keeps stepping.
+  function readLead() {
+    const value = Number($('lyricLead').value);
+    return Number.isFinite(value) ? Math.round(Math.min(5, Math.max(0, value)) * 10) / 10 : 0;
+  }
+  function renderLead(value = readLead()) {
+    $('lyricLead').value = value.toFixed(1);
+    $('lyricLead').removeAttribute('aria-invalid');
+    if (lyricJob) return;
+    $('leadDown').disabled = value <= 0;
+    $('leadUp').disabled = value >= 5;
+  }
+  for (const [id, step] of [['leadDown', -0.1], ['leadUp', 0.1]]) {
+    const button = $(id);
+    let delay = null, repeat = null;
+    const stop = () => { clearTimeout(delay); clearInterval(repeat); delay = repeat = null; };
+    const nudge = () => {
+      const next = Math.round((readLead() + step) * 10) / 10;
+      renderLead(Math.min(5, Math.max(0, next)));
+      if (button.disabled) stop();
+    };
+    button.addEventListener('pointerdown', event => {
+      if (button.disabled || event.button !== 0) return;
+      nudge();
+      delay = setTimeout(() => { repeat = setInterval(nudge, 70); }, 380);
+    });
+    for (const type of ['pointerup', 'pointerleave', 'pointercancel']) button.addEventListener(type, stop);
+    // Keyboard (Space / Enter) still steps once per press.
+    button.addEventListener('click', event => { if (event.detail === 0) nudge(); });
+  }
+  $('lyricLead').addEventListener('change', () => renderLead());
+  $('lyricLead').addEventListener('keydown', event => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    renderLead(Math.min(5, Math.max(0, Math.round((readLead() + (event.key === 'ArrowUp' ? .1 : -.1)) * 10) / 10)));
+  });
+  renderLead();
 
   function renderLyricButton() {
     const state = lyricState?.state;
-    const label = {ready: 'Prepare lyrics', 'needs-setup': 'Set up lyrics',
-      'needs-update': 'Update lyrics setup', 'needs-repair': 'Repair lyrics setup'}[state] || 'Prepare lyrics';
+    const label = {ready: 'Make captions', 'needs-setup': 'Set up captions',
+      'needs-update': 'Update captions setup', 'needs-repair': 'Repair captions setup'}[state] || 'Make captions';
     $('lyricStart').textContent = label;
     $('lyricStart').disabled = !!lyricJob || !state || state === 'unsupported' ||
       (state === 'ready' && !lyricSource);
@@ -60,7 +99,7 @@
     show('lyricFinder', false);
     show('lyricFolder', false);
     if (lyricState?.state === 'ready') {
-      $('lyricHeadline').textContent = 'Ready to prepare lyrics';
+      $('lyricHeadline').textContent = 'Ready to make captions';
       $('lyricMessage').textContent = '';
     }
     renderLyricButton();
@@ -106,16 +145,16 @@
         $('lyricHeadline').textContent = lastOutcome.headline;
         $('lyricMessage').textContent = lastOutcome.message;
       } else if (lyricState.state === 'ready') {
-        $('lyricHeadline').textContent = lyricSource ? 'Ready to prepare lyrics' : 'Choose a recording to begin';
+        $('lyricHeadline').textContent = lyricSource ? 'Ready to make captions' : 'Choose a recording to begin';
         $('lyricMessage').textContent = '';
       } else {
-        $('lyricHeadline').textContent = {unsupported: 'Not available on this Mac', 'needs-repair': 'The lyrics setup needs a repair',
-          'needs-update': 'The lyrics setup needs an update'}[lyricState.state] || 'One-time setup needed';
+        $('lyricHeadline').textContent = {unsupported: 'Not available on this Mac', 'needs-repair': 'The captions setup needs a repair',
+          'needs-update': 'The captions setup needs an update'}[lyricState.state] || 'One-time setup needed';
         $('lyricMessage').textContent = lyricState.message +
           (lyricState.state === 'unsupported' ? '' : ' Keep the app open until it finishes.');
       }
     } catch (error) {
-      $('lyricHeadline').textContent = 'Could not check the lyrics setup';
+      $('lyricHeadline').textContent = 'Could not check the captions setup';
       $('lyricMessage').textContent = error.message;
     }
     renderLyricButton();
@@ -137,7 +176,7 @@
       const lead = Number($('lyricLead').value);
       if (!Number.isFinite(lead) || lead < 0 || lead > 5) {
         $('lyricLead').setAttribute('aria-invalid', 'true');
-        $('lyricMessage').textContent = 'Choose a lead between 0 and 5 seconds.';
+        $('lyricMessage').textContent = 'Choose a time between 0 and 5 seconds.';
         return;
       }
       $('lyricLead').removeAttribute('aria-invalid');
@@ -158,7 +197,7 @@
     show('lyricFinder', false);
     show('lyricFolder', false);
     $('lyricLog').textContent = '';
-    $('lyricHeadline').textContent = setup ? 'Setting up lyrics' : 'Preparing lyrics';
+    $('lyricHeadline').textContent = setup ? 'Setting up captions' : 'Making captions';
     $('lyricMessage').textContent = 'Starting…';
     lyricControls(true);
     setActive(true);
@@ -170,18 +209,18 @@
       if (!result) {
         $('lyricHeadline').textContent = 'Cancelled';
       } else if (setup) {
-        $('lyricHeadline').textContent = 'Lyrics are set up';
-        $('lyricMessage').textContent = lyricSource ? 'You can prepare lyrics now.' : 'Choose a recording to begin.';
+        $('lyricHeadline').textContent = 'Captions are set up';
+        $('lyricMessage').textContent = lyricSource ? 'You can make captions now.' : 'Choose a recording to begin.';
       } else {
         lyricFile = result.file;
-        $('lyricHeadline').textContent = `Ready: ${result.result?.screens ?? ''} lyric screens`;
+        $('lyricHeadline').textContent = `Ready: ${result.result?.screens ?? ''} caption screens`;
         $('lyricMessage').textContent = 'Import “IMPORT - Grouped Lyrics.srt” into After Effects. Review wording and timing first.';
         lyricFolder = result.result?.folder || null;
         show('lyricFinder', !!lyricFile);
         show('lyricFolder', !!lyricFolder);
       }
     } catch (error) {
-      $('lyricHeadline').textContent = setup ? 'Setup stopped' : 'Lyrics stopped';
+      $('lyricHeadline').textContent = setup ? 'Setup stopped' : 'Captions stopped';
       $('lyricMessage').textContent = error.message;
       show('lyricDetails', true);
     } finally {
@@ -205,9 +244,8 @@
   };
   $('lyricFinder').onclick = () => vf.reveal(lyricFile).catch(error => { $('lyricMessage').textContent = error.message; });
   $('lyricFolder').onclick = () => vf.api('/open-folder', {folder: lyricFolder}).catch(error => { $('lyricMessage').textContent = error.message; });
-  $('aeScripts').onclick = () => vf.api('/lyrics/scripts', {}).catch(error => { $('lyricMessage').textContent = error.message; });
 
-  // A finished download can go straight into lyric preparation.
+  // A finished download can go straight into captions.
   vf.onDownloaded = file => {
     show('toLyrics', MEDIA.test(file));
     $('toLyrics').onclick = () => { vf.tab('lyrics'); setSource(file); };
@@ -325,7 +363,7 @@
   $('updateRestart').onclick = async () => {
     if (!readyJob) return;
     if (window.downloadActive === true) {
-      $('updateMessage').textContent = 'Finish or cancel the current download or lyrics job, then restart.';
+      $('updateMessage').textContent = 'Finish or cancel the current download or captions job, then restart.';
       return;
     }
     $('updateRestart').disabled = true;
