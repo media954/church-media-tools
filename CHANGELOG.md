@@ -2,6 +2,11 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.12.2: The Premiere plugin can be downloaded from the repository
+
+- `Import Styled Captions 1.0.0.ccx` is now kept in `Premiere Importer/release/`, with a direct download link and a one-line `curl` command in [docs/premiere-styled-captions.md](docs/premiere-styled-captions.md#install). It's the same package `build.py` makes, with both templates in it.
+- A GitHub release can still be made from it; that needs a GitHub sign-in the development PC doesn't have.
+
 ## 1.12.1: The two caption templates are in, and the plugin package builds
 
 - The editor's two exported templates are now in `Premiere Importer/plugin/templates/` as `Gold with black box.mogrt` (Coolvetica) and `White single-word.mogrt` (Bebas Neue). They were pushed under the earlier names on the `premiere-caption-templates` branch.

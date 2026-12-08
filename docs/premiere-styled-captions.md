@@ -43,7 +43,9 @@ to the captions the way the glow is added.
 
 ## Install
 
-1. Get `Import Styled Captions 1.0.0.ccx` from the GitHub release.
+1. Download [`Import Styled Captions 1.0.0.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.0.ccx)
+   (it's kept in the repository at `Premiere Importer/release/`). From a terminal on the Mac:
+   `curl -L -o "$HOME/Downloads/Import Styled Captions 1.0.0.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.0.ccx"`
 2. Quit Premiere, then double-click the `.ccx` file. Creative Cloud installs it (it may say the plugin isn't from the
    Adobe marketplace; that's expected for a plugin made for this church).
 3. Open Premiere. The panel is under **Window › UXP Plugins › Import Styled Captions** (in some versions the menu is
@@ -85,13 +87,15 @@ Before adding anything, the plugin checks the whole file: times, lengths, overla
 stops with a message and the sequence isn't touched. After the first caption it checks that no other clip moved and
 that the template's text could be set; if not, it removes that caption and stops.
 
-## Packaging (for whoever makes the release)
+## Packaging (after changing the plugin or a template)
 
 1. Copy the two exported templates into `Premiere Importer/plugin/templates/`, named exactly
    `White single-word.mogrt` and `Gold with black box.mogrt`.
 2. Run `python3 "Premiere Importer/build.py"`. It makes `Premiere Importer/dist/Import Styled Captions 1.0.0.ccx`, and
    refuses if a template is missing.
-3. Attach the `.ccx` to a GitHub release.
+3. Raise `version` in `Premiere Importer/plugin/manifest.json` first, so Premiere sees an update, and copy the new
+   `.ccx` into `Premiere Importer/release/` (replacing the old one) so the download link above serves it. It can also be
+   attached to a GitHub release.
 
 ## Check template (the prototype from the issue)
 
