@@ -9,6 +9,7 @@
 - **Export options** is open by default.
 - **Live download status.** Beside "Downloading" the status line says what is happening now: which track (video or audio), how much has arrived and how fast, or steps like "Talking to YouTube" and "Joining the video and audio".
 - Buttons squeeze in slightly when pressed and spring back (off when the Mac's Reduce Motion is on).
+- **Top tabs:** the highlight and underline slide smoothly to the tab you pick (stretching toward it, then settling), and only the tab's word squeezes when pressed.
 
 ## Downloading improvements
 

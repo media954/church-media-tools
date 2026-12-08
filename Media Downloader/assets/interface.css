@@ -57,7 +57,8 @@ button { transition: transform .26s cubic-bezier(.34, 1.56, .64, 1); }
 button:active:not(:disabled) { transform: scale(.94); transition-duration: .07s; transition-timing-function: ease-out; }
 .rail button, .rail button:active:not(:disabled) { transition: none; transform: translateX(-50%); }
 @media (prefers-reduced-motion: reduce) {
-  button { transition: none; }
+  button, .tab-label, .tab-glider.animate, .tab-glider.animate.to-left { transition: none; }
+  .tabs button:active:not(:disabled) .tab-label { transform: none; }
   button:active:not(:disabled):not(.handle):not(.playhead) { transform: none; }
 }
 button.primary { background: var(--primary); color: var(--primary-ink); border-color: transparent; font-weight: 600; }
@@ -113,18 +114,31 @@ h2 { font-size: 15px; font-weight: 600; }
 .brand img { width: 26px; height: 22px; object-fit: contain; }
 .brand strong { font-size: 14px; font-weight: 600; white-space: nowrap; }
 .tabs {
-  display: flex; align-self: stretch; align-items: stretch; gap: 6px;
+  position: relative; display: flex; align-self: stretch; align-items: stretch; gap: 6px;
 }
 .tabs button {
-  position: relative; min-width: 90px; padding: 4px 14px;
+  position: relative; z-index: 1; min-width: 90px; padding: 4px 14px;
   border: 0; border-radius: 0; background: transparent; color: var(--muted);
+  transition: color .3s ease;
 }
-.tabs button:hover:not(:disabled) { color: var(--ink); }
+.tabs button:hover:not(:disabled) { color: var(--ink); background: transparent; }
 .tabs button.active, .tabs button.active:hover { color: var(--accent); font-weight: 650; }
-.tabs button.active::after {
-  content: ""; position: absolute; inset: auto 12px 0;
-  height: 2px; border-radius: 2px; background: currentColor;
+/* Only the words squeeze when a tab is pressed; the tab itself stays put. */
+.tabs button:active:not(:disabled) { transform: none; }
+.tab-label { display: inline-block; transition: transform .3s cubic-bezier(.34, 1.56, .64, 1); }
+.tabs button:active:not(:disabled) .tab-label { transform: scale(.88); transition-duration: .08s; transition-timing-function: ease-out; }
+/* One highlight and underline that slide to the chosen tab. The leading edge moves first and the
+   trailing edge catches up, so it stretches toward the new tab and settles with a little spring. */
+.tab-glider { position: absolute; z-index: 0; top: 0; bottom: 0; left: 0; right: 100%; pointer-events: none; transition: opacity .2s ease; }
+.tab-glider::before {
+  content: ""; position: absolute; inset: 9px 2px 8px; border-radius: 8px; background: var(--accent-surface);
 }
+.tab-glider::after {
+  content: ""; position: absolute; inset: auto 12px 0; height: 2px; border-radius: 2px; background: var(--accent);
+}
+.tab-glider.off { opacity: 0; }
+.tab-glider.animate { transition: right .32s cubic-bezier(.3, 1.35, .5, 1), left .5s cubic-bezier(.3, 1.25, .5, 1) .04s, opacity .2s ease; }
+.tab-glider.animate.to-left { transition: left .32s cubic-bezier(.3, 1.35, .5, 1), right .5s cubic-bezier(.3, 1.25, .5, 1) .04s, opacity .2s ease; }
 .topbar-end { display: flex; justify-content: flex-end; }
 button.icon-button {
   min-height: 32px; padding: 4px 9px;

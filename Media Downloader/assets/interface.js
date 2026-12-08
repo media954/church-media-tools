@@ -67,6 +67,23 @@ $('backgroundCancel').onclick = async () => {
   }
 };
 
+// The highlight under the top tabs slides from the old tab to the new one (hidden on Settings).
+const glider = document.querySelector('.tab-glider');
+function placeGlider(animate = true) {
+  const nav = glider.parentElement, active = nav.querySelector('button.active');
+  glider.classList.toggle('off', !active);
+  if (!active) return;
+  const left = active.offsetLeft, right = nav.clientWidth - left - active.offsetWidth;
+  const before = parseFloat(glider.style.left);
+  glider.classList.toggle('animate', animate && Number.isFinite(before));
+  glider.classList.toggle('to-left', left < before);
+  glider.style.left = left + 'px';
+  glider.style.right = right + 'px';
+}
+placeGlider(false);
+document.fonts?.ready.then(() => placeGlider(false));
+addEventListener('resize', () => placeGlider(false));
+
 function tab(name) {
   const changed = page !== name;
   page = name;
@@ -77,6 +94,7 @@ function tab(name) {
     if (selected) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
+  placeGlider();
   if (changed) $('workspace').scrollTop = 0;
   renderBackgroundJob();
   pagers[name]?.render();
