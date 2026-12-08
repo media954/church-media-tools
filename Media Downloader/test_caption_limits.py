@@ -222,17 +222,23 @@ class ServerLimitTests(Temp):
         server.HISTORY.write_text(json.dumps([record]))
         return home, media
 
-    def test_words_setting_is_remembered_and_checked(self):
-        self.assertEqual(server.save_preferences({'caption_words': 6})['caption_words'], 6)
-        self.assertEqual(server.words_for({}), 6)
+    def test_new_exports_ignore_a_remembered_words_setting(self):
+        # Words per caption moved to the Premiere panel (1.14.0). A value an earlier version saved
+        # doesn't change new runs, and isn't written again; a request's own value (a rebuild) still counts.
+        server.PREFERENCES.write_text(json.dumps({'caption_words': 6, 'accent': 'mint'}))
+        self.assertEqual(server.words_for({}), 4)
+        self.assertEqual(server.words_for({'words': 2}), 2)
         with self.assertRaisesRegex(ValueError, '1 to 12'):
-            server.save_preferences({'caption_words': 20})
+            server.words_for({'words': 20})
+        saved = server.save_preferences({'caption_words': 3, 'accent': 'mint'})
+        self.assertNotIn('caption_words', saved)
+        self.assertNotIn('caption_words', json.loads(server.PREFERENCES.read_text()))
 
     def test_retired_premiere_style_setting_still_loads(self):
         # 1.9.0 saved a Premiere style reminder; those settings files keep working, and the name is
         # neither offered to the page's controls nor written again.
         server.PREFERENCES.write_text(json.dumps({'caption_words': 2, 'premiere_style': 'VF Box', 'accent': 'mint'}))
-        self.assertEqual((server.client_preferences()['caption_words'], server.words_for({})), (2, 2))
+        self.assertEqual(server.words_for({}), 4)
         saved = server.save_preferences({'premiere_style': 'Other', 'caption_words': 3})
         self.assertNotIn('premiere_style', saved)
         self.assertNotIn('premiere_style', json.loads(server.PREFERENCES.read_text()))

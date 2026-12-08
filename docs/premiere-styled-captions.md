@@ -3,8 +3,8 @@
 One panel in Premiere that turns a Media Tools captions file into timed, editable caption graphics on their own video
 track, in one of the editor's two styles. From [issue #3](https://github.com/media954/church-media-tools/issues/3).
 
-Each Media Tools caption run (from 1.13.0) holds three files, named by what they're for. Use **Reveal Premiere
-captions** on the finished Captions screen to find the first one:
+Each Media Tools caption run (from 1.13.0) holds three files, named by what they're for. **Show Premiere caption file** on the finished Captions
+screen selects the first one in Finder:
 
 | File | What it's for |
 | --- | --- |
@@ -18,10 +18,12 @@ What it does depends on the timing in the file, which the panel shows as soon as
 
 | Timing | From | What the plugin does |
 | --- | --- | --- |
-| word timings | a Whisper run, or YouTube automatic subtitles | regroups to the words per caption, half a second early for reading, as the SRT does |
+| word timings | a Whisper run, or YouTube automatic subtitles | regroups to the panel's words per caption, half a second early for reading |
 | whole-caption timing | any SRT, or a transcript from uploaded YouTube subtitles | keeps the captions, or splits long ones (see below) |
 
-Word-timed files give the accurate result, especially for one word at a time.
+Word-timed files give the accurate result, especially for one word at a time. **How many words each caption shows is
+chosen here, in the panel** (Media Tools no longer has that setting): the Premiere file keeps every word time, so the
+same file can be added again at another setting without transcribing again. Each import goes on its own new track.
 
 Needs **Premiere 25.6 or later**; the editor's Mac has Premiere 2027 (27.x), where writing caption text through a
 template is documented.
@@ -52,9 +54,9 @@ to the captions the way the glow is added.
 
 ## Install
 
-1. Download [`Import Styled Captions 1.0.1.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.1.ccx)
+1. Download [`Import Styled Captions 1.0.2.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.2.ccx)
    (it's kept in the repository at `Premiere Importer/release/`). From a terminal on the Mac:
-   `curl -L -o "$HOME/Downloads/Import Styled Captions 1.0.1.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.1.ccx"`
+   `curl -L -o "$HOME/Downloads/Import Styled Captions 1.0.2.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.2.ccx"`
 2. Quit Premiere, then double-click the `.ccx` file. Creative Cloud installs it (it may say the plugin isn't from the
    Adobe marketplace; that's expected for a plugin made for this church).
 3. Open Premiere. The panel is under **Window › UXP Plugins › Import Styled Captions** (in some versions the menu is
@@ -76,6 +78,9 @@ inside the unzipped `.ccx` (it's a zip file), then **Load**.
    panel says how many it added and on which track.
 
 Each caption is a separate graphic: double-click it in the Program Monitor to fix a word, or drag its ends.
+
+The panel scrolls inside itself (wheel, trackpad, or Tab to move between controls), so in a short dock the
+lower settings, **Add captions** and **Check template** are still reachable.
 
 ### Files with no word times
 
@@ -100,7 +105,7 @@ that the template's text could be set; if not, it removes that caption and stops
 
 1. Copy the two exported templates into `Premiere Importer/plugin/templates/`, named exactly
    `White single-word.mogrt` and `Gold with black box.mogrt`.
-2. Run `python3 "Premiere Importer/build.py"`. It makes `Premiere Importer/dist/Import Styled Captions 1.0.1.ccx`, and
+2. Run `python3 "Premiere Importer/build.py"`. It makes `Premiere Importer/dist/Import Styled Captions 1.0.2.ccx`, and
    refuses if a template is missing.
 3. Raise `version` in `Premiere Importer/plugin/manifest.json` first, so Premiere sees an update, and copy the new
    `.ccx` into `Premiere Importer/release/` (replacing the old one) so the download link above serves it. It can also be
@@ -138,7 +143,12 @@ On Windows, without Premiere (there's no Premiere on the development PC):
   files keep the earlier choice, Update from sequence says what it found, the style lock and restore, a double click
   adds each caption once, a template without `TextLayer` has its graphic removed again, and the panel still starts
   with saved settings unreadable or without Premiere's modules. Run against the 1.0.0 panel, 13 of its 14 checks fail.
+  Since 1.0.2 it also checks scrolling in frames 360 to 700 px high (the buttons and a long Check template report are
+  reachable, the page itself never scrolls, nothing widens the panel, a refresh doesn't move what's on screen, and a
+  resize keeps the scroll area at the panel's height) and that one word-timed file can be added at 4 words, again at
+  2 and again in White single-word, each on its own track.
 - The panel in a browser with `?demo` on a pretend 1080 × 1350 sequence, for the look.
 
 **Not yet checked in Premiere**: inserting the templates, writing `TextLayer`, trimming, the glow, the fonts,
-the "nothing else moved" check, retrying, saving and reopening, and installing the `.ccx`.
+the "nothing else moved" check, retrying, saving and reopening, installing the `.ccx`, and scrolling in the real dock
+and floating panel with a mouse wheel, a trackpad and the keyboard.

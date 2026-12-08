@@ -1,7 +1,14 @@
 /* Media Tools' own colours (Media Downloader/assets/interface.css defaults). Only colours differ from
    the first version; sizes and layout are unchanged. */
-body { margin: 0; color: #eeeef1; background: #171719; font: 13px/1.4 system-ui, sans-serif; }
-main { padding: 12px 14px 18px; background: #1c1c1f; }
+/* One scroll area: main is pinned to the panel's own edges (whatever size Premiere gives the dock or the
+   floating window) and scrolls vertically inside them. The page itself never scrolls, so nothing jumps
+   when sections appear or disappear. */
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body { color: #eeeef1; background: #171719; font: 13px/1.4 system-ui, sans-serif; }
+main { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow-x: hidden; overflow-y: auto;
+       box-sizing: border-box; padding: 12px 14px 18px; background: #1c1c1f; }
+/* Long file names, statuses and reports wrap instead of widening the panel. */
+p, .fact, .warning, .status, pre { overflow-wrap: break-word; word-wrap: break-word; word-break: break-word; }
 h1 { font-size: 16px; font-weight: 700; margin: 0 0 12px; color: #eeeef1; }
 section { margin-bottom: 14px; }
 .is-hidden { display: none; }

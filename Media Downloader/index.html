@@ -199,30 +199,13 @@
         <div class="step-value"><input id="lyricLead" type="number" inputmode="decimal" min="0" max="5" step="0.1" value="0"><span class="muted">sec</span></div>
         <button type="button" id="leadUp" class="step-button" aria-label="Show 0.1 seconds earlier">+</button>
       </div>
-      <label for="captionWords">Words per caption</label>
-      <select id="captionWords">
-          <option value="1">1 · one word at a time</option>
-          <option value="2">2</option>
-          <option value="3">3</option>
-          <option value="4" selected>4 · default</option>
-          <option value="5">5</option>
-          <option value="6">6</option>
-          <option value="7">7</option>
-          <option value="8">8</option>
-          <option value="9">9</option>
-          <option value="10">10</option>
-          <option value="11">11</option>
-          <option value="12">12</option>
-      </select>
     </div>
-          <div id="wordsPreview" class="words-preview hidden" aria-live="polite">
-            <div class="words-preview-head"><b>Preview</b><span id="previewFrom" class="muted"></span></div>
-            <ol id="previewList" class="preview-list"></ol>
-            <p id="previewNote" class="muted"></p>
-            <div class="preview-actions">
-              <button id="wordTimings" type="button" class="ghost hidden">Generate word timings for this excerpt</button>
-              <button id="lyricRebuild" type="button" class="hidden"></button>
-            </div>
+          <p class="muted grouping-note">How many words each caption shows is chosen in Premiere, in the Import Styled
+            Captions panel. The Captions SRT for other editors groups up to 4 words.</p>
+          <div id="wordHint" class="word-hint hidden">
+            <p class="muted">These subtitles are timed by whole sentences, so in Premiere each caption keeps a whole
+              sentence. For captions of a few words, generate word timings on this Mac.</p>
+            <button id="wordTimings" type="button" class="ghost">Generate word timings for this excerpt</button>
           </div>
           <details id="premiereGuide" class="premiere-guide">
             <summary>Set the caption look in Premiere (first time)</summary>
@@ -245,14 +228,23 @@
             <b id="lyricHeadline"></b>
             <div id="lyricMessage" role="status"></div>
             <small id="lyricSetupNote" class="muted"></small>
-            <ul id="lyricFiles" class="result-files hidden"></ul>
+            <div id="lyricResult" class="lyric-result hidden">
+              <p class="result-file"><b id="resultName"></b></p>
+              <p id="resultHow" class="muted"></p>
+              <p id="resultProblem" class="result-problem hidden" role="alert"></p>
+              <details id="otherFiles" class="other-files hidden">
+                <summary>Other files</summary>
+                <div class="other-actions">
+                  <button id="showSrt" type="button" class="hidden">Show SRT file</button>
+                  <button id="showShorts" type="button" class="hidden">Show transcript for shorts</button>
+                  <button id="openOutput" type="button" class="hidden">Open output folder</button>
+                </div>
+              </details>
+            </div>
             <div id="lyricMetrics" class="meter hidden"><progress id="lyricProgress" max="100" aria-label="Captions progress"></progress><div class="metrics"><b id="lyricPercent"></b><span id="lyricElapsed"></span><span id="lyricEta"></span></div></div>
           </div>
           <div class="job-actions">
-            <button id="lyricFolder" class="hidden">Open recording folder</button>
-            <button id="lyricFinder" class="hidden">Reveal Captions SRT</button>
-            <button id="lyricShare" class="hidden">Reveal Send for shorts</button>
-            <button id="lyricPremiere" class="primary hidden">Reveal Premiere captions</button>
+            <button id="lyricShow" class="primary hidden">Show Premiere caption file</button>
             <button id="lyricCancel" class="danger hidden">Cancel captions</button>
             <button id="lyricStart" class="primary" disabled>Make captions</button>
           </div>

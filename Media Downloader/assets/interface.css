@@ -509,18 +509,17 @@ summary:hover { color: var(--ink); }
 .source-note.problem { color: var(--danger, #ff8a80); }
 .transcript-choice { display: grid; gap: 4px; min-width: 0; }
 .transcript-choice select { width: 100%; }
-.result-files { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 3px; font-size: 12.5px; color: var(--muted); }
-.result-files b { color: var(--ink); font-weight: 600; }
-.result-files span { overflow-wrap: anywhere; }
+.lyric-result { display: grid; gap: 2px; margin-top: 6px; font-size: 13px; }
+.lyric-result p { margin: 0; }
+.result-file b { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
+.result-problem { color: var(--danger); }
+.other-files { margin-top: 6px; font-size: 13px; }
+.other-files summary { cursor: pointer; color: var(--muted); width: max-content; }
+.other-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 /* Words per caption preview: the first captions as the SRT will have them. */
-.words-preview { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
-.words-preview-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 13px; }
-.words-preview-head .muted { font-size: 12px; }
-.preview-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; }
-.preview-list li { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); gap: 10px; font-size: 13px; }
-.preview-list time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
-.preview-list .over { color: var(--danger, #ff8a80); }
-.words-preview p { margin: 0; font-size: 12.5px; }
+.grouping-note { margin: 0; font-size: 12.5px; }
+.word-hint { display: grid; gap: 6px; justify-items: start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.word-hint p { margin: 0; font-size: 12.5px; }
 .preview-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .preview-actions:has(> .hidden + .hidden) { display: none; }
 .premiere-guide summary { color: var(--ink); min-height: 30px; padding-block: 5px; cursor: pointer; }

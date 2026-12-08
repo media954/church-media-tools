@@ -47,9 +47,8 @@ function renderBackgroundJob() {
 
 $('backgroundView').onclick = () => {
   if (backgroundJob) {
-    const owner = backgroundJob.owner;
-    tab(owner);
-    $(owner === 'updates' ? 'updatesNav' : owner + 'Nav').focus();
+    // To the job's own progress, on its page.
+    go({download: 'jobFooter', lyrics: 'lyricHeadline', updates: 'updateHeadline'}[backgroundJob.owner]);
   }
 };
 $('backgroundCancel').onclick = async () => {
@@ -198,7 +197,48 @@ function enterPage(name, from) {
   });
 }
 
+/* Takes the editor to something: opens its tab (with the usual highlight, heading and entrance motion),
+   opens any closed section around it, waits for the layout, then scrolls the content pane just enough to
+   show it and moves keyboard focus there, once, without a second jump. Already on screen: focus only.
+   Only for something the editor just asked for; background jobs and refreshes never call this. A newer
+   go(), or picking a tab, cancels one still waiting, so two quick switches don't jump back. */
+let goTicket = 0;
+function go(target, {block = 'nearest'} = {}) {
+  const element = typeof target === 'string' ? $(target) : target;
+  if (!element) return;
+  const home = element.closest('.page');
+  const name = home && home.id.endsWith('Tab') ? home.id.slice(0, -3) : null;
+  if (name && name !== page) tab(name);
+  for (let open = element.closest('details'); open; open = open.parentElement?.closest('details')) {
+    if (open !== element) open.open = true;
+  }
+  const ticket = ++goTicket;
+  // After the next layout: two frames, or a short timer when frames are paused (a window in the background).
+  let done = false;
+  const afterLayout = fn => {
+    const run = () => { if (!done) { done = true; fn(); } };
+    requestAnimationFrame(() => requestAnimationFrame(run));
+    setTimeout(run, 80);
+  };
+  afterLayout(() => {
+    if (ticket !== goTicket || !element.getClientRects().length) return;
+    const pane = $('workspace');
+    const view = pane.getBoundingClientRect();
+    const box = element.getBoundingClientRect();
+    const margin = 16;
+    if (box.top < view.top + margin || box.bottom > view.bottom - margin) {
+      const above = box.top - view.top - margin;
+      const below = box.bottom - view.bottom + margin;
+      const move = block === 'start' || box.height > view.height - 2 * margin || above < 0 ? above : below;
+      pane.scrollTo({top: Math.max(0, pane.scrollTop + move), behavior: reduceMotion.matches ? 'auto' : 'smooth'});
+    }
+    if (element.tabIndex < 0 && !element.hasAttribute('tabindex')) element.setAttribute('tabindex', '-1');
+    element.focus({preventScroll: true});
+  });
+}
+
 function tab(name) {
+  goTicket++;   // picking a tab cancels a go() still on its way
   const changed = page !== name;
   const from = page;
   page = name;
@@ -223,19 +263,15 @@ function tab(name) {
 }
 
 $('newDownload').onclick = () => {
-  tab('download');
-  if (isLocked) return;
+  if (isLocked) { tab('download'); return; }
   resetVideo();
   $('url').value = '';
   refreshLinkMode();
-  $('url').focus();
+  go('url');
 };
 $('downloadNav').onclick = () => tab('download');
 $('historyNav').onclick = () => tab('history');
-$('recentHistory').onclick = () => {
-  tab('history');
-  $('historySearch').focus();
-};
+$('recentHistory').onclick = () => go('historySearch');
 
 function time(seconds, exact = true) {
   const units = Math.round(Math.max(0, seconds || 0) * (exact ? 100 : 1));
@@ -895,7 +931,7 @@ function reveal(path) { return api('/folder',{file:path}); }
 $('finder').onclick = () => reveal(lastFile).catch(fail);
 function reloadRecord(record) {
   if (isLocked || typeof record.request?.url !== 'string') return;
-  tab('download');
+  go('url', {block: 'start'});
   loadVideo(record.request.url,record.request);
 }
 function historyLabel(record, recent = false) {
@@ -1144,7 +1180,7 @@ $('lightnessReset').onclick = () => {
   saveAppearance({lightness: 0});
   lightness.focus();
 };
-Object.assign(window.vf, { api, show, tab, time, reveal, refreshHistory, Meter, pagers, track, reconnecting });
+Object.assign(window.vf, { api, show, tab, go, time, reveal, refreshHistory, Meter, pagers, track, reconnecting });
 const initialState = JSON.parse($('initialState').textContent);
 const saved = initialState.preferences;
 if (Array.from($('kind').options).some(option => option.value === saved.kind)) $('kind').value = saved.kind;

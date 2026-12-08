@@ -101,8 +101,6 @@ def save_preferences(req):
         if 'accent' in req:
             if req['accent'] not in ACCENTS: raise ValueError('Choose one of the accent colours.')
             data['accent']=req['accent']
-        if 'caption_words' in req:
-            data['caption_words']=caption_groups.checked_words(req['caption_words'])
         if 'lightness' in req:
             if not valid_lightness(req['lightness']):
                 raise ValueError('Choose a grey lightness between -100 and 100 in steps of 5.')
@@ -114,6 +112,7 @@ def save_preferences(req):
             data.pop('greys', None)  # the old Cool/Warm choice, now carried by the slider
         data.pop('appearance',None)  # left over from the old appearance settings
         data.pop('premiere_style',None)  # the retired Premiere style reminder (1.9.0)
+        data.pop('caption_words',None)  # words per caption is chosen in the Premiere panel since 1.14.0
         temp=PREFERENCES.with_suffix('.tmp');temp.write_text(json.dumps(data));temp.replace(PREFERENCES)
     return data
 
@@ -1001,9 +1000,11 @@ def youtube_tracks(url):
     return subtitle_choices(data)
 
 def words_for(req):
-    """Words per caption for a run: the request's, else the remembered setting, else 4."""
+    """Words per caption for a run's SRT: the request's (older pages and rebuilds send one), else 4.
+    Since 1.14.0 the Premiere panel chooses the grouping at import, from the full word times in the
+    Premiere JSON; a words setting remembered by an earlier version is ignored."""
     value=req.get('words')
-    if value is None: value=preferences().get('caption_words',caption_groups.DEFAULT_WORDS)
+    if value is None: value=caption_groups.DEFAULT_WORDS
     return caption_groups.checked_words(value)
 
 def caption_runs(source,record):

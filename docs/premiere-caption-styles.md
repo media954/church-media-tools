@@ -1,12 +1,14 @@
 # Caption looks in Premiere
 
-Media Tools decides **where captions break** (Words per caption). Premiere decides **how they look**. The Captions SRT holds only the words and their times, so the font, colours and box are set once in Premiere, saved as a **Track Style**, and applied to each new SRT.
+This page is for the **Captions SRT**. (For styled graphics with your own words per caption, use the Import Styled
+Captions panel instead: [premiere-styled-captions.md](premiere-styled-captions.md).) The SRT groups up to 4 words per
+caption. Premiere decides **how they look**. The Captions SRT holds only the words and their times, so the font, colours and box are set once in Premiere, saved as a **Track Style**, and applied to each new SRT.
 
 The steps follow Adobe's guide, [Create styles for captions](https://helpx.adobe.com/premiere/desktop/add-text-images/insert-captions/create-styles-for-captions.html) (updated January 2026). Menu names can differ slightly between Premiere versions.
 
 ## First time: make the style
 
-1. In Media Tools, choose **Words per caption** (4 is the default) and make the captions. Use **Reveal Captions SRT** on the finished screen.
+1. In Media Tools, make the captions. On the finished screen, open **Other files** and click **Show SRT file**.
 2. In Premiere, import the `02 - CAPTIONS SRT - <title>.srt` file (`<title> - Captions.srt` in runs made before 1.13.0) (**File › Import**) and drag it onto the timeline above the video. Premiere makes a caption track from it.
 3. Select the captions on that track in the Timeline.
 4. In the **Properties** panel set:
@@ -20,17 +22,19 @@ The steps follow Adobe's guide, [Create styles for captions](https://helpx.adobe
 
 ## Every time after that
 
-1. Make the captions, then **Reveal Captions SRT**.
+1. Make the captions, then **Other files › Show SRT file**.
 2. Import the SRT and drag it onto the timeline.
 3. Select its captions and choose your style from the **Track style** menu.
 
 ## Changing where captions break
 
-Change **Words per caption**. If the recording already has captions, use **Rebuild SRT from Run NNN**. It makes a new run from the saved timings in a second, without transcribing again, and leaves the earlier runs as they are. Import the new SRT and apply the same style.
+Since 1.14.0 the words per caption are chosen in Premiere, in the **Import Styled Captions** panel, from the
+`01 - PREMIERE CAPTIONS` file; Media Tools no longer has that setting. The SRT always groups up to 4 words.
 
-Subtitles that YouTube times only by whole sentences can't be split exactly. The preview marks those captions, and **Generate word timings for this excerpt** switches to transcribing on the Mac, which times every word.
+Subtitles that YouTube times only by whole sentences can't be split exactly. The Captions page says so when you choose
+them, and **Generate word timings for this excerpt** switches to transcribing on the Mac, which times every word.
 
 ## Checked so far
 
 - The steps above match Adobe's guide. They have **not yet been tried in Premiere** for this project: import a four-word SRT, save *VF Box*, apply it to a second sequence, then save and apply a second style with the background off.
-- Words per caption, the preview and rebuilding are covered by `Media Downloader/test_caption_limits.py`.
+- Grouping, the retired words setting and rebuilding are covered by `Media Downloader/test_caption_limits.py`.

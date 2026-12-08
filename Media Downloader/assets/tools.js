@@ -37,7 +37,6 @@
     details: 'lyricDetails', log: 'lyricLog'};
   let lyricState = null, lyricSource = '', sourceInfo = null, lyricJob = null, lastOutcome = null, lastResult = null;
   let tracks = [], tracksFor = '', tracksState = '', currentTab = 'download', pickedTrack = '';
-  let preview = null, previewKey = '', previewTimer = null;
   const fileName = path => String(path).split(/[\\/]/).filter(Boolean).pop() || String(path);
   const languageName = code => {
     if (!code) return '';
@@ -47,8 +46,7 @@
   const KIND_LABEL = {'youtube-uploaded': 'Uploaded', 'youtube-auto': 'Auto-generated', subtitles: 'Subtitles'};
 
   function lyricControls(disabled) {
-    for (const id of ['chooseRecording', 'lyricLead', 'leadDown', 'leadUp', 'useLatest', 'captionWords', 'lyricRebuild',
-      'wordTimings']) $(id).disabled = disabled;
+    for (const id of ['chooseRecording', 'lyricLead', 'leadDown', 'leadUp', 'useLatest', 'wordTimings']) $(id).disabled = disabled;
     $('transcriptFrom').disabled = disabled || !lyricSource;
     for (const button of $('lyricRecent').querySelectorAll('button')) button.disabled = disabled;
     if (!disabled) renderLead();
@@ -63,7 +61,6 @@
     $('lyricLead').value = value.toFixed(1);
     $('lyricLead').removeAttribute('aria-invalid');
     if (lyricJob) return;
-    schedulePreview();
     $('leadDown').disabled = value <= 0;
     $('leadUp').disabled = value >= 5;
   }
@@ -93,83 +90,25 @@
   });
   renderLead();
 
-  // ----- Words per caption, and a preview of how the recording breaks up -----
-  const prefs = initial.preferences || {};
-  $('captionWords').value = String(prefs.caption_words || 4);
-  const captionWords = () => Number($('captionWords').value) || 4;
-  const remember = data => vf.api('/preferences', data).catch(error => { $('lyricMessage').textContent = error.message; });
-  $('captionWords').addEventListener('change', () => { remember({caption_words: captionWords()}); schedulePreview(); });
-
-  function schedulePreview() {
-    clearTimeout(previewTimer);
-    previewTimer = setTimeout(refreshPreview, 200);
+  // ----- Whole-sentence subtitles: say what that means in Premiere, and offer word timings -----
+  // How many words each caption shows is chosen in the Premiere panel at import (1.14.0); the run keeps
+  // every word time the source has, so nothing here tunes that. Subtitles timed only by whole sentences
+  // can't be regrouped exactly, so the page says so and offers Whisper's word timings instead.
+  function cueTimedChoice() {
+    const select = $('transcriptFrom');
+    if (!lyricSource || select.value === 'whisper' || !select.value) return false;
+    if (select.value === 'saved') return sourceInfo?.saved?.kind !== 'youtube-auto';
+    return select.selectedOptions[0]?.dataset.source !== 'auto';
   }
-  async function refreshPreview(force = false) {
-    if (!lyricSource) { show('wordsPreview', false); preview = null; previewKey = ''; return; }
-    const ask = {file: lyricSource, words: captionWords(), lead: readLead()};
-    const key = JSON.stringify(ask);
-    if (key === previewKey && !force) return;
-    previewKey = key;
-    let answer;
-    try { answer = await vf.api('/lyrics/preview', ask); }
-    catch (error) { answer = {available: false, error: error.message}; }
-    if (key !== previewKey) return;   // a newer choice is on its way
-    preview = answer;
-    renderPreview();
-  }
-  function renderPreview() {
-    show('wordsPreview', !!lyricSource);
-    const p = preview || {available: false};
-    const words = captionWords();
-    const plural = n => `${n} word${n === 1 ? '' : 's'}`;
-    $('previewFrom').textContent = p.available ? `from ${p.from}` : '';
-    $('previewList').replaceChildren(...(p.captions || []).map(c => {
-      const row = document.createElement('li');
-      const at = document.createElement('time');
-      // Short times (0:12.4): enough to find the moment, without hours on every line.
-      at.textContent = `${Math.floor(c.start / 60)}:${(c.start % 60).toFixed(1).padStart(4, '0')}`;
-      const text = document.createElement('span');
-      text.textContent = c.text;
-      if (c.text.split(/\s+/).length > words) text.className = 'over';
-      row.append(at, text);
-      return row;
-    }));
-    let note;
-    if (p.error) note = p.error;
-    else if (!p.available) note = 'A preview appears once this recording has subtitles saved with it or captions made from it.';
-    else {
-      note = `${p.count} captions of at most ${plural(words)}` + (p.count > (p.captions || []).length ? ', first few shown.' : '.');
-      if (!p.split && p.over_limit) {
-        note = `${p.over_limit} of ${p.count} captions have more than ${plural(words)}. These subtitles only time whole sentences, ` +
-          'so they can’t be split exactly. Generate word timings to split them.';
-      }
-    }
-    $('previewNote').textContent = note;
+  function renderWordHint() {
     const canTranscribe = lyricState?.state !== 'unsupported';
-    show('wordTimings', !!(p.available && !p.split && p.over_limit && canTranscribe && usesWhisper() === false));
-    const run = p.run ? fileName(p.run.replace(/[\\/][^\\/]*$/, '')) : '';
-    show('lyricRebuild', !!run);
-    if (run) {
-      $('lyricRebuild').textContent = `Rebuild SRT from ${run} at ${plural(words)}`;
-      $('lyricRebuild').title = 'Makes a new run from the timings already saved. Nothing is transcribed again, and earlier runs stay.';
-    }
+    show('wordHint', cueTimedChoice() && canTranscribe);
   }
   $('wordTimings').onclick = () => {
     pickedTrack = 'whisper';
     $('transcriptFrom').value = 'whisper';
     $('transcriptFrom').dispatchEvent(new Event('change'));
-    $('lyricStart').focus();
-  };
-  $('lyricRebuild').onclick = async () => {
-    if (lyricJob || !preview?.run) return;
-    let response;
-    try {
-      response = await vf.api('/lyrics/rebuild', {file: preview.run, words: captionWords(), lead: readLead()});
-    } catch (error) {
-      $('lyricMessage').textContent = error.message;
-      return;
-    }
-    await runLyrics(response.job, false, true);
+    vf.go('lyricStart');
   };
 
   // ----- Where the transcript comes from: YouTube's own subtitles (quick, no setup) or Whisper -----
@@ -233,13 +172,14 @@
         ? 'Automatic subtitles include word timings.' : 'Uploaded subtitles are timed by whole captions.');
     }
     $('transcriptNote').textContent = note;
+    renderWordHint();
   }
   $('transcriptFrom').addEventListener('change', () => {
     pickedTrack = $('transcriptFrom').value;
     renderTranscriptNote();
     renderLyricButton();
     renderHeadline();
-    if (preview) renderPreview();
+    renderWordHint();
   });
 
   async function lookupTracks() {
@@ -315,14 +255,13 @@
     lastOutcome = null;
     lastResult = null;
     showResult(null);
-    preview = null;
     renderTranscriptChoice();
-    refreshPreview();
     renderLatest();
     lookupTracks();
   }
   window.fileChosen = chooseSource;
-  vf.useForCaptions = path => { vf.tab('lyrics'); chooseSource(path); };
+  // From a finished download: to the Captions page, with the recording chosen and focus on it.
+  vf.useForCaptions = path => { vf.go('lyricSource'); chooseSource(path); };
 
   function renderLatest() {
     const latest = lyricState?.latest;
@@ -389,7 +328,7 @@
       button.onclick = () => {
         chooseSource(item.file);
         $('lyricRecentOptions').open = false;
-        $('lyricSource').focus();
+        vf.go('lyricSource');
       };
       return button;
     });
@@ -463,7 +402,7 @@
         return;
       }
       $('lyricLead').removeAttribute('aria-invalid');
-      request = {source: lyricSource, lead, words: captionWords()};
+      request = {source: lyricSource, lead};
       if (!whisper) {
         path = '/lyrics/captions';
         const option = $('transcriptFrom').selectedOptions[0];
@@ -485,27 +424,53 @@
   // What a run's timing is, said plainly wherever its files are listed.
   const timingName = precision => precision === 'word' ? 'word timings' : 'whole-caption timing (no per-word times)';
 
-  // The finished run: its files by what each is for, with the real path. Earlier runs may have no
-  // Premiere captions file; their SEND FOR SHORTS file works in Premiere too.
-  function showResult(result) {
+  /* The finished run: one main action, the file to choose in Premiere, named, with one sentence on what
+     to do with it. The rest sit under Other files. Only files the run has get a button, and each file
+     appears once. A run without a Premiere file (made by an older version) offers its SEND FOR SHORTS
+     file, which the panel reads too; a run with neither offers its SRT.
+     main: {path, button, how} for the main button; other: [[button id, path]]. */
+  function resultPlan(result) {
     const files = result?.files || {};
-    show('lyricPremiere', !!files.premiere);
-    show('lyricShare', !!files.share);
-    show('lyricFinder', !!files.srt);
-    show('lyricFolder', !!result?.recording_folder);
-    const timing = result?.precision ? `, ${timingName(result.precision)}` : '';
-    const list = $('lyricFiles');
-    list.replaceChildren(...[[`Premiere captions (recommended)${timing}`, files.premiere], ['Captions SRT, for any editor', files.srt],
-      ['Send for shorts', files.share]].filter(([, p]) => p).map(([label, p]) => {
-      const row = document.createElement('li');
-      const name = document.createElement('b');
-      name.textContent = label + ': ';
-      const where = document.createElement('span');
-      where.textContent = p;
-      row.append(name, where);
-      return row;
-    }));
-    show('lyricFiles', !!(files.premiere || files.share || files.srt));
+    const how = 'In Premiere, open Import Styled Captions and choose this file.';
+    let main = null;
+    if (files.premiere) main = {path: files.premiere, button: 'Show Premiere caption file', how};
+    else if (files.share) main = {path: files.share, button: 'Show caption file for Premiere', how};
+    else if (files.srt) main = {path: files.srt, button: 'Show SRT file',
+      how: 'Import it into Premiere (File › Import) or another editor.'};
+    const other = [['showSrt', files.srt], ['showShorts', files.share], ['openOutput', result?.folder || result?.recording_folder]]
+      .filter(([, path]) => path && path !== main?.path);
+    return {main, other};
+  }
+  vf.resultPlan = resultPlan;   // for checking older and partial runs from the preview
+  let resultTargets = {};
+  function showResult(result) {
+    const {main, other} = resultPlan(result);
+    resultTargets = Object.fromEntries(other);
+    if (main) resultTargets.lyricShow = main.path;
+    show('lyricResult', !!(main || other.length));
+    show('lyricShow', !!main);
+    $('lyricStart').classList.toggle('primary', !main);   // one obvious next step
+    show('resultProblem', false);
+    for (const id of ['lyricShow', 'showSrt', 'showShorts', 'openOutput']) $(id).disabled = false;
+    if (main) {
+      $('lyricShow').textContent = main.button;
+      $('resultName').textContent = fileName(main.path);
+      $('resultName').title = main.path;
+      $('resultHow').textContent = main.how;
+    } else {
+      $('resultName').textContent = '';
+      $('resultName').title = '';
+      $('resultHow').textContent = 'This run lists no caption file. Open its folder to see what it holds.';
+    }
+    for (const id of ['showSrt', 'showShorts', 'openOutput']) show(id, id in resultTargets);
+    show('otherFiles', other.length > 0);
+    $('otherFiles').open = false;
+  }
+  // A file that has been moved or deleted since: said next to the files, and its button stops.
+  function resultProblem(id, error) {
+    $('resultProblem').textContent = error.message;
+    show('resultProblem', true);
+    if (/moved or deleted/i.test(error.message)) $(id).disabled = true;
   }
 
   // Follows a captions, transcription or setup job to the end; also used to pick one up again after a reload.
@@ -531,14 +496,10 @@
       } else {
         lastResult = result.result || {};
         const run = fileName(lastResult.folder || '');
-        const words = lastResult.words;
-        $('lyricHeadline').textContent = `Ready: ${lastResult.screens ?? ''} captions` +
-          (words ? `, at most ${words} word${words === 1 ? '' : 's'} each` : '');
-        $('lyricMessage').textContent = `Saved in ${run}, with ${timingName(lastResult.precision)}. ` +
-          'Choose 01 - PREMIERE CAPTIONS in Premiere’s Import Styled Captions panel, or import the SRT into any editor. ' +
-          'Send 03 - SEND FOR SHORTS to whoever picks the clips.' +
-          (lastResult.over_limit ? ` ${lastResult.over_limit} captions are longer: these subtitles only time whole sentences. ` +
-            'Generate word timings for this excerpt to split them.' : '') + ' Review the wording first.';
+        $('lyricHeadline').textContent = 'Captions ready';
+        $('lyricMessage').textContent = `Saved in ${run}, with ${timingName(lastResult.precision)}.` +
+          (lastResult.precision === 'word' ? '' : ' Each caption keeps a whole subtitle; generate word timings for shorter ones.') +
+          ' Review the wording first.';
         showResult(lastResult);
       }
     } catch (error) {
@@ -559,7 +520,6 @@
       lastOutcome = {headline: $('lyricHeadline').textContent, message: $('lyricMessage').textContent};
       await refreshLyrics();
       if (lastResult) showResult(lastResult);
-      refreshPreview(true);   // a new run gives the preview word timings
     }
   }
 
@@ -570,11 +530,13 @@
     catch (error) { $('lyricMessage').textContent = error.message; }
     finally { $('lyricCancel').disabled = false; }
   };
-  const say = error => { $('lyricMessage').textContent = error.message; };
-  $('lyricPremiere').onclick = () => vf.reveal(lastResult?.files?.premiere).catch(say);
-  $('lyricShare').onclick = () => vf.reveal(lastResult?.files?.share).catch(say);
-  $('lyricFinder').onclick = () => vf.reveal(lastResult?.files?.srt).catch(say);
-  $('lyricFolder').onclick = () => vf.api('/open-folder', {folder: lastResult?.recording_folder}).catch(say);
+  // Show selects the exact file in Finder; Open output folder opens this run's folder.
+  for (const id of ['lyricShow', 'showSrt', 'showShorts']) {
+    $(id).onclick = () => { if (resultTargets[id]) vf.reveal(resultTargets[id]).catch(error => resultProblem(id, error)); };
+  }
+  $('openOutput').onclick = () => {
+    if (resultTargets.openOutput) vf.api('/open-folder', {folder: resultTargets.openOutput}).catch(error => resultProblem('openOutput', error));
+  };
 
   // A finished download can go straight into captions; it waits there for you to start.
   vf.onDownloaded = file => {

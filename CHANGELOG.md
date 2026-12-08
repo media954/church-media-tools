@@ -2,6 +2,49 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.14.0: The Premiere panel scrolls, and grouping moves into Premiere
+
+From the latest note on [issue #3](https://github.com/media954/church-media-tools/issues/3) (related: [#2](https://github.com/media954/church-media-tools/issues/2)).
+
+**Import Styled Captions 1.0.2** ([download](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.2.ccx); install over 1.0.1)
+
+- **The panel scrolls.** In 1.0.1 it stopped at the bottom of the dock, so the lower settings and buttons were out of reach. Now the whole panel is one scroll area pinned to the panel's own edges, whatever size the dock or floating window is, and it scrolls by wheel, trackpad or keyboard focus. The page itself never scrolls, so nothing jumps when sections appear. Only the caption preview clips; long file names, statuses and the Check template report wrap.
+- **Words per caption is chosen here.** Gold with black box uses the panel's setting wherever the file has word times; White single-word stays at one. The same `01 - PREMIERE CAPTIONS` file can be added again at another setting; each import goes on its own track.
+
+**Media Tools**
+
+- **Words per caption is gone from the Captions page**, along with its preview and the Rebuild SRT button that only existed to tune it. The Premiere file already keeps every word time the source has, so Premiere does the grouping at import, with no transcribing again. A words setting saved by an earlier version is ignored and cleared. The SRT for other editors groups up to 4 words. Subtitles timed only by whole sentences keep their real timing: the page says so when you choose them and offers **Generate word timings for this excerpt**. No word times are made up.
+- **One obvious next step when captions finish.** The main button is **Show Premiere caption file**, which selects the exact `01 - PREMIERE CAPTIONS` file in Finder. Beside it are the file's name and "In Premiere, open Import Styled Captions and choose this file." **Other files** holds **Show SRT file**, **Show transcript for shorts** and **Open output folder**, and each file appears once. Buttons appear only for files the run has. A file moved or deleted since says so next to the files, and its button stops. A run without a Premiere file offers its SEND FOR SHORTS file (which the panel reads), or its SRT.
+- **Buttons that go somewhere take you there.** One helper opens the right tab with its usual highlight, heading and entrance motion, opens any closed section, waits for the layout, then scrolls the content just enough and moves keyboard focus, once. It's used by Use this download for captions, Recent recordings, Generate word timings, New download, the history link, reloading a download and the background job's View button. Already on screen: focus only. Two quick switches end on the second. Background jobs and refreshes never move focus.
+
+### What was checked, and where
+
+Automatic, on the Windows development PC (no Premiere, no Mac):
+
+- `Premiere Importer/test/panel.test.html`: 18 checks, all pass. New ones:
+  - in frames 360 to 700 px high, the buttons and a long Check template report are reachable by scrolling and by focus;
+  - the page itself doesn't scroll and nothing widens the panel;
+  - a refresh doesn't move what's on screen, and a resize keeps the scroll area at the panel's height;
+  - one word-timed file is added at 4 words, again at 2, and again in White single-word, each on its own track with its own number of captions.
+- `Premiere Importer/test/core.test.html`: 32 checks pass.
+- Media Downloader's tests: 140 run; all pass except the one that needs FFmpeg. New ones check that a remembered words setting is ignored and cleared, while a rebuild's own words still count.
+- The Captions page in the Windows preview:
+  - the words setting is gone, and the whole-sentence hint shows for uploaded subtitles;
+  - a pretend run ends with **Show Premiere caption file** as the only primary button and the other files under **Other files**;
+  - a moved file reports itself and disables its button;
+  - the main file is chosen correctly for new, older, SRT-only and empty runs;
+  - the navigation helper works from halfway down a page, with two quick switches, and for a target below the fold.
+- The `.ccx` was rebuilt as 1.0.2. Its `manifest.json` says 1.0.2, and its `panel.css` and `main.js` match the source.
+
+**Not yet checked**: scrolling in Premiere's real dock and floating panel, with a mouse wheel, a Mac trackpad and the keyboard, and after resizing; and the Mac app's Finder selection for Show Premiere caption file.
+
+### For the editor's Mac
+
+1. Quit Premiere, download `Import Styled Captions 1.0.2.ccx` from the link above, and double-click it.
+2. Dock the panel short. Scroll to **Check template** with the trackpad, then with the mouse wheel, then press Tab until **Add captions** is in view. Float the panel, resize it, and check again.
+3. Choose a `01 - PREMIERE CAPTIONS` file, add captions in Gold at 4 words, then change to 2 and add again: a second track with shorter captions.
+4. In Media Tools, make captions. The finished screen should show **Show Premiere caption file**, which selects that file in Finder, with **Other files** below.
+
 ## 1.13.0: The Premiere panel starts in Premiere, and caption files are named by purpose
 
 From the latest note on [issue #3](https://github.com/media954/church-media-tools/issues/3).

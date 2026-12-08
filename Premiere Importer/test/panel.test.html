@@ -63,7 +63,8 @@ const MOCK = String.raw`
   const time = ticks => ({ticks: String(ticks), ticksNumber: ticks});
   function makeItem(track, startTicks) {
     let name = '', endTicks = startTicks + TPF * 30;
-    const param = {displayName: 'TextLayer', getStartValue: async () => (T.failText ? null : {value: {setText() {}}}),
+    const text = {setText() {}, isUniformStyling: () => true, getFontName: () => 'Coolvetica-Regular', getFontSize: () => 65};
+    const param = {displayName: 'TextLayer', getStartValue: async () => (T.failText ? null : {value: text}),
                    createKeyframe: v => ({v}), createSetValueAction: () => ({})};
     const component = {getDisplayName: async () => 'Graphic Parameters', getParamCount: () => 1, getParam: () => param};
     const item = {
@@ -326,6 +327,98 @@ test('A double click on Add captions adds each caption once; Check template wait
   P.click('import');
   await until(() => /already on V2/.test(P.text('status')), 'the nothing-to-add message', 8000);
   eq(P.T.inserts, added, 'no doubles');
+});
+
+test('The same word-timed JSON imports again at another words-per-caption, on its own track', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}});
+  await P.select('preset', 'gold');
+  await P.select('maxWords', '4');
+  await P.choose(file('01 - PREMIERE CAPTIONS - Sunday Sermon.json'));
+  await until(() => !P.$('import').disabled, 'Add captions enabled');
+  P.click('import');
+  await until(() => /Added \d+ captions.* on V2/.test(P.text('status')), 'the first import', 8000);
+  const four = Number(P.text('status').match(/Added (\d+)/)[1]);
+  await P.select('maxWords', '2');
+  P.click('import');
+  await until(() => /Added \d+ captions.* on V3/.test(P.text('status')), 'the second import', 8000);
+  const two = Number(P.text('status').match(/Added (\d+)/)[1]);
+  ok(two > four, `2 words per caption gives more captions (${two}) than 4 (${four})`);
+  eq(P.T.inserts, four + two, 'each import inserted its own captions');
+  eq([P.T._seq._video[1].length, P.T._seq._video[2].length], [four, two], 'tracks');
+  await P.select('preset', 'white');
+  P.click('import');
+  await until(() => /Added \d+ captions in White single-word on V4/.test(P.text('status')), 'the white import', 8000);
+  const one = Number(P.text('status').match(/Added (\d+)/)[1]);
+  ok(one >= two, `one word per caption (${one})`);
+});
+
+/* Scrolling: the panel is one scroll area inside whatever height Premiere gives it. These run in a
+   browser frame of that height; the real dock, floating panel and trackpad still need Premiere. */
+async function shortPanel(height, config) {
+  document.getElementById('frame').style.height = height + 'px';
+  const P = await panel(config);
+  P.main = P.d.querySelector('main');
+  P.inView = id => {
+    const box = P.$(id).getBoundingClientRect(), view = P.main.getBoundingClientRect();
+    return box.top >= view.top - 1 && box.bottom <= view.bottom + 1;
+  };
+  return P;
+}
+const fullHeight = () => { document.getElementById('frame').style.height = ''; };
+
+test('In a short dock the panel scrolls inside itself and reaches Add captions and Check template', async () => {
+  try {
+    const P = await shortPanel(360, {sequence: {name: 'Short 4x5'}});
+    await P.choose(file('01 - PREMIERE CAPTIONS - Sunday Sermon.json'));
+    const page = P.d.scrollingElement;
+    ok(page.scrollHeight <= page.clientHeight + 1, 'the page itself doesn’t scroll');
+    ok(P.main.scrollHeight > P.main.clientHeight, 'the content is taller than the panel');
+    ok(Math.abs(P.main.clientHeight - 360) <= 2, `the scroll area fills the panel (${P.main.clientHeight})`);
+    ok(!P.inView('check'), 'Check template starts below the fold');
+    P.main.scrollTop = P.main.scrollHeight;   // the wheel or trackpad, to the end
+    await tick();
+    ok(P.inView('check') && P.inView('import'), 'both buttons reachable by scrolling');
+    P.main.scrollTop = 0;
+    P.$('import').focus();                    // the keyboard: focus brings it into view
+    await tick();
+    ok(P.inView('import'), 'focus scrolls Add captions into view');
+  } finally { fullHeight(); }
+});
+
+test('Long diagnostics, a warning and long names: still all reachable, nothing widens the panel', async () => {
+  try {
+    const P = await shortPanel(420, {sequence: {name: 'A sequence with a very long name that goes on and on and on'}});
+    await P.choose({name: '01 - PREMIERE CAPTIONS - ' + 'A really long service title '.repeat(6) + '.json',
+                    text: FIX['01 - PREMIERE CAPTIONS - Sunday Welcome.json']});
+    ok(!P.hidden('warning') || !P.hidden('cueChoice'), 'extra sections showing');
+    P.click('check');
+    await until(() => /Other clips moved/.test(P.text('checkReport')), 'the template report', 8000);
+    ok(P.text('checkReport').split('\n').length > 15, 'a long report');
+    ok(P.main.scrollWidth <= P.main.clientWidth + 1, `no sideways scrolling (${P.main.scrollWidth} > ${P.main.clientWidth})`);
+    P.main.scrollTop = P.main.scrollHeight;
+    await tick();
+    ok(P.inView('checkReport') || P.main.scrollTop + P.main.clientHeight >= P.main.scrollHeight - 1, 'the report’s end is reachable');
+    // A refresh doesn't jump: what's on screen stays where it was (the panel never scrolls by itself).
+    const where = () => Math.round(P.$('check').getBoundingClientRect().top - P.main.getBoundingClientRect().top);
+    const before = where();
+    P.click('refresh');
+    await until(() => /Found the sequence/.test(P.text('status')), 'the refresh');
+    await tick();
+    ok(Math.abs(where() - before) <= 20, `Check template moved from ${before} to ${where()} px`);
+  } finally { fullHeight(); }
+});
+
+test('Resizing the panel: the scroll area follows the new height', async () => {
+  try {
+    const P = await shortPanel(700);
+    ok(Math.abs(P.main.clientHeight - 700) <= 2, `700: ${P.main.clientHeight}`);
+    document.getElementById('frame').style.height = '380px';
+    await new Promise(r => setTimeout(r, 50));
+    ok(Math.abs(P.main.clientHeight - 380) <= 2, `380: ${P.main.clientHeight}`);
+    P.main.scrollTop = P.main.scrollHeight;
+    await tick();
+    ok(P.inView('check'), 'Check template reachable after shrinking');
+  } finally { fullHeight(); }
 });
 
 test('A template with no editable TextLayer: the inserted graphic is removed again', async () => {
