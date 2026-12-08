@@ -5,7 +5,8 @@
 From the polish brief in [issue #1](https://github.com/media954/church-media-tools/issues/1).
 
 - **Deeper greys.** Canvas, panels, cards and controls are one step darker; dividers and resting borders are a little stronger so fields and buttons stay recognisable.
-- **Settings joins the tab highlight.** Opening Settings, the highlight dips below the tabs and rises into the gear (260 ms); leaving plays it back toward the tab you chose. The gear stays highlighted while Settings is open. Rapid clicks land on the real selection; Reduce Motion switches straight there.
+- **The tab highlight fades between tabs.** It sinks and fades out under the tab you leave (90 ms), jumps while invisible, then rises and fades in under the tab you chose (130 ms). It never crosses the gap. It works the same left, right, and into or out of Settings, where it sits under the gear. A second click mid-way ends on the latest choice; Reduce Motion places it directly.
+- **One focus outline in the link box.** Typing in the link field outlines only the field; Tab to **Load video** moves the ring to the button. The bar around them keeps its plain border.
 - **No accidental text selection.** The header, tabs, buttons, icons and toggles can't be highlighted by dragging. Fields, paths, status messages, transcripts and error details can still be selected and copied.
 - **Buttons have consistent jobs.** White filled = the next step. Secondary buttons lift on hover. Icons tint on hover. Cancel buttons say what they cancel (**Cancel download**, **Cancel captions**, **Cancel update**) and use red, which is now kept for cancelling and errors. Keyboard focus draws an accent ring; disabled buttons stay still.
 - **Stronger wordmark.** Larger logo (32 × 27 px) and "Media Tools" in the Mac's display face at 17 px semibold. Controls keep DM Sans.

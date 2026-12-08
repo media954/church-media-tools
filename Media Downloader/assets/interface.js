@@ -68,11 +68,10 @@ $('backgroundCancel').onclick = async () => {
   }
 };
 
-// One highlight for the header. Between tabs the leading edge moves first and the trailing edge
-// catches up, so it stretches toward the new tab and settles with a little spring. To or from
-// Settings it dips below the tabs, slides across and rises into the gear (or the tab): one 260 ms
-// movement. A click mid-movement starts from wherever the highlight is, so it always lands on the
-// real selection. With Reduce Motion it just moves there.
+// One highlight for the header. It never travels across the gap: it sinks and fades out under the
+// tab you leave (0–90 ms), jumps while it is invisible, then rises and fades in under the tab you
+// chose (90–220 ms). Tabs, Settings, left or right: the same movement. A second click mid-way starts
+// from wherever the highlight is and ends on the latest choice. With Reduce Motion it just appears.
 const glider = document.querySelector('.tab-glider');
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let gliderOn = null;
@@ -86,36 +85,31 @@ function placeGlider(animate = true) {
   const active = document.querySelector('.topbar [data-tab].active');
   glider.classList.toggle('off', !active);
   if (!active) return;
+  // A size change during a switch doesn't interrupt it.
+  if (!animate && active === gliderOn && glider.getAnimations().length) return;
   const now = getComputedStyle(glider);
-  const from = {left: parseFloat(now.left), right: parseFloat(now.right)};
-  const crossing = (active.id === 'updatesNav') !== (gliderOn?.id === 'updatesNav');
+  const from = {left: now.left, right: now.right, opacity: now.opacity, transform: now.transform};
   const moved = gliderOn !== null && gliderOn !== active;
   for (const running of glider.getAnimations()) running.cancel();
   const to = gliderBox(active);
   glider.style.left = to.left + 'px';
   glider.style.right = to.right + 'px';
   gliderOn = active;
-  if (!animate || !moved || reduceMotion.matches || !Number.isFinite(from.left) || !Number.isFinite(from.right)) return;
-  const px = value => value + 'px';
-  if (crossing) {
-    glider.animate([
-      // Dip (55 ms), travel (130 ms), rise (75 ms); each part eases on its own.
-      {left: px(from.left), right: px(from.right), transform: 'translateY(0) scaleY(1)', easing: 'ease-in'},
-      {left: px(from.left), right: px(from.right), transform: 'translateY(8px) scaleY(.5)', offset: .21, easing: 'cubic-bezier(.45, 0, .25, 1)'},
-      {left: px(to.left), right: px(to.right), transform: 'translateY(8px) scaleY(.5)', offset: .71, easing: 'cubic-bezier(.2, .9, .3, 1.15)'},
-      {left: px(to.left), right: px(to.right), transform: 'translateY(0) scaleY(1)'},
-    ], {duration: 260});
-  } else {
-    const lead = {duration: 320, easing: 'cubic-bezier(.3, 1.35, .5, 1)'};
-    const trail = {duration: 480, delay: 40, easing: 'cubic-bezier(.3, 1.25, .5, 1)', fill: 'backwards'};
-    const goingRight = to.left > from.left;
-    glider.animate({left: [px(from.left), px(to.left)]}, goingRight ? trail : lead);
-    glider.animate({right: [px(from.right), px(to.right)]}, goingRight ? lead : trail);
-  }
+  if (!animate || !moved || reduceMotion.matches) return;
+  const hidden = 90 / 220, sunk = 'translateY(6px)';
+  glider.animate([
+    {left: from.left, right: from.right, opacity: from.opacity, transform: from.transform, easing: 'ease-in'},
+    {left: from.left, right: from.right, opacity: 0, transform: sunk, offset: hidden},
+    // Same moment, new place: the jump happens while nothing is visible.
+    {left: to.left + 'px', right: to.right + 'px', opacity: 0, transform: sunk, offset: hidden, easing: 'cubic-bezier(.2, .8, .3, 1)'},
+    {left: to.left + 'px', right: to.right + 'px', opacity: 1, transform: 'translateY(0)'},
+  ], {duration: 220});
 }
 placeGlider(false);
 document.fonts?.ready.then(() => placeGlider(false));
-addEventListener('resize', () => placeGlider(false));
+// The header changes width with the window and when its fonts arrive: keep the highlight in place.
+new ResizeObserver(() => placeGlider(false)).observe(document.querySelector('.topbar'));
+new ResizeObserver(() => placeGlider(false)).observe(document.querySelector('.tabs'));
 
 function tab(name) {
   const changed = page !== name;

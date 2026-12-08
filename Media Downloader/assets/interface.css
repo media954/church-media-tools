@@ -155,9 +155,9 @@ h2 { font-size: 15px; font-weight: 600; }
 .tabs button:active:not(:disabled) { transform: none; }
 .tab-label { display: inline-block; transition: transform .3s cubic-bezier(.34, 1.56, .64, 1); }
 .tabs button:active:not(:disabled) .tab-label { transform: scale(.88); transition-duration: .08s; transition-timing-function: ease-out; }
-/* One highlight and underline for the whole header. Between tabs it stretches toward the new tab and
-   settles with a little spring; to and from Settings it dips below the tabs and rises into the gear.
-   The movement itself is in interface.js (placeGlider). */
+/* One highlight and underline for the whole header. Switching, it sinks and fades out under the old
+   tab and rises in under the new one; it never crosses the gap. The movement is in interface.js
+   (placeGlider). */
 .tab-glider { position: absolute; z-index: 0; top: 0; bottom: 0; left: 0; right: 100%; pointer-events: none; transition: opacity .2s ease; }
 .tab-glider::before {
   content: ""; position: absolute; inset: 9px 2px 8px; border-radius: 8px; background: var(--accent-surface);
@@ -207,8 +207,10 @@ button.icon-button.active, button.icon-button.active:hover:not(:disabled) { back
   padding: 5px 5px 5px 14px;
   background: var(--card); border: 1px solid var(--line-strong); border-radius: 12px;
 }
-.link-form:focus-within { border-color: var(--accent); }
-.link-form #url { flex: 1; min-width: 0; border: 0; background: transparent; padding-inline: 2px; }
+/* One accented outline at a time: the field when typing, the button when it has keyboard focus.
+   The bar around them keeps its resting border. */
+.link-form #url { flex: 1; min-width: 0; margin-left: -8px; padding-inline: 10px; border: 1px solid transparent; background: transparent; }
+.link-form #url:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .link-form button { min-height: 34px; }
 .link-form #load { padding-inline: 16px; }
 #emptyState:not(.hidden) ~ .link-form #newDownload { display: none; }
