@@ -163,6 +163,29 @@ button.icon-button.active { background: var(--accent-surface); color: var(--acce
 .link-form #load { padding-inline: 16px; }
 #emptyState:not(.hidden) ~ .link-form #newDownload { display: none; }
 
+/* A copied video link, offered under the link box. */
+.clip-offer { display: flex; justify-content: center; align-items: center; gap: 2px; margin-top: -2px; }
+.clip-offer button { min-height: 28px; font-size: 12px; color: var(--muted); }
+.clip-offer button:hover:not(:disabled) { color: var(--ink); }
+#clipUse { max-width: min(460px, 80vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#clipDismiss { width: 28px; padding: 0; font-size: 15px; }
+
+/* Several links: one row each, with its own outcome. Only the list scrolls. */
+.batch-panel:not(.hidden) { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.batch-panel .section-head { flex-wrap: wrap; gap: 2px 12px; justify-content: flex-start; }
+.batch-panel .section-head span { font-size: 12px; }
+/* Room left beside the link box, export options and job bar: a long list scrolls inside itself. */
+.batch-list { margin: 0; padding: 0; list-style: none; overflow: auto; min-height: 0; max-height: max(110px, calc(100vh - 440px)); }
+.batch-item { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.batch-item:last-child { border-bottom: 0; }
+.batch-item > div { flex: 1; min-width: 0; display: grid; }
+.batch-item strong { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.batch-item small { color: var(--muted); overflow-wrap: anywhere; }
+.batch-item button { min-height: 28px; font-size: 12px; }
+.batch-item.running small { color: var(--ink); }
+.batch-item.done small { color: #8fcf9a; }
+.batch-item.failed small { color: #e0a36e; }
+
 /* The video takes the spare height; the trim tools never shrink. When a window is too short for
    both, the page scrolls instead of letting them overlap. */
 #mediaWorkspace:not(.hidden) { flex: 1 1 auto; display: flex; flex-direction: column; gap: 10px; }
@@ -256,6 +279,15 @@ summary:hover { color: var(--ink); }
 .update-card { display: grid; gap: 14px; }
 .update-text { display: grid; gap: 4px; }
 #updateCurrent { font-size: 12px; }
+.download-settings { display: grid; gap: 10px; }
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 10px 20px; flex-wrap: wrap; }
+.setting-row + .setting-row { padding-top: 10px; border-top: 1px solid var(--line); }
+.download-settings .update-text { gap: 2px; }
+.download-settings p { font-size: 13px; }
+.setting-row .update-text { flex: 1; min-width: min(280px, 100%); }
+.setting-row h2 { font-size: 15px; }
+#engineDetail:empty, #cookiesNote:empty { display: none; }
+#cookies { min-width: 140px; }
 .about-card { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 
 /* ---------- Workflow controls ---------- */

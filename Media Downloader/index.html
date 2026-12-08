@@ -38,6 +38,17 @@
         <button id="newDownload" type="button" class="ghost">Clear</button>
         <button id="load" type="submit">Load video</button>
       </form>
+      <div id="clipOffer" class="clip-offer hidden" role="status">
+        <button id="clipUse" type="button" class="ghost"></button>
+        <button id="clipDismiss" type="button" class="ghost" aria-label="Don’t use the copied link">×</button>
+      </div>
+      <section id="batchPanel" class="card batch-panel hidden" aria-labelledby="batchHeading">
+        <div class="section-head">
+          <h2 id="batchHeading">Several links</h2>
+          <span id="batchNote" class="muted">Each link is saved as a whole video with the export options below. Captions aren’t added.</span>
+        </div>
+        <ol id="batchList" class="batch-list"></ol>
+      </section>
       <section id="downloadRecent" class="recent-section" aria-labelledby="downloadRecentHeading">
         <div class="section-head">
           <h2 id="downloadRecentHeading">Recent downloads</h2>
@@ -106,7 +117,8 @@
           <div class="with-note"><select id="quality"></select><span id="qualityNote" class="note-dot" role="note"></span></div>
           <div class="checks">
             <label id="preciseOption" class="check"><input type="checkbox" id="precise" checked> Precise cut</label>
-         </div>
+            <label id="levelOption" class="check" title="Levels the sound to a standard loudness (−16 LUFS) so clips from different channels play at a similar volume. Only the audio is re-encoded."><input type="checkbox" id="level"> Even out volume</label>
+          </div>
           <label for="destination">Save to</label>
           <div class="destination"><input id="destination" readonly value="Downloads"><button id="chooseFolder">Change…</button></div>
           <label for="subtitle">Captions</label>
@@ -221,6 +233,32 @@
           </div>
         </div>
         <details id="updateDetails" class="job-details hidden"><summary>Details</summary><pre id="updateLog"></pre></details>
+      </div>
+      <h3 class="section-label">Downloading</h3>
+      <div class="card download-settings">
+        <div class="setting-row">
+          <div class="update-text">
+            <h2>Download engine</h2>
+            <p id="engineLine" class="muted"></p>
+            <p id="engineDetail" class="muted"></p>
+          </div>
+          <div class="job-actions">
+            <button id="engineBack" class="ghost hidden">Use previous version</button>
+            <button id="engineUpdate">Update download engine</button>
+          </div>
+        </div>
+        <div id="engineMetrics" class="meter hidden"><progress id="engineProgress" max="100" aria-label="Download engine update progress"></progress><div class="metrics"><b id="enginePercent"></b><span id="engineElapsed"></span><span id="engineEta"></span></div></div>
+        <div class="setting-row">
+          <div class="update-text">
+            <h2><label for="cookies">Sign in with your browser</label></h2>
+            <p id="cookiesAbout" class="muted">For private, age-restricted or members-only videos. Uses that browser’s sign-in while downloading; passwords are never read.</p>
+            <p id="cookiesNote" class="muted"></p>
+          </div>
+          <select id="cookies">
+            <option value="">Off</option><option value="chrome">Chrome</option><option value="safari">Safari</option>
+            <option value="firefox">Firefox</option><option value="edge">Edge</option><option value="brave">Brave</option>
+          </select>
+        </div>
       </div>
       <h3 class="section-label">About</h3>
       <div class="card about-card">

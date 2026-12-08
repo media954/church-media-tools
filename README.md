@@ -41,7 +41,8 @@ Use an Apple silicon Mac. Lyrics need Apple silicon; downloading also works on I
 
 See [release notes](CHANGELOG.md) for interface changes and setup findings.
 
-- **Download**: paste a YouTube, TikTok, Instagram or Facebook link, choose the format and an optional section, then download. Open **Export options** to change the format, quality, captions or destination. When the file is audio or video, **Prepare lyrics from this** sends it straight to lyrics.
+- **Download**: paste a YouTube, TikTok, Instagram or Facebook link, choose the format and an optional section, then download. Open **Export options** to change the format, quality, captions, destination or **Even out volume**. Paste several links together to download them one after another. When the file is audio or video, **Prepare lyrics from this** sends it straight to lyrics.
+- **Settings › Downloading**: **Update download engine** gets the newest yt-dlp without rebuilding the app (it also checks weekly). **Sign in with your browser** lets private or members-only videos download.
 - **Prepare lyrics**: choose a recording or a recent download, pick **Original** (fastest) or **Timing trial** (slower, with extra word alignment), set how early each lyric appears, then press **Prepare lyrics**.
   - The first time, the button says **Set up lyrics**. It installs the speech-recognition packages and downloads the models, about 4 GB. Keep the app open until it finishes.
   - Results go to a **Lyrics** folder inside your download folder. Import **IMPORT - Grouped Lyrics.srt** into After Effects with *Import Editable Lyrics.jsx* (the **Show After Effects scripts** link opens the scripts). Review wording and timing before use.

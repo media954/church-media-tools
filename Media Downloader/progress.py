@@ -14,7 +14,14 @@ INTERNAL = ('span', 'phase_started', 'expected')
 
 
 def phase(job, lo, hi, stage=None, expected=None):
-    """Start a phase covering lo..hi percent. expected: usual seconds, for phases that can't measure."""
+    """Start a phase covering lo..hi percent. expected: usual seconds, for phases that can't measure.
+
+    A job made of several smaller jobs (a list of links) sets job['scale'] = (start, width): each
+    item's own 0..100 then fills only its share of the whole bar.
+    """
+    if job.get('scale'):
+        start, width = job['scale']
+        lo, hi = start + float(lo) * width / 100, start + float(hi) * width / 100
     job['percent'] = max(job.get('percent') or 0.0, float(lo))
     job.update(span=(float(lo), float(hi)), phase_started=time.monotonic(), expected=expected)
     if stage:

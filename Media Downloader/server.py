@@ -2,7 +2,7 @@
 """Local single-user media downloader. No remote UI access or shell interpolation."""
 import json, os, re, secrets, signal, subprocess, sys, threading, time, uuid, webbrowser, shutil, base64, math, platform
 from pathlib import Path
-import lyrics, updater, progress
+import lyrics, updater, progress, engine
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 ROOT=Path(__file__).resolve().parent
@@ -30,7 +30,15 @@ PREFERENCES=STORAGE/'preferences.json'
 RUNTIME=Path(os.environ.get('VF_RUNTIME',str(ROOT)))
 FFMPEG=RUNTIME/'bin'/'ffmpeg'
 NODE=RUNTIME/'bin'/'node'
-ENV=dict(os.environ, PYTHONPATH=str(RUNTIME/'vendor'))
+VENDOR=RUNTIME/'vendor'
+# yt-dlp runs from an updated copy in Application Support when there is a newer one (engine.py).
+ENV=dict(os.environ, PYTHONPATH=engine.python_path(STORAGE,VENDOR))
+ENGINE_LOCK=threading.Lock()
+# Browsers whose sign-in yt-dlp can borrow (Settings › Sign in with your browser).
+BROWSERS=('safari','chrome','firefox','edge','brave')
+
+def refresh_engine():
+    with LOCK: ENV['PYTHONPATH']=engine.python_path(STORAGE,VENDOR)
 # Inside Media Tools.app the server lives at Contents/Resources/tool.
 BUNDLED = ROOT.name == 'tool' and ROOT.parent.name == 'Resources'
 MEDIA_SUFFIXES = ('.mp4','.mov','.mkv','.mp3','.m4a','.wav','.aac','.flac','.ogg','.opus','.webm')
@@ -60,6 +68,12 @@ def save_preferences(req):
             if not path.is_absolute() or not path.is_dir(): raise ValueError('Choose an existing folder.')
             if not os.access(path,os.W_OK): raise ValueError('That folder is not writable.')
             data['destination']=str(path.resolve())
+        if 'cookies' in req:
+            if req['cookies'] not in ('',*BROWSERS): raise ValueError('Choose a supported browser.')
+            data['cookies']=req['cookies']
+        if 'level' in req:
+            if not isinstance(req['level'],bool): raise ValueError('Invalid volume setting.')
+            data['level']=req['level']
         data.pop('appearance',None)  # left over from the old appearance settings
         temp=PREFERENCES.with_suffix('.tmp');temp.write_text(json.dumps(data));temp.replace(PREFERENCES)
     return data
@@ -127,8 +141,14 @@ def validate_url(value):
         raise ValueError('Use an HTTPS YouTube, TikTok, Instagram or Facebook video link.')
     return value
 
+def cookie_args():
+    browser=preferences().get('cookies')
+    return ['--cookies-from-browser',browser] if browser in BROWSERS else []
+
 def base():
-    return [sys.executable,'-m','yt_dlp','--ignore-config','--no-playlist','--no-colors','--newline','--socket-timeout','30','--retries','3','--concurrent-fragments','4','--extractor-args','youtube:skip=translated_subs','--progress-template','download:VFPROGRESS %(info.format_id)s %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s','--progress-delta','0.3','--ffmpeg-location',str(FFMPEG),'--js-runtimes','node:'+str(NODE)]
+    # Retries ride out short network drops inside yt-dlp; run_with_retry handles longer ones.
+    return [sys.executable,'-m','yt_dlp','--ignore-config','--no-playlist','--no-colors','--newline','--socket-timeout','30',
+            '--retries','10','--fragment-retries','10','--retry-sleep','exp=1:20',*cookie_args(),'--concurrent-fragments','4','--extractor-args','youtube:skip=translated_subs','--progress-template','download:VFPROGRESS %(info.format_id)s %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s','--progress-delta','0.3','--ffmpeg-location',str(FFMPEG),'--js-runtimes','node:'+str(NODE)]
 
 def run(job, args, env=None):
     with LOCK:
@@ -225,6 +245,65 @@ def run(job, args, env=None):
     if code: raise RuntimeError(''.join(lines)[-2000:] or 'Download failed. Try loading the link again.')
     return ''.join(lines)
 
+# A dropped or flaky connection, as yt-dlp and FFmpeg report it.
+NETWORK=re.compile(r'(timed? ?out|Connection (?:reset|refused|aborted)|Network is unreachable|No route to host|'
+                   r'Temporary failure in name resolution|nodename nor servname|Name or service not known|'
+                   r'Remote end closed|IncompleteRead|ECONNRESET|Broken pipe|urlopen error|HTTP Error 50[234]|'
+                   r'Got error: .*(?:read|connection)|The network connection was lost|Internet connection appears to be offline)',re.I)
+
+def browser_name(): return {'safari':'Safari','chrome':'Chrome','firefox':'Firefox','edge':'Edge','brave':'Brave'}.get(preferences().get('cookies'),'')
+
+def explain(text):
+    """yt-dlp's error, said plainly with what to do about it. The full output stays under Details."""
+    text=str(text); browser=browser_name()
+    # Match against yt-dlp's error lines only: its normal output ("Deleting original file…") misleads.
+    errors=[line[6:].strip() for line in text.splitlines() if line.startswith('ERROR:')]
+    subject='\n'.join(errors) if errors else text
+    sign_in=(f'Media Tools is using your {browser} sign-in; make sure that account can open the video in {browser}.'
+             if browser else 'Turn on Sign in with your browser in Settings, then try again.')
+    rules=[
+        (r'Sign in to confirm you.?re not a bot', 'YouTube wants to confirm you’re not a bot. '+sign_in),
+        (r'(could not find|failed to (?:load|decrypt)|unable to (?:read|get key for)).{0,40}cookie|cookies? database|Cookies\.binarycookies|keyring',
+         f'Media Tools couldn’t read your {browser or "browser"} sign-in. '+(
+             'For Safari, allow Media Tools under System Settings › Privacy & Security › Full Disk Access, or choose Chrome in Settings.'
+             if browser=='Safari' else f'Make sure {browser or "that browser"} is installed and signed in, and allow access if your Mac asks.')),
+        (r'Private video|This video is private|is private\b', 'This video is private. Only people the uploader shared it with can open it. '+sign_in),
+        (r'confirm your age|age.restricted|inappropriate for some users', 'This video is age-restricted. '+sign_in),
+        (r'login required|log ?in to|sign in to|requires? (?:authentication|login)|rate-limit reached or login|use --cookies|account (?:is )?required|members.only|join this channel',
+         'This video needs a signed-in account. '+sign_in),
+        (r'not (?:made )?available in your country|geo.?restrict|blocked it in your country', 'This video isn’t available in your country.'),
+        (r'HTTP Error 429|Too Many Requests|rate.?limit', 'The site is limiting downloads right now. Wait a few minutes and try again.'),
+        (r'Unsupported URL', 'This link isn’t a video page Media Tools can read. Copy the link from the video itself (Share › Copy link).'),
+        (r'Premieres in|live event will begin|is (?:still )?live|is_live', 'This video hasn’t started yet or is still live. Try again once it has finished.'),
+        (r'Video unavailable|has been removed|no longer available|does not exist|HTTP Error 404|account .{0,20}terminated|(?:video|post) (?:has been|was) deleted',
+         'This video is unavailable. It may have been removed, or the link may be wrong.'),
+        (r'Requested format is not available', 'The chosen quality isn’t available for this video. Choose Highest available or another quality.'),
+        (r'No space left on device', 'Your Mac is out of storage space. Free up some space and try again.'),
+        (r'Unable to extract|Unable to download (?:JSON|API)|nsig|n challenge|Signature extraction|Please report this issue|KeyError|unexpected response|player response',
+         'This site changed how it serves videos. Update the download engine in Settings, then try again.'),
+    ]
+    for pattern,message in rules:
+        if re.search(pattern,subject,re.I): return message
+    if NETWORK.search(subject): return 'The internet connection dropped and didn’t come back in time. Check your connection and try again.'
+    # Already a sentence of ours: keep it. Otherwise show yt-dlp's own last error line, shortened.
+    if errors: return errors[-1][:300]
+    return text if len(text)<300 and '\n' not in text.strip() else 'The download failed. Details has the full report.'
+
+def run_with_retry(job,args,attempts=3,waits=(5,15)):
+    """Run yt-dlp again when the connection drops; it continues the partly downloaded file."""
+    for attempt in range(attempts):
+        try:
+            return run(job,args)
+        except RuntimeError as error:
+            lines=[l for l in str(error).splitlines() if l.startswith('ERROR:')] or [str(error)]
+            if attempt==attempts-1 or not NETWORK.search('\n'.join(lines)) or job.get('cancel'): raise
+            stage=job.get('stage')
+            for left in range(waits[min(attempt,len(waits)-1)],0,-1):
+                job['stage']=f'Connection dropped. Trying again in {left} s (attempt {attempt+2} of {attempts})'
+                time.sleep(1)
+                if job.get('cancel'): raise InterruptedError('Cancelled')
+            job['stage']=stage
+
 def mark_transfer(job):
     if 'transfer_ms' not in job and 'download_started_at' in job:
         job['transfer_ms'] = round((time.monotonic() - job['download_started_at']) * 1000)
@@ -240,7 +319,7 @@ def metadata(job, request):
     started = time.monotonic()
     # yt-dlp can't report how far along it is in reading a page; most links take a few seconds.
     progress.phase(job, 0, 97, 'Reading video information', expected=4)
-    raw = run(job, base()+['--dump-single-json','--skip-download',url])
+    raw = run_with_retry(job, base()+['--dump-single-json','--skip-download',url], waits=(3,8))
     job['inspection_ms'] = round((time.monotonic()-started)*1000)
     data = read_info(raw)
     if data.get('is_live'): raise ValueError('This stream is still live. Use a finished video.')
@@ -366,6 +445,22 @@ def input_args(stream, start, fallback=None):
                       if all(c not in str(k) and c not in str(v) for c in '\r\n'))
     return ['-ss',str(start),*(['-headers',headers] if headers else []),'-i',stream['url']]
 
+# Even volume: EBU R128 loudness normalisation to -16 LUFS with peaks under -1.5 dBTP, so clips
+# from different channels play back at a similar level. Only the audio is re-encoded.
+LOUDNESS='loudnorm=I=-16:TP=-1.5:LRA=11'
+
+def level_args(kind, quality):
+    audio={'mp3':['-c:a','libmp3lame','-b:a',f'{quality}k'],'m4a':['-c:a','aac','-b:a','256k'],
+           'wav':['-c:a','pcm_s24le'],'mov':['-c:a','pcm_s24le']}.get(kind,['-c:a','aac','-b:a','320k'])
+    video=['-map','0:v:0','-c:v','copy'] if kind in ('mp4','mov','mkv') else ['-vn']
+    return [*video,'-map','0:a:0?','-af',LOUDNESS,'-ar','48000',*audio]
+
+def level_audio(job, final, folder, kind, quality):
+    out=folder/('levelled'+final.suffix)
+    run(job,[str(FFMPEG),'-nostdin','-n','-i',str(final),*level_args(kind,quality),'-progress','pipe:1',str(out)])
+    final.unlink(missing_ok=True)
+    return out
+
 def prores_options():
     return ['-c:v','prores_ks','-profile:v','3','-pix_fmt','yuv422p10le','-c:a','pcm_s24le']
 
@@ -380,6 +475,8 @@ def download(job,req):
     folder.mkdir(parents=True,mode=0o700)
     is_section = start > 0 or end < duration-.01
     audio_only = kind in ('mp3','m4a','wav','original')
+    # "Original audio" promises the untouched stream, so it is never re-encoded for volume.
+    level = req.get('level') is True and kind != 'original'
     job.update(folder=str(folder), download_started_at=time.monotonic(), is_section=is_section,
                media_duration=end-start)
     progress.phase(job, 0, 2, 'Preparing download', expected=1)
@@ -405,7 +502,7 @@ def download(job,req):
             for path in folder.glob('media.*'):
                 path.unlink()
             # Starting over: the figure holds where it is while the source is fetched again.
-            progress.phase(job, job.get('percent') or 8, 92, 'Refreshing source', expected=30)
+            progress.phase(job, 8, 92, 'Refreshing source', expected=30)
             source = read_info(run(job,inspect+[url]))
             direct_cut(job,req,folder,source)
     else:
@@ -420,10 +517,10 @@ def download(job,req):
         length = end-start
         after = (max(3, length/60) if not audio_only else max(3, length/25))
         transfer_end = 55 if kind == 'mov' else 88
-        job['after_transfer'] = (transfer_end, transfer_end+5 if kind == 'mov' else 95, after)
+        job['after_transfer'] = (transfer_end, transfer_end+5 if kind == 'mov' else (92 if level else 95), after)
         progress.phase(job, 2, transfer_end, 'Starting transfer')
         try:
-            run(job,command+['--print',report,'--print',parts,'--no-simulate','--progress']+source_input)
+            run_with_retry(job,command+['--print',report,'--print',parts,'--no-simulate','--progress']+source_input)
         except RuntimeError as error:
             if kind == 'mp4' and re.search(r'(incompatible|remux|merg|requested format|mp4.*error)', str(error),re.I):
                 raise RuntimeError('Could not save this source as MP4 at the selected quality. Try a different quality or MKV.') from error
@@ -440,9 +537,13 @@ def download(job,req):
     if kind == 'mov' and final.suffix != '.mov':
         converted = folder/'converted.mov'
         job.update(process_duration=end-start)
-        progress.phase(job,60,95,'Converting to ProRes')
+        progress.phase(job,60,92 if level else 95,'Converting to ProRes')
         run(job,[str(FFMPEG),'-nostdin','-n','-i',str(final),*prores_options(),'-progress','pipe:1',str(converted)])
         final = converted
+    if level:
+        job.update(process_duration=end-start)
+        progress.phase(job,92,95,'Evening out the volume')
+        final = level_audio(job,final,folder,kind,quality)
     progress.phase(job,95,96,'Checking the file',expected=1)
     probe=json.loads(run(job,[str(RUNTIME/'bin'/'ffprobe'),'-v','error','-show_format','-show_streams','-of','json',str(final)]))
     if float(probe.get('format',{}).get('duration',0))<=0 or not probe.get('streams'): raise RuntimeError('The output could not be verified.')
@@ -487,6 +588,68 @@ def download(job,req):
     (folder/'Download details.json').write_text(json.dumps({**req,'warnings':warnings},indent=2))
     job['result']={'file':str(target),'warnings':warnings}
     shutil.rmtree(folder)
+    job.update(percent=100,stage='Complete')
+
+# Links may arrive joined together (a paste into a one-line field loses its line breaks).
+LINK=re.compile(r'https://.*?(?=https://|[\s<>"\',]|$)')
+# What one download leaves on the job; cleared before the next link in a list starts.
+ITEM_KEYS=('totals','received','selected_source','is_section','process_duration','after_transfer','download_started_at',
+           'transfer_ms','media_duration','folder','result','file','direct_transfer','span','phase_started','expected','inspection_ms')
+
+def links_in(text, limit=20):
+    """The supported video links in some text, in order, without repeats."""
+    found=[]
+    for match in LINK.findall(str(text)):
+        url=match.rstrip('.,;:)]}')
+        try: validate_url(url)
+        except ValueError: continue
+        if url not in found: found.append(url)
+        if len(found)==limit: break
+    return found
+
+def download_batch(job,req):
+    """Several links, one after another, each saved as a whole video with the same export settings."""
+    urls=req.get('urls')
+    if not isinstance(urls,list) or not 1<=len(urls)<=20: raise ValueError('Paste between 1 and 20 links.')
+    urls=links_in(' '.join(str(u) for u in urls))
+    if not urls: raise ValueError('Use HTTPS YouTube, TikTok, Instagram or Facebook video links.')
+    kind=req.get('kind'); quality=str(req.get('quality'))
+    selection({'start':0,'end':1,'duration':1,'kind':kind,'quality':quality})  # checks format and quality
+    check_destination(destination())
+    items=[{'url':u,'title':None,'state':'waiting'} for u in urls]
+    job['items']=items
+    share=100/len(items)
+    for i,item in enumerate(items):
+        if job.get('cancel'): raise InterruptedError('Cancelled')
+        for key in ITEM_KEYS: job.pop(key,None)
+        item['state']='running'; start=i*share
+        try:
+            job['scale']=(start,share*0.12)
+            metadata(job,{'url':item['url']})
+            info=job.pop('result')
+            item['title']=info['title']
+            job['scale']=(start+share*0.12,share*0.88)
+            download(job,{'url':item['url'],'title':info['title'],'site':info['site'],'start':0,'end':info['duration'],
+                          'duration':info['duration'],'kind':kind,'quality':quality,'level':req.get('level') is True})
+            item.update(state='done',file=job.get('file'),warnings=(job.get('result') or {}).get('warnings',[]))
+        except InterruptedError:
+            item['state']='cancelled'
+            for later in items[i+1:]: later['state']='cancelled'
+            raise
+        except Exception as error:
+            item.update(state='failed',error=explain(error))
+            job['log']=(job.get('log','')+f'\n[{item["url"]}] {error}\n')[-12000:]
+            folder=job.get('folder')
+            if folder and Path(folder).parent==STORAGE/'staging': shutil.rmtree(folder,ignore_errors=True)
+        finally:
+            job.pop('scale',None)
+            job['percent']=start+share   # this link's share is finished, whatever happened
+    for key in ITEM_KEYS: job.pop(key,None)
+    saved=[item for item in items if item['state']=='done']
+    job['result']={'items':items}
+    if not saved:
+        raise RuntimeError('None of the links could be downloaded. '+items[0].get('error',''))
+    job['summary']=f'Saved {len(saved)} of {len(items)}.' if len(saved)<len(items) else f'Saved all {len(items)}.'
     job.update(percent=100,stage='Complete')
 
 def check_destination(output):
@@ -570,13 +733,16 @@ def keep_log(job):
 def worker(job,fn,req):
     try:
         fn(job,req)
-        job.update(state='done',message='Saved to your chosen folder' if fn==download else 'Ready')
+        job.update(state='done',message=job.get('summary') or ('Saved to your chosen folder' if fn==download else 'Ready'))
     except InterruptedError:
-        job.update(state='cancelled',message='Media was saved; remaining work cancelled.' if job.get('file') else 'Cancelled. No unfinished media was added to your folder.')
+        saved=sum(1 for item in job.get('items',[]) if item.get('state')=='done')
+        job.update(state='cancelled',message=f'Cancelled. {saved} saved before you cancelled; nothing unfinished was added to your folder.' if saved
+                   else 'Media was saved; remaining work cancelled.' if job.get('file') else 'Cancelled. No unfinished media was added to your folder.')
         folder=job.get('folder')
         if folder and Path(folder).parent==STORAGE/'staging': shutil.rmtree(folder,ignore_errors=True)
     except Exception as e:
-        job.update(state='error',message=str(e))
+        # Downloads explain yt-dlp's errors in plain words; the full output stays in the log.
+        job.update(state='error',message=explain(e) if fn in (metadata,download) else str(e))
         try: keep_log(job)
         except OSError: pass
         folder=job.get('folder')
@@ -585,7 +751,7 @@ def worker(job,fn,req):
         if job.get('folder'):
             (Path(job['folder'])/'source.info.json').unlink(missing_ok=True)
 
-JOB_KINDS={'metadata':'inspect','download':'download','lyrics_job':'lyrics','lyrics_setup_job':'lyrics-setup','update_job':'update'}
+JOB_KINDS={'metadata':'inspect','download':'download','download_batch':'download-batch','engine_job':'engine','lyrics_job':'lyrics','lyrics_setup_job':'lyrics-setup','update_job':'update'}
 
 def active_job():
     """The running job, so a reloaded page can pick it up again instead of losing track of it."""
@@ -601,7 +767,8 @@ def start_job(fn,req):
         key=uuid.uuid4().hex
         job={'state':'running','message':'Starting…','stage':'Preparing','percent':0.0,'started':time.time(),
              'kind':JOB_KINDS.get(fn.__name__,fn.__name__),
-             'request_summary':{k:req.get(k) for k in ('title','kind','source','mode') if isinstance(req.get(k),(str,int,float))}}
+             'request_summary':{**{k:req.get(k) for k in ('title','kind','source','mode') if isinstance(req.get(k),(str,int,float))},
+                                **({'links':len(req['urls'])} if isinstance(req.get('urls'),list) else {})}}
         JOBS[key]=job
     threading.Thread(target=worker,args=(job,fn,req),daemon=True).start()
     return {'job':key}
@@ -633,6 +800,33 @@ def lyrics_setup_job(job,req):
 
 def update_job(job,req):
     updater.update(job,req,run,ROOT,STORAGE)
+
+def engine_job(job,req):
+    if not ENGINE_LOCK.acquire(timeout=1): raise ValueError('The download engine is already being updated.')
+    try:
+        result=engine.install(job,STORAGE,VENDOR,sys.executable)
+        refresh_engine()
+        job['summary']=(f'Download engine updated to {result["version"]}.' if result.get('installed')
+                        else f'The download engine is up to date ({result["version"]}).')
+    finally:
+        ENGINE_LOCK.release()
+
+def weekly_engine_check():
+    """Once a week, quietly install a newer download engine. Failures keep the current one."""
+    if not engine.due(STORAGE) or not ENGINE_LOCK.acquire(blocking=False): return
+    try:
+        engine.install({},STORAGE,VENDOR,sys.executable,automatic=True)
+        refresh_engine()
+    except Exception:
+        pass   # recorded in engine.json and shown in Settings
+    finally:
+        ENGINE_LOCK.release()
+
+def clipboard_links():
+    """Supported video links on the clipboard. Only those links are returned, never other text."""
+    try: text=subprocess.run(['pbpaste'],capture_output=True,text=True,timeout=2).stdout
+    except (OSError,subprocess.TimeoutExpired): return []
+    return links_in(text[:20000])
 
 def build_summary():
     info=updater.build_info(ROOT); commit=info.get('commit')
@@ -679,12 +873,16 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError): self.reply(500,{'error':'History could not be read. It will start again with your next download; the old file is kept.'})
         elif p.path=='/lyrics/status' and self.headers.get('X-Token')==TOKEN:
             self.reply(200,lyrics_state())
+        elif p.path=='/engine' and self.headers.get('X-Token')==TOKEN:
+            self.reply(200,engine.status(STORAGE,VENDOR))
+        elif p.path=='/clipboard' and self.headers.get('X-Token')==TOKEN:
+            self.reply(200,{'links':clipboard_links()})
         elif p.path=='/active' and self.headers.get('X-Token')==TOKEN:
             self.reply(200,active_job())
         elif p.path=='/job' and self.headers.get('X-Token')==TOKEN:
             with LOCK:
                 job=JOBS.get(parse_qs(p.query).get('id',[''])[0],{})
-                hidden=('proc','totals','received','selected_source','download_started_at','swap','after_transfer','media_duration','request_summary')
+                hidden=('proc','totals','received','selected_source','download_started_at','swap','after_transfer','media_duration','request_summary','scale')
                 self.reply(200,progress.public({k:v for k,v in job.items() if k not in hidden}) if job else {})
         else: self.reply(403,{'error':'Open the app using its launcher.'})
     def do_POST(self):
@@ -698,6 +896,12 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/frame': result=preview_frame(req)
             elif self.path=='/inspect': result=start_job(metadata,req)
             elif self.path=='/download': result=start_job(download,req)
+            elif self.path=='/download-batch': result=start_job(download_batch,req)
+            elif self.path=='/engine/check': result=engine.check(STORAGE,VENDOR)
+            elif self.path=='/engine/update': result=start_job(engine_job,req)
+            elif self.path=='/engine/rollback':
+                with ENGINE_LOCK:
+                    result=engine.rollback(STORAGE,VENDOR); refresh_engine()
             elif self.path=='/lyrics': result=start_job(lyrics_job,req)
             elif self.path=='/lyrics/setup': result=start_job(lyrics_setup_job,req)
             elif self.path=='/update/check': result=updater.check(ROOT,storage=STORAGE)
@@ -750,6 +954,7 @@ if __name__=='__main__':
     signal.signal(signal.SIGINT,stop_app)
     try: clean_staging()
     except OSError: pass
+    threading.Thread(target=weekly_engine_check,daemon=True).start()
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
     url=f'http://127.0.0.1:{server.server_port}/?token={TOKEN}'
     print(url,flush=True)

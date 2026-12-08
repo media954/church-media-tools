@@ -82,6 +82,8 @@ function tab(name) {
   renderBackgroundJob();
   pagers[name]?.render();
   if (name === 'history') refreshHistory();
+  if (name === 'updates') loadEngine();
+  if (name === 'download' && changed) offerClipboard();
   window.vf.onTab?.(name);
 }
 
@@ -90,6 +92,7 @@ $('newDownload').onclick = () => {
   if (isLocked) return;
   resetVideo();
   $('url').value = '';
+  refreshLinkMode();
   $('url').focus();
 };
 $('downloadNav').onclick = () => tab('download');
@@ -381,19 +384,30 @@ $('play').onclick=()=>{if(!info)return;if(!/youtube/i.test(info.site)){fail(Erro
 function stopPlayback(){player?.mute?.();player?.pauseVideo?.();$('playback').close()}
 $('closePlayback').onclick=stopPlayback;$('playback').addEventListener('cancel',()=>{player?.mute?.();player?.pauseVideo?.()});$('playback').addEventListener('close',()=>{player?.mute?.();player?.pauseVideo?.()});
 $('cc').onchange=()=>{if($('cc').checked)player?.loadModule?.('captions');else player?.unloadModule?.('captions')};setInterval(()=>{if(!playReady||!$('playback').open||!section)return;if(player.getCurrentTime()>=b&&player.getPlayerState()===1){if($('loop').checked)player.seekTo(a,true);else player.pauseVideo()}},100);
+// Before a video is loaded (several links at once) the usual heights are offered; each video
+// then gets the highest it has up to that height.
+const COMMON_HEIGHTS = [2160, 1440, 1080, 720, 480, 360];
 function qualities() {
   const kind = $('kind').value;
+  const previous = $('quality').value;
   const options = kind === 'mp3' ? ['320','256','192','160','128','96','64']
-    : ['mp4','mov','mkv'].includes(kind) ? ['best',...(info?.heights || [])] : ['best'];
+    : ['mp4','mov','mkv'].includes(kind) ? ['best',...(info?.heights || COMMON_HEIGHTS)] : ['best'];
   $('quality').replaceChildren(...options.map(value => new Option(value === 'best' ? 'Highest available' : value+(kind === 'mp3' ? ' kbps' : 'p'),value)));
   const note = kind === 'mov' ? 'ProRes HQ creates larger files for editing.'
     : kind === 'mp3' ? '320 kbps is the maximum export setting. Audio quality depends on the source.' : '';
   $('qualityNote').title = note;
   $('qualityNote').setAttribute('aria-label', note);
   show('qualityNote', !!note);
+  if (options.includes(previous)) $('quality').value = previous;
+  // "Original audio" keeps the source stream untouched, so it can't be levelled.
+  show('levelOption', kind !== 'original');
   if (info) mode(section);
   printSummary();
 }
+$('level').onchange = () => {
+  const level = $('level').checked;
+  configuration = configuration.then(() => api('/preferences',{level})).catch(fail);
+};
 $('kind').onchange = () => {
   qualities();
   const kind = $('kind').value;
@@ -452,7 +466,8 @@ function resetVideo() {
   $('detailSummary').textContent = '';
   $('detailsTab').open = false;
   $('exportOptions').open = false;
-  for (const id of ['detailsTab','jobFooter','mediaWorkspace','exportOptions','download','finder','toLyrics','jobMetrics']) show(id,false);
+  for (const id of ['detailsTab','jobFooter','mediaWorkspace','exportOptions','download','finder','toLyrics','jobMetrics','batchPanel','clipOffer']) show(id,false);
+  $('batchList').replaceChildren();
   showDownloadStart(true);
   printSummary();
 }
@@ -460,7 +475,7 @@ function lock(on) {
   isLocked = on;
   window.vf.downloadLocked = on;
   window.downloadActive = on || window.vf.toolsActive === true;
-  for (const element of document.querySelectorAll('#mediaWorkspace button,#mediaWorkspace input,#mediaWorkspace select,#exportPane button,#exportPane select,#exportPane input,#recentList button,#url,#load,#newDownload')) element.disabled = on;
+  for (const element of document.querySelectorAll('#mediaWorkspace button,#mediaWorkspace input,#mediaWorkspace select,#exportPane button,#exportPane select,#exportPane input,#recentList button,#url,#load,#newDownload,#clipUse')) element.disabled = on;
   $('download').disabled = on || !info;
   show('cancel',on && !!job);
 }
@@ -514,6 +529,7 @@ async function watch(id, operation) {
     $('message').textContent = state.state === 'running' ? state.stage : state.message;
     jobMeter.update(state);
     $('log').textContent = state.log || '';
+    if (Array.isArray(state.items)) renderBatch(state.items);
     if (Number.isFinite(state.transfer_ms)) metrics.transferMs = state.transfer_ms + (metrics.downloadRequestMs || 0);
     if (Number.isFinite(state.inspection_ms)) metrics.inspectionMs = state.inspection_ms;
     updateTiming();
@@ -587,11 +603,138 @@ async function loadVideo(url, saved) {
     finishJob();
   }
 }
+// Several links at once: paste them together (spaces, commas or one per line) and they download
+// one after another, each as a whole video with the current export options.
+const SITES = /^https:\/\/(?:[^/?#]*\.)?(?:youtube\.com|youtu\.be|tiktok\.com|instagram\.com|facebook\.com|fb\.watch)(?:[/?#:]|$)/i;
+function linksIn(text) {
+  const found = [];
+  // A paste into a one-line field can lose its line breaks, so links may arrive joined together.
+  for (const match of String(text).matchAll(/https:\/\/.*?(?=https:\/\/|[\s<>"',]|$)/g)) {
+    const url = match[0].replace(/[.;:)\]}]+$/, '');
+    if (SITES.test(url) && !found.includes(url)) found.push(url);
+  }
+  return found.slice(0, 20);
+}
+function shortLink(url) {
+  try {
+    const parsed = new URL(url);
+    const text = parsed.hostname.replace(/^www\./, '') + parsed.pathname + parsed.search;
+    return text.length > 42 ? text.slice(0, 41) + '…' : text;
+  } catch { return url; }
+}
+const BATCH_STATES = {waiting: 'Waiting', running: 'Downloading…', done: 'Saved', failed: 'Couldn’t download', cancelled: 'Cancelled'};
+function renderBatch(items) {
+  $('batchList').replaceChildren(...items.map(item => {
+    const row = document.createElement('li');
+    row.className = 'batch-item ' + item.state;
+    const text = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = item.title || shortLink(item.url);
+    const state = document.createElement('small');
+    state.textContent = BATCH_STATES[item.state] + (item.error ? ' · ' + item.error : '') +
+      (item.warnings?.length ? ' · ' + item.warnings.join(' ') : '');
+    text.append(title, state);
+    row.append(text);
+    if (item.state === 'done' && item.file) {
+      const finder = document.createElement('button');
+      finder.className = 'ghost';
+      finder.textContent = 'Show in Finder';
+      finder.onclick = () => reveal(item.file).catch(error => { state.textContent = error.message; });
+      row.append(finder);
+    }
+    return row;
+  }));
+  // In a long list, keep the link being downloaded in view.
+  const running = $('batchList').querySelector('.running');
+  if (running) $('batchList').scrollTop = running.offsetTop - $('batchList').offsetTop - 8;
+}
+function refreshLinkMode() {
+  const links = linksIn($('url').value);
+  const many = links.length > 1;
+  $('load').textContent = many ? `Download ${links.length} videos` : 'Load video';
+  if ($('url').value.trim()) show('clipOffer', false);
+  if (busy || pending || info) return;
+  showDownloadStart(!many);
+  show('batchPanel', many);
+  show('exportOptions', many);
+  show('preciseOption', false);
+  if (many) renderBatch(links.map(url => ({url, state: 'waiting'})));
+  else $('batchList').replaceChildren();
+}
+$('url').addEventListener('input', refreshLinkMode);
+$('url').addEventListener('paste', event => {
+  const text = event.clipboardData?.getData('text') || '';
+  if (!/\s/.test(text.trim())) return;
+  event.preventDefault();
+  const field = $('url');
+  field.setRangeText(text.trim().split(/\s+/).join(' '), field.selectionStart, field.selectionEnd, 'end');
+  refreshLinkMode();
+});
+async function startBatch(urls) {
+  if (busy || pending) return;
+  resetVideo();
+  $('url').value = urls.join(' ');
+  pending = true;
+  lock(true);
+  showDownloadStart(false);
+  for (const id of ['batchPanel','exportOptions','jobFooter','jobMetrics','detailsTab']) show(id, true);
+  show('preciseOption', false);
+  jobMeter.reset();
+  renderBatch(urls.map(url => ({url, state: 'waiting'})));
+  $('message').textContent = 'Preparing downloads…';
+  try {
+    await configuration;
+    const kind = $('kind').value;
+    $('exportSummary').textContent = `${urls.length} videos · ${$('kind').selectedOptions[0].textContent}`;
+    const response = await api('/download-batch', {
+      urls, kind, quality: $('quality').value, level: $('level').checked && kind !== 'original'
+    });
+    await watch(response.job, 'download');
+  } catch (error) {
+    fail(error);
+  } finally {
+    pending = false;
+    finishJob();
+    refreshHistory();
+  }
+}
 $('linkForm').onsubmit = event => {
   event.preventDefault();
-  const url = $('url').value.trim();
-  if (url) loadVideo(url);
+  const value = $('url').value.trim();
+  const links = linksIn(value);
+  if (links.length > 1) startBatch(links);
+  else if (value) loadVideo(links[0] || value);
 };
+
+// A video link already copied when you come back to the app is offered, so it takes one click.
+// The app only ever receives supported video links from the clipboard, never other text.
+let clipOffered = [], clipSeen = '';
+async function offerClipboard() {
+  if (page !== 'download' || busy || pending || info || $('url').value.trim()) { show('clipOffer', false); return; }
+  let links = [];
+  try { ({links} = await api('/clipboard')); } catch { return; }
+  if (!Array.isArray(links) || !links.length || links.join(' ') === clipSeen || $('url').value.trim()) {
+    show('clipOffer', false);
+    return;
+  }
+  clipOffered = links;
+  $('clipUse').textContent = links.length > 1 ? `Use ${links.length} copied links` : 'Use copied link · ' + shortLink(links[0]);
+  show('clipOffer', true);
+}
+$('clipUse').onclick = () => {
+  clipSeen = clipOffered.join(' ');
+  show('clipOffer', false);
+  $('url').value = clipOffered.join(' ');
+  if (clipOffered.length === 1) loadVideo(clipOffered[0]);
+  else { refreshLinkMode(); $('load').focus(); }
+};
+$('clipDismiss').onclick = () => {
+  clipSeen = clipOffered.join(' ');
+  show('clipOffer', false);
+  $('url').focus();
+};
+addEventListener('focus', offerClipboard);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) offerClipboard(); });
 $('download').onclick = async () => {
   if (!info || busy || pending) return;
   pending = true;
@@ -609,7 +752,8 @@ $('download').onclick = async () => {
     const request = {
       url: info.url, duration: info.duration, site: info.site,
       start: section ? a : 0, end: section ? b : info.duration, kind: $('kind').value,
-      quality: $('quality').value, subtitle: $('subtitle').value, precise: $('precise').checked
+      quality: $('quality').value, subtitle: $('subtitle').value, precise: $('precise').checked,
+      level: $('level').checked && $('kind').value !== 'original'
     };
     const response = await api('/download',request);
     metrics.downloadRequestMs = Math.round(performance.now()-pressed);
@@ -720,7 +864,9 @@ async function reattachDownload(active) {
   show('jobFooter', true);
   show('jobMetrics', true);
   jobMeter.reset();
-  $('exportSummary').textContent = active.request?.title || 'Download in progress';
+  const several = active.kind === 'download-batch';
+  $('exportSummary').textContent = several ? `${active.request?.links || 'Several'} videos` : active.request?.title || 'Download in progress';
+  show('batchPanel', several);
   lock(true);
   try {
     const result = await watch(active.job, 'download');
@@ -729,20 +875,100 @@ async function reattachDownload(active) {
     fail(error);
   } finally {
     finishJob();
-    if (!info) showDownloadStart(true);
+    refreshHistory();
+    if (!info && !several) showDownloadStart(true);
   }
 }
 addEventListener('DOMContentLoaded', async () => {
   let active = {};
   try { active = await api('/active'); } catch { return; }
-  if (active.kind === 'download') reattachDownload(active);
+  if (active.kind === 'download' || active.kind === 'download-batch') reattachDownload(active);
+  else if (active.kind === 'engine') watchEngine(active.job);
   else if (active.job) window.vf.onActive?.(active);
+  else offerClipboard();
 });
+
+// Settings › Downloading: the download engine (yt-dlp) and signing in through a browser.
+const engineMeter = new Meter('engine');
+function newer(a, b) {
+  const parts = v => String(v || '').match(/\d+/g)?.map(Number) || [0];
+  const x = parts(a), y = parts(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
+}
+function renderEngine(status, note = '') {
+  $('engineLine').textContent = status.version
+    ? `Version ${status.version} · ${status.source === 'updated' ? 'updated from PyPI' : 'came with the app'}`
+    : 'Version unknown';
+  const lines = [];
+  if (note) lines.push(note);
+  else if (status.latest && newer(status.latest, status.version)) lines.push(`Version ${status.latest} is available.`);
+  if (status.checked) lines.push('Last checked ' + new Date(status.checked * 1000).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) + '. Checks weekly on its own.');
+  if (status.error) lines.push('The last update didn’t install: ' + status.error);
+  $('engineDetail').textContent = lines.join(' ');
+  $('engineBack').textContent = `Use previous version (${status.previous})`;
+  show('engineBack', !!status.previous);
+}
+async function loadEngine() {
+  try { renderEngine(await api('/engine')); } catch (error) { $('engineDetail').textContent = error.message; }
+}
+async function watchEngine(id) {
+  $('engineUpdate').disabled = true;
+  $('engineBack').disabled = true;
+  show('engineMetrics', true);
+  engineMeter.reset();
+  try {
+    const state = await track(id, 'updates', state => {
+      engineMeter.update(state);
+      if (state.state === 'running') $('engineDetail').textContent = state.stage || 'Working…';
+    }, ms => { $('engineDetail').textContent = reconnecting(ms); }, 400);
+    if (state.state === 'error') throw new Error(state.message);
+    renderEngine(await api('/engine'), state.message);
+  } catch (error) {
+    $('engineDetail').textContent = error.message;
+  } finally {
+    $('engineUpdate').disabled = false;
+    $('engineBack').disabled = false;
+    show('engineMetrics', false);
+  }
+}
+$('engineUpdate').onclick = async () => {
+  $('engineUpdate').disabled = true;
+  $('engineDetail').textContent = 'Checking for a newer download engine…';
+  try { watchEngine((await api('/engine/update', {})).job); }
+  catch (error) { $('engineDetail').textContent = error.message; $('engineUpdate').disabled = false; }
+};
+$('engineBack').onclick = async () => {
+  try { renderEngine(await api('/engine/rollback', {}), 'Using the previous version again.'); }
+  catch (error) { $('engineDetail').textContent = error.message; }
+};
+const COOKIE_NOTES = {
+  safari: 'Safari keeps its sign-ins private: allow Media Tools in System Settings › Privacy & Security › Full Disk Access, or choose Chrome instead.',
+  chrome: 'The first time, your Mac asks to allow access to “Chrome Safe Storage”. Choose Always Allow.',
+  edge: 'The first time, your Mac asks to allow access to “Microsoft Edge Safe Storage”. Choose Always Allow.',
+  brave: 'The first time, your Mac asks to allow access to “Brave Safe Storage”. Choose Always Allow.',
+  firefox: 'Uses the Firefox profile you use most.'
+};
+// With a browser chosen, its one-time setup step takes the place of the general description.
+function noteCookies() {
+  const note = COOKIE_NOTES[$('cookies').value] || '';
+  $('cookiesNote').textContent = note;
+  show('cookiesAbout', !note);
+}
+$('cookies').onchange = () => {
+  const cookies = $('cookies').value;
+  noteCookies();
+  configuration = configuration.then(() => api('/preferences', {cookies}))
+    .catch(error => { $('cookiesNote').textContent = error.message; });
+};
 Object.assign(window.vf, { api, show, tab, time, reveal, refreshHistory, Meter, pagers, track, reconnecting });
 const initialState = JSON.parse($('initialState').textContent);
 const saved = initialState.preferences;
 if (Array.from($('kind').options).some(option => option.value === saved.kind)) $('kind').value = saved.kind;
 setDestination(saved.destination || 'Downloads');
+$('level').checked = saved.level === true;
+if (Array.from($('cookies').options).some(option => option.value === saved.cookies)) $('cookies').value = saved.cookies;
+noteCookies();
 qualities();
 draw();
 historyRows = Array.isArray(initialState.history) ? initialState.history : [];

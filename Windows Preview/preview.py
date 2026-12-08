@@ -41,18 +41,41 @@ VIDEO = {'site': 'Youtube', 'thumbnail': None, 'id': 'preview', 'title': 'Goodne
          'duration': 365, 'heights': [2160, 1080, 720, 480, 360],
          'subtitles': [{'value': 'Uploaded|en', 'label': 'English — Uploaded'},
                        {'value': 'YouTube auto-captions|en', 'label': 'English — YouTube auto-captions'}]}
-PREFERENCES = {'destination': DOWNLOADS, 'kind': 'mp4'}
+PREFERENCES = {'destination': DOWNLOADS, 'kind': 'mp4', 'cookies': '', 'level': False}
 JOBS = {}
 LOCK = threading.Lock()
 lyrics_ready = False
+ENGINE = {'version': '2026.10.26', 'source': 'bundled', 'bundled': '2026.10.26', 'checked': time.time() - 3 * 86400,
+          'latest': '2026.12.6', 'error': '', 'previous': None}
+COPIED = ['https://www.youtube.com/watch?v=copied1']
 
 
-def plan(stages, result=None, file=None, log=''):
+def plan(stages, result=None, file=None, log='', items=None, summary=None):
     """A pretend job: (stage, seconds, show percentage) steps, then done."""
     key = uuid.uuid4().hex
     with LOCK:
-        JOBS[key] = {'stages': stages, 'started': time.time(), 'result': result, 'file': file, 'log': log}
+        JOBS[key] = {'stages': stages, 'started': time.time(), 'result': result, 'file': file, 'log': log,
+                     'items': items, 'summary': summary}
     return {'job': key}
+
+
+def pretend_items(job, elapsed, total):
+    """Several links: earlier ones finish (the second one fails, to show how that looks)."""
+    urls = job['items']
+    current = len(urls) if elapsed >= total else int(elapsed / total * len(urls))
+    items = []
+    for i, url in enumerate(urls):
+        item = {'url': url, 'title': f'Pretend video {i + 1}' if i <= current else None}
+        if i < current:
+            if i == 1:
+                item.update(state='failed', error='This video is private. Only people the uploader shared it with can open it. '
+                                                  'Turn on Sign in with your browser in Settings, then try again.')
+            else:
+                item.update(state='done', file=f'{DOWNLOADS}/VF - Pretend video {i + 1}.mp4', warnings=[])
+        else:
+            item['state'] = 'running' if i == current else 'waiting'
+        items.append(item)
+    return items
 
 
 def job_state(key):
@@ -63,10 +86,12 @@ def job_state(key):
     elapsed = time.time() - job['started']
     total = sum(s for _, s, _ in job['stages'])
     state = {'started': job['started'], 'log': job['log']}
+    if job.get('items'):
+        state['items'] = pretend_items(job, elapsed, total)
     if job.get('cancelled'):
         return dict(state, state='cancelled', message='Cancelled. Nothing was changed (preview).')
     if elapsed >= total:
-        state.update(state='done', message='Ready (preview — nothing was saved)', percent=100,
+        state.update(state='done', message=job.get('summary') or 'Ready (preview — nothing was saved)', percent=100,
                      result=job['result'])
         if job['file']:
             state['file'] = job['file']
@@ -134,6 +159,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply([dict(r, missing=(i == len(HISTORY) - 1)) for i, r in enumerate(HISTORY)])
         if p.path == '/active':
             return self.reply({})
+        if p.path == '/engine':
+            return self.reply(ENGINE)
+        if p.path == '/clipboard':
+            return self.reply({'links': COPIED})
         if p.path == '/lyrics/status':
             recent = [{'file': r['file'], 'title': r['title']} for r in HISTORY]
             if lyrics_ready:
@@ -150,12 +179,30 @@ class Handler(BaseHTTPRequestHandler):
         req = json.loads(self.rfile.read(size) or b'{}')
         path = self.path
         if path == '/preferences':
-            PREFERENCES.update({k: v for k, v in req.items() if k in ('kind', 'destination')})
+            PREFERENCES.update({k: v for k, v in req.items() if k in ('kind', 'destination', 'cookies', 'level')})
             return self.reply(PREFERENCES)
+        if path == '/download-batch':
+            urls = [str(u) for u in req.get('urls', [])][:20]
+            saved = len(urls) - (1 if len(urls) > 1 else 0)
+            return self.reply(plan([('Downloading', 4 * len(urls), True)], result={'items': []},
+                                   items=urls, summary=f'Saved {saved} of {len(urls)}. (preview — nothing was saved)'))
+        if path == '/engine/update':
+            def finish():
+                time.sleep(5)
+                ENGINE.update(version='2026.12.6', source='updated', checked=time.time(), previous=None)
+            threading.Thread(target=finish, daemon=True).start()
+            return self.reply(plan([('Checking for a newer download engine', 1, False),
+                                    ('Downloading the download engine', 3, True),
+                                    ('Checking the new download engine', 1, False)], summary='Download engine updated to 2026.12.6.'))
+        if path == '/engine/rollback':
+            ENGINE.update(version='2026.10.26', source='bundled', previous=None)
+            return self.reply(ENGINE)
         if path == '/frame':
             return self.reply({'image': frame(float(req.get('time', 0))), 'time': req.get('time', 0)})
         if path == '/inspect':
             return self.reply(plan([('Reading video information', 1.2, False)], result=dict(VIDEO, url=req.get('url', ''))))
+        if path == '/engine/check':
+            return self.reply(dict(ENGINE, available=ENGINE['source'] == 'bundled'))
         if path == '/download':
             ext = {'mov': '.mov', 'mkv': '.mkv', 'mp3': '.mp3', 'm4a': '.m4a', 'wav': '.wav', 'original': '.m4a'}.get(req.get('kind'), '.mp4')
             target = f'{DOWNLOADS}/VF - {VIDEO["title"]}{ext}'

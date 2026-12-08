@@ -1,5 +1,15 @@
 # Media Tools release notes
 
+## Downloading improvements
+
+- **Download engine updates without a rebuild.** Settings › Downloading › **Update download engine** installs the newest yt-dlp into Application Support. It checks the newest version on PyPI, checks the file against PyPI's checksum, and checks that the new version starts before using it. The app also checks once a week on its own. **Use previous version** undoes a bad release, and the weekly check won't reinstall that version.
+- **Plain-English errors.** Private, age-restricted, sign-in-only, removed, region-blocked and rate-limited videos each say what happened and what to do. So do unsupported links, site changes ("Update the download engine") and a full disk. yt-dlp's full output stays under Details.
+- **Sign in with your browser** (Settings, off by default). Uses Chrome, Safari, Firefox, Edge or Brave's sign-in for private or members-only videos. Safari needs Full Disk Access for Media Tools; Chrome asks once for Keychain access.
+- **Several links at once.** Paste up to 20 links into the link box and press **Download N videos**. Each link is saved as a whole video with the current export options, and gets its own row with its result. One failure doesn't stop the rest.
+- **Even out volume** (Export options). Levels the sound to −16 LUFS so clips from different channels play back at a similar volume. Only the audio is re-encoded. Not offered for "Original audio".
+- **Retry after a dropped connection.** yt-dlp retries short drops itself; longer ones are retried twice more and continue the partly downloaded file.
+- **Copied links.** Coming back to the app with a video link copied offers **Use copied link** under the link box. The app only ever reads supported video links from the clipboard.
+
 ## Workspace and tab refresh
 
 - **Download** opens with the link field and recent downloads. Once a video loads, **Export options** sits below the preview and shows the format, quality and destination at a glance. Open it to change those settings, captions or precise cut. The trim fields stay with the timeline when the window is short.
