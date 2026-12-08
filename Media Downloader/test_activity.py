@@ -55,6 +55,23 @@ class AccentTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     server.save_preferences({'accent': 'red'})
 
+    def test_lightness_is_checked_remembered_and_separate(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.object(server, 'PREFERENCES', Path(folder) / 'preferences.json'):
+                self.assertEqual(server.client_preferences()['lightness'], 0)   # the current look by default
+                server.save_preferences({'accent': 'mint', 'warmth': 40})
+                saved = server.save_preferences({'lightness': -35})
+                self.assertEqual((saved['lightness'], saved['warmth'], saved['accent']), (-35, 40, 'mint'))
+                for value in (-105, 101, 7, 2.5, '10', True, None):
+                    with self.subTest(value=value), self.assertRaises(ValueError):
+                        server.save_preferences({'lightness': value})
+                self.assertEqual(server.client_preferences()['lightness'], -35)
+                server.save_preferences({'lightness': 0})
+                self.assertEqual(server.client_preferences()['lightness'], 0)
+
     def test_warmth_migrates_and_saves_independently_of_accent(self):
         import tempfile, pathlib
         from unittest import mock

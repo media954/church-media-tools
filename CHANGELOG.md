@@ -2,6 +2,25 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.10.0: Grey lightness, heading motion, no Premiere style reminder
+
+From [issue #4](https://github.com/media954/church-media-tools/issues/4) and [issue #1](https://github.com/media954/church-media-tools/issues/1).
+
+- **Premiere style reminder removed** (#4). The **Premiere style** field on the Captions page is gone, and the finished screen no longer asks you to apply a named Track Style. The Captions SRT, the transcript for shorts and their **Reveal** buttons are unchanged. Settings saved by an earlier version still open; the old style name in them is ignored and dropped the next time settings are saved.
+- **Grey lightness** (Settings › Appearance). A slider from **Darker** to **Lighter**; the middle is the look you had before. The sidebar, page, panels and buttons all move together, so they keep the same difference between them, and they keep their tint from **Grey tone**. The accent colour isn't touched. Text stays readable at both ends, the arrow keys move it in steps of 5, **Reset** goes back to the middle, and the choice is remembered.
+- **Page headings settle into place.** When you switch tabs, the page's main heading (such as *Download a video*) starts with its letters slightly spread and closes up in about a fifth of a second, with the rest of the page. The end nearest the tab you came from stays still. Only the main heading moves; it happens once per switch, a quick series of switches lands on the last page, and with **Reduce motion** turned on in macOS the heading appears as it is. Screen readers read the heading as one name throughout.
+- The Settings highlight keeps its glide to and from Settings, as you asked earlier, rather than the dip-and-fade from the note.
+
+### What was checked, and where
+
+Checked on Windows, in the look-only preview and with the Python tests:
+
+- The slider at both ends with cool and warm greys, Reset, and the value after a reload. `test_activity.py` checks that lightness is validated (-100 to 100 in steps of 5), remembered, and kept separate from tone and accent.
+- An old settings file with `premiere_style` loads and saves (`test_caption_limits.py`), and the Captions page has no style field.
+- The heading in both directions: the first letter stays still coming from a tab on the left, the last from the right; letters end at their normal place, the plain text (with its kerning) comes back afterwards, and a fast switch settles the previous heading at once.
+
+Not yet checked on a Mac: how the slider and animation look in the app's own window.
+
 ## 1.9.0: Words per caption, rebuilding captions and Premiere caption styles
 
 From [issue #3](https://github.com/media954/church-media-tools/issues/3).

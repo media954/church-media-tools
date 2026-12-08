@@ -96,14 +96,9 @@
   // ----- Words per caption, and a preview of how the recording breaks up -----
   const prefs = initial.preferences || {};
   $('captionWords').value = String(prefs.caption_words || 4);
-  $('premiereStyle').value = prefs.premiere_style || '';
   const captionWords = () => Number($('captionWords').value) || 4;
   const remember = data => vf.api('/preferences', data).catch(error => { $('lyricMessage').textContent = error.message; });
   $('captionWords').addEventListener('change', () => { remember({caption_words: captionWords()}); schedulePreview(); });
-  $('premiereStyle').addEventListener('change', () => {
-    $('premiereStyle').value = $('premiereStyle').value.trim().replace(/\s+/g, ' ');
-    remember({premiere_style: $('premiereStyle').value});
-  });
 
   function schedulePreview() {
     clearTimeout(previewTimer);
@@ -530,11 +525,10 @@
         lastResult = result.result || {};
         const run = fileName(lastResult.folder || '');
         const words = lastResult.words;
-        const style = $('premiereStyle').value.trim();
         $('lyricHeadline').textContent = `Ready: ${lastResult.screens ?? ''} captions` +
           (words ? `, at most ${words} word${words === 1 ? '' : 's'} each` : '');
         $('lyricMessage').textContent = `Saved in ${run}. Send the transcript to whoever picks the clips, and import the SRT into your editor` +
-          (style ? `, then apply your Premiere Track Style “${style}” to its caption track.` : '.') +
+          '.' +
           (lastResult.over_limit ? ` ${lastResult.over_limit} captions are longer: these subtitles only time whole sentences. ` +
             'Generate word timings for this excerpt to split them.' : '') + ' Review the wording first.';
         showResult(lastResult);

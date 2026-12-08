@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-accent="__ACCENT__" style="--warmth: __WARMTH__%">
+<html lang="en" data-accent="__ACCENT__" style="--warmth: __WARMTH__%; --lightness: __LIGHTNESS__">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -214,8 +214,6 @@
           <option value="11">11</option>
           <option value="12">12</option>
       </select>
-      <label for="premiereStyle">Premiere style</label>
-      <input id="premiereStyle" maxlength="60" autocomplete="off" spellcheck="false" placeholder="e.g. VF Box (a reminder)">
     </div>
           <div id="wordsPreview" class="words-preview hidden" aria-live="polite">
             <div class="words-preview-head"><b>Preview</b><span id="previewFrom" class="muted"></span></div>
@@ -237,7 +235,7 @@
               <li>In the <b>Track style</b> menu, click <b>+</b>, choose <b>Create style</b>, give it a name such as <i>VF Box</i>, and pick <b>Save to Local styles</b> so every project can use it.</li>
               <li>Next time: import the new SRT, select its captions and choose your style from the Track style menu.</li>
             </ol>
-            <p class="muted">Make a second style the same way, for example <i>VF Clean</i> with the background off. Type the name you use in <b>Premiere style</b> above and Media Tools reminds you which one to apply. It can't apply the style for you.</p>
+            <p class="muted">Make a second style the same way, for example <i>VF Clean</i> with the background off.</p>
           </details>
         </div>
       </section>
@@ -326,6 +324,16 @@
           <div class="tone-control">
             <input id="warmth" type="range" min="0" max="100" step="5" value="__WARMTH__" aria-describedby="toneEnds">
             <div class="tone-ends" id="toneEnds"><span>Cool</span><span>Warm</span></div>
+          </div>
+        </div>
+        <div class="appearance-row">
+          <label for="lightness">Grey lightness</label>
+          <div class="lightness-control">
+            <div class="tone-control">
+              <input id="lightness" type="range" min="-100" max="100" step="5" value="__LIGHTNESS__" aria-describedby="lightnessEnds">
+              <div class="tone-ends" id="lightnessEnds"><span>Darker</span><span>Lighter</span></div>
+            </div>
+            <button type="button" id="lightnessReset" class="ghost">Reset</button>
           </div>
         </div>
         <div class="appearance-row">

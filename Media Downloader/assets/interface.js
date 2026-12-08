@@ -124,14 +124,62 @@ const ENTRANCE = {
   history: () => ['#historyTab .page-head h1', '#historySearch', '#historyList > *'],
   updates: () => ['#updatesTab .page-head', '#updatesTab > :not(.page-head)'],
 };
+// The page's main heading also closes up its letter spacing as it arrives, like an After Effects
+// tracking animation. One end letter stays put: the first when the page comes from a tab on the left,
+// the last when it comes from the right. The others start spread out, the farthest one most, and each
+// slides into its own place, so the words stay readable the whole time. Only during the animation are
+// the letters separate (hidden from screen readers, which read the heading as one name); afterwards
+// the plain text is back, with its natural kerning.
+const HEADINGS = {download: 'downloadHeading', lyrics: 'lyricsHeading', history: 'historyHeading', updates: 'settingsHeading'};
+const TRACKING = {duration: 220, spread: .11, easing: 'cubic-bezier(.22, 1, .36, 1)'};   // spread: em per letter
+let tracking = null;
+function settleHeading() {
+  if (!tracking) return;
+  for (const animation of tracking.animations) animation.cancel();
+  tracking.heading.replaceChildren(...tracking.original);
+  tracking = null;
+}
+function trackHeading(name, direction) {
+  settleHeading();
+  const heading = $(HEADINGS[name]);
+  const text = heading && [...heading.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+  if (!text || !heading.getClientRects().length) return;
+  const original = [...heading.childNodes];
+  const letters = [...text.textContent];
+  const anchor = direction === 1 ? letters.length - 1 : 0;   // from the right: the last letter stays still
+  const visual = document.createElement('span');
+  visual.className = 'tracking-word';
+  visual.setAttribute('aria-hidden', 'true');
+  const spoken = document.createElement('span');
+  spoken.className = 'sr-only';
+  spoken.textContent = text.textContent;
+  const spans = letters.map(letter => {
+    const span = document.createElement('span');
+    span.textContent = letter;
+    visual.append(span);
+    return span;
+  });
+  heading.replaceChildren(...original.filter(node => node !== text), visual, spoken);
+  const animations = spans.map((span, index) => span.animate([
+    {transform: `translateX(${(index - anchor) * TRACKING.spread}em)`},
+    {transform: 'translateX(0)'},
+  ], {duration: TRACKING.duration, easing: TRACKING.easing}));
+  tracking = {heading, original, animations};
+  Promise.all(animations.map(animation => animation.finished)).then(() => {
+    if (tracking?.heading === heading) settleHeading();
+  }, () => {});
+}
+
 const CASCADE_STEP = 30;   // ms between one block and the next one down
 const CASCADE_STEPS = 8;   // long pages: everything past this joins the last step, so they arrive as quickly
 let entrance = [];
 function enterPage(name, from) {
   for (const animation of entrance) animation.cancel();
   entrance = [];
+  settleHeading();   // a quick switch: the last heading lands at once, the new one starts fresh
   if (reduceMotion.matches || !from) return;
   const direction = TABS.indexOf(name) < TABS.indexOf(from) ? 1 : -1;  // 1: starts right, moves left
+  trackHeading(name, direction);
   const view = $('workspace').getBoundingClientRect();
   const blocks = ENTRANCE[name]().flatMap(selector => [...document.querySelectorAll(selector)])
     .map(element => ({element, box: element.getBoundingClientRect()}))
@@ -1077,6 +1125,25 @@ warmth.onchange = () => {
   previewWarmth();
   saveAppearance({warmth: warmth.valueAsNumber});
 };
+// Grey lightness: darker or lighter greys, keeping the tint. 0 is the original look.
+const lightness = $('lightness');
+function previewLightness() {
+  const value = lightness.valueAsNumber || 0;
+  document.documentElement.style.setProperty('--lightness', String(value));
+  lightness.setAttribute('aria-valuetext', value === 0 ? 'Default' : `${Math.abs(value)}% ${value < 0 ? 'darker' : 'lighter'}`);
+  $('lightnessReset').disabled = value === 0;
+}
+lightness.oninput = previewLightness;
+lightness.onchange = () => {
+  previewLightness();
+  saveAppearance({lightness: lightness.valueAsNumber});
+};
+$('lightnessReset').onclick = () => {
+  lightness.value = 0;
+  previewLightness();
+  saveAppearance({lightness: 0});
+  lightness.focus();
+};
 Object.assign(window.vf, { api, show, tab, time, reveal, refreshHistory, Meter, pagers, track, reconnecting });
 const initialState = JSON.parse($('initialState').textContent);
 const saved = initialState.preferences;
@@ -1088,6 +1155,8 @@ noteCookies();
 setAccent(saved.accent);
 warmth.value = saved.warmth ?? 0;
 previewWarmth();
+lightness.value = saved.lightness ?? 0;
+previewLightness();
 qualities();
 draw();
 historyRows = Array.isArray(initialState.history) ? initialState.history : [];

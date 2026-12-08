@@ -18,8 +18,6 @@ The steps follow Adobe's guide, [Create styles for captions](https://helpx.adobe
 6. In the **Track style** menu, click **+** and choose **Create style**. Name it, for example *VF Box*, and choose **Save to Local styles** so other projects can use it. (*Save to Project* keeps it in this project only.)
 7. Make other looks the same way, for example *VF Clean* with the background off.
 
-In Media Tools, type the style name in **Premiere style**. It is only a reminder: the finished screen says which style to apply. Media Tools can't apply it.
-
 ## Every time after that
 
 1. Make the captions, then **Reveal Captions SRT**.

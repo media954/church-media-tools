@@ -2,7 +2,7 @@
 
 Runs anywhere (no FFmpeg, no speech model, no Premiere). The fixtures in fixtures/ are a
 word-timed sermon transcript in Whisper's format and sentence-timed uploaded subtitles; every
-output folder is temporary. Importing into Premiere and saving a Track Style is checked by hand.
+output folder is temporary.
 """
 import json, re, shutil
 from pathlib import Path
@@ -222,11 +222,23 @@ class ServerLimitTests(Temp):
         return home, media
 
     def test_words_setting_is_remembered_and_checked(self):
-        self.assertEqual(server.save_preferences({'caption_words': 6, 'premiere_style': '  VF  Box '})['caption_words'], 6)
-        self.assertEqual(server.preferences()['premiere_style'], 'VF Box')
+        self.assertEqual(server.save_preferences({'caption_words': 6})['caption_words'], 6)
         self.assertEqual(server.words_for({}), 6)
         with self.assertRaisesRegex(ValueError, '1 to 12'):
             server.save_preferences({'caption_words': 20})
+
+    def test_retired_premiere_style_setting_still_loads(self):
+        # 1.9.0 saved a Premiere style reminder; those settings files keep working, and the name is
+        # neither offered to the page's controls nor written again.
+        server.PREFERENCES.write_text(json.dumps({'caption_words': 2, 'premiere_style': 'VF Box', 'accent': 'mint'}))
+        self.assertEqual((server.client_preferences()['caption_words'], server.words_for({})), (2, 2))
+        saved = server.save_preferences({'premiere_style': 'Other', 'caption_words': 3})
+        self.assertNotIn('premiere_style', saved)
+        self.assertNotIn('premiere_style', json.loads(server.PREFERENCES.read_text()))
+        self.assertEqual(saved['accent'], 'mint')
+        # Fresh settings: no file at all.
+        server.PREFERENCES.unlink()
+        self.assertEqual(server.words_for({}), 4)
 
     def test_preview_from_saved_subtitles_then_from_the_newest_run(self):
         home, media = self.recording()

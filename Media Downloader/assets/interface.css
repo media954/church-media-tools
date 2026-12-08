@@ -8,6 +8,7 @@
 :root {
   color-scheme: dark;
   --warmth: 0%;
+  --lightness: 0;
   --bg: #171719;
   --panel: #1c1c1f;
   --card: #222225;
@@ -39,18 +40,49 @@
    (as in the previous version) made the slider look broken. */
 @supports (color: color-mix(in srgb, black, white)) {
   :root {
-    --bg: color-mix(in srgb, #171719, #181715 var(--warmth));
-    --panel: color-mix(in srgb, #1c1c1f, #1e1c1a var(--warmth));
-    --card: color-mix(in srgb, #222225, #25221f var(--warmth));
-    --control: color-mix(in srgb, #29292e, #2c2925 var(--warmth));
-    --control-hover: color-mix(in srgb, #323238, #35322e var(--warmth));
-    --line: color-mix(in srgb, #38383f, #3b3834 var(--warmth));
-    --line-strong: color-mix(in srgb, #45454d, #494541 var(--warmth));
-    --hover-border: color-mix(in srgb, #50505a, #54514c var(--warmth));
-    --focus-border: color-mix(in srgb, #6e6e78, #726f6a var(--warmth));
-    --screen: color-mix(in srgb, #111113, #13110d var(--warmth));
-    --ink: color-mix(in srgb, #eeeef1, #f1eeea var(--warmth));
-    --muted: color-mix(in srgb, #a5a5ae, #aba59e var(--warmth));
+    --bg-tone: color-mix(in srgb, #171719, #181715 var(--warmth));
+    --bg: var(--bg-tone);
+    --panel-tone: color-mix(in srgb, #1c1c1f, #1e1c1a var(--warmth));
+    --panel: var(--panel-tone);
+    --card-tone: color-mix(in srgb, #222225, #25221f var(--warmth));
+    --card: var(--card-tone);
+    --control-tone: color-mix(in srgb, #29292e, #2c2925 var(--warmth));
+    --control: var(--control-tone);
+    --control-hover-tone: color-mix(in srgb, #323238, #35322e var(--warmth));
+    --control-hover: var(--control-hover-tone);
+    --line-tone: color-mix(in srgb, #38383f, #3b3834 var(--warmth));
+    --line: var(--line-tone);
+    --line-strong-tone: color-mix(in srgb, #45454d, #494541 var(--warmth));
+    --line-strong: var(--line-strong-tone);
+    --hover-border-tone: color-mix(in srgb, #50505a, #54514c var(--warmth));
+    --hover-border: var(--hover-border-tone);
+    --focus-border-tone: color-mix(in srgb, #6e6e78, #726f6a var(--warmth));
+    --focus-border: var(--focus-border-tone);
+    --screen-tone: color-mix(in srgb, #111113, #13110d var(--warmth));
+    --screen: var(--screen-tone);
+    --ink-tone: color-mix(in srgb, #eeeef1, #f1eeea var(--warmth));
+    --ink: var(--ink-tone);
+    --muted-tone: color-mix(in srgb, #a5a5ae, #aba59e var(--warmth));
+    --muted: var(--muted-tone);
+  }
+}
+/* Grey lightness (Settings › Appearance), -100 (darker) to 100 (lighter), 0 by default. Every grey
+   surface and border moves by the same step in perceived lightness (OKLCH), so the sidebar, page,
+   panels and buttons keep the same difference between them and keep their tint. Text stays put, and
+   the secondary grey lifts a little at the light end so it stays readable. The accent is separate. */
+@supports (color: oklch(from red l c h)) and (color: color-mix(in srgb, black, white)) {
+  :root {
+    --bg: oklch(from var(--bg-tone) calc(l + var(--lightness) * 0.0009) c h);
+    --panel: oklch(from var(--panel-tone) calc(l + var(--lightness) * 0.0009) c h);
+    --card: oklch(from var(--card-tone) calc(l + var(--lightness) * 0.0009) c h);
+    --control: oklch(from var(--control-tone) calc(l + var(--lightness) * 0.0009) c h);
+    --control-hover: oklch(from var(--control-hover-tone) calc(l + var(--lightness) * 0.0009) c h);
+    --line: oklch(from var(--line-tone) calc(l + var(--lightness) * 0.0009) c h);
+    --line-strong: oklch(from var(--line-strong-tone) calc(l + var(--lightness) * 0.0009) c h);
+    --hover-border: oklch(from var(--hover-border-tone) calc(l + var(--lightness) * 0.0009) c h);
+    --focus-border: oklch(from var(--focus-border-tone) calc(l + var(--lightness) * 0.0009) c h);
+    --screen: oklch(from var(--screen-tone) calc(l + var(--lightness) * 0.0009) c h);
+    --muted: oklch(from var(--muted-tone) calc(l + max(0, var(--lightness)) * 0.0006) c h);
   }
 }
 :root[data-accent=violet] { --accent: #c8b3ef; --accent-surface: #3a3349; --accent-hover: #473e5c; }
@@ -193,6 +225,10 @@ h2 { font-size: 15px; font-weight: 600; }
 .tabs button.active .tab-icon { opacity: 1; }
 .gear-icon { width: 16px; height: 16px; }
 h1:has(.page-icon) { display: flex; align-items: center; gap: 9px; }
+/* Heading tracking animation: letters are separate only while it plays. */
+.tracking-word { white-space: pre; }
+.tracking-word > span { display: inline-block; will-change: transform; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .empty-state h1:has(.page-icon) { justify-content: center; }
 .page-icon { width: 1.05em; height: 1.05em; color: var(--muted); }
 .tab-glider {
@@ -387,7 +423,7 @@ summary:hover { color: var(--ink); }
 .tone-control { max-width: 300px; }
 /* The slider's track runs from cool grey to warm grey, so it shows what it does; the knob grows
    a little while held and springs back. */
-#warmth {
+#warmth, #lightness {
   display: block; width: 100%; height: 24px; margin: 0; padding: 0; cursor: pointer;
   -webkit-appearance: none; appearance: none; background: transparent;
 }
@@ -396,18 +432,28 @@ summary:hover { color: var(--ink); }
   background: linear-gradient(to right, #4a4a55, #5a4c3c); box-shadow: inset 0 0 0 1px #ffffff14;
 }
 #warmth::-moz-range-track { height: 8px; border-radius: 4px; background: linear-gradient(to right, #4a4a55, #5a4c3c); }
-#warmth::-webkit-slider-thumb {
+#lightness::-webkit-slider-runnable-track {
+  height: 8px; border-radius: 4px;
+  background: linear-gradient(to right, #0c0c0d, #3d3d42); box-shadow: inset 0 0 0 1px #ffffff1f;
+}
+#lightness::-moz-range-track { height: 8px; border-radius: 4px; background: linear-gradient(to right, #0c0c0d, #3d3d42); }
+#warmth::-webkit-slider-thumb, #lightness::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none; width: 20px; height: 20px; margin-top: -6px; border-radius: 50%;
   background: var(--ink); border: 3px solid var(--accent); box-shadow: 0 2px 6px #0009;
   transition: transform .28s cubic-bezier(.34, 1.56, .64, 1);
 }
-#warmth::-moz-range-thumb {
+#warmth::-moz-range-thumb, #lightness::-moz-range-thumb {
   width: 14px; height: 14px; border-radius: 50%; background: var(--ink); border: 3px solid var(--accent);
 }
-#warmth:hover::-webkit-slider-thumb { transform: scale(1.08); }
-#warmth:active::-webkit-slider-thumb { transform: scale(1.22); transition-duration: .12s; }
-#warmth:focus-visible { outline: none; }
-#warmth:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--accent-surface), 0 2px 6px #0009; }
+#warmth:hover::-webkit-slider-thumb, #lightness:hover::-webkit-slider-thumb { transform: scale(1.08); }
+#warmth:active::-webkit-slider-thumb, #lightness:active::-webkit-slider-thumb { transform: scale(1.22); transition-duration: .12s; }
+#warmth:focus-visible, #lightness:focus-visible { outline: none; }
+#warmth:focus-visible::-webkit-slider-thumb, #lightness:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--accent-surface), 0 0 0 5px var(--accent), 0 2px 6px #0009;
+}
+.lightness-control { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.lightness-control .tone-control { flex: 1 1 220px; }
+#lightnessReset { min-height: 28px; padding: 2px 10px; font-size: 12.5px; }
 .tone-ends { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
 #appearanceStatus { color: var(--danger); font-size: 13px; }
 #appearanceStatus:empty { display: none; }

@@ -62,7 +62,9 @@ def client_preferences():
     warmth = saved.get('warmth')
     if not valid_warmth(warmth):
         warmth = 100 if saved.get('greys') == 'warm' else 0
-    return dict(saved, destination=saved.get('destination',str(default_library())), warmth=warmth)
+    lightness = saved.get('lightness')
+    if not valid_lightness(lightness): lightness = 0
+    return dict(saved, destination=saved.get('destination',str(default_library())), warmth=warmth, lightness=lightness)
 
 def history_records():
     try:
@@ -75,6 +77,9 @@ ACCENTS=('blue','violet','mint','apricot')
 
 def valid_warmth(value):
     return type(value) is int and 0 <= value <= 100 and value % 5 == 0
+
+def valid_lightness(value):
+    return type(value) is int and -100 <= value <= 100 and value % 5 == 0
 
 def save_preferences(req):
     with LOCK:
@@ -98,17 +103,17 @@ def save_preferences(req):
             data['accent']=req['accent']
         if 'caption_words' in req:
             data['caption_words']=caption_groups.checked_words(req['caption_words'])
-        if 'premiere_style' in req:
-            # Only a reminder of the Track Style the editor saved in Premiere; nothing here applies it.
-            style=' '.join(str(req['premiere_style'] or '').split())
-            if len(style)>60: raise ValueError('Keep the Premiere style name under 60 characters.')
-            data['premiere_style']=style
+        if 'lightness' in req:
+            if not valid_lightness(req['lightness']):
+                raise ValueError('Choose a grey lightness between -100 and 100 in steps of 5.')
+            data['lightness'] = req['lightness']
         if 'warmth' in req:
             if not valid_warmth(req['warmth']):
                 raise ValueError('Choose a grey tone between 0 and 100 in steps of 5.')
             data['warmth'] = req['warmth']
             data.pop('greys', None)  # the old Cool/Warm choice, now carried by the slider
         data.pop('appearance',None)  # left over from the old appearance settings
+        data.pop('premiere_style',None)  # the retired Premiere style reminder (1.9.0)
         temp=PREFERENCES.with_suffix('.tmp');temp.write_text(json.dumps(data));temp.replace(PREFERENCES)
     return data
 
@@ -1281,6 +1286,7 @@ class Handler(BaseHTTPRequestHandler):
             body = (ROOT/'index.html').read_text() \
                 .replace('__ACCENT__',accent if accent in ACCENTS else 'blue') \
                 .replace('__WARMTH__',str(saved['warmth'])) \
+                .replace('__LIGHTNESS__',str(saved['lightness'])) \
                 .replace('__BOOTSTRAP__',initial).encode()
             self.send_response(200)
             self.send_header('Content-Type','text/html; charset=utf-8')
