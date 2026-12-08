@@ -1,5 +1,11 @@
 # Media Tools release notes
 
+## Pages slide in from the side you came from
+
+- **The page entrance now slides and flows.** Content slides in the same direction as the highlight: going to a tab on the left, it moves right to left; going right, left to right. It cascades from the top down, each block a beat behind the one above (cards in a row go left to right), so the page flows in instead of moving as one piece. Long pages stay quick: anything below the first few rows arrives together, and only what's on screen moves.
+- **The highlight glides to and from Settings** like it does between the other tabs, instead of fading out and reappearing. The longer trip to the gear takes slightly longer.
+- Still only on a real tab change, cancelled cleanly on rapid switching, clickable throughout, and off with Reduce Motion.
+
 ## Pages arrive in beats
 
 - **Each tab has a short entrance.** On a tab change the page shows straight away: its heading rises a few pixels and settles, the main control follows a beat later, then the rest of the page. The whole entrance takes under a quarter of a second, and everything can be clicked while it settles.

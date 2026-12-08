@@ -224,7 +224,7 @@ button.icon-button.active, button.icon-button.active:hover:not(:disabled) { back
 .link-form img, #play img { width: 16px; height: 16px; object-fit: contain; opacity: .85; }
 
 /* ---------- Pages ---------- */
-#workspace { min-height: 0; overflow: auto; }
+#workspace { min-height: 0; overflow: auto; overflow-x: hidden; }
 .page {
   width: min(100%, 960px); min-height: 100%; margin-inline: auto;
   display: flex; flex-direction: column; gap: 12px;
@@ -358,7 +358,7 @@ summary:hover { color: var(--ink); }
 .field input { width: 100%; min-width: 0; color: var(--ink); }
 .destination { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; min-width: 0; }
 #destination, #lyricSource { min-width: 0; text-overflow: ellipsis; color: var(--ink); }
-.scroll-list { flex: 0 1 auto !important; min-height: 0; overflow: auto; }
+.scroll-list { flex: 0 1 auto !important; min-height: 0; overflow: auto; overflow-x: hidden; }
 .card.list { padding: 4px 16px; }
 .history-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .history-item:last-child { border-bottom: 0; }

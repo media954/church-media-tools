@@ -68,7 +68,7 @@ $('backgroundCancel').onclick = async () => {
   }
 };
 
-// Main tabs slide in place. Settings exits and enters separately, with a hidden frame in between.
+// The highlight glides from tab to tab, Settings included; the longer trip to the gear takes a little longer.
 const glider = document.querySelector('.tab-glider');
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let gliderOn = null;
@@ -89,7 +89,7 @@ function placeGlider(animate = true) {
   const current = getComputedStyle(glider);
   const from = {left: current.left, right: current.right, opacity: current.opacity, transform: current.transform};
   const shouldAnimate = animate && moved && gliderOn && !reduceMotion.matches;
-  const viaSettings = active.dataset.tab === 'updates' || gliderOn?.dataset.tab === 'updates';
+  const longTrip = active.dataset.tab === 'updates' || gliderOn?.dataset.tab === 'updates';
   gliderMotion?.cancel();
   glider.style.left = to.left;
   glider.style.right = to.right;
@@ -97,20 +97,10 @@ function placeGlider(animate = true) {
   if (!shouldAnimate) return;
 
   const settled = {...to, opacity: 1, transform: 'translateY(0)'};
-  if (!viaSettings) {
-    gliderMotion = glider.animate([from, settled], {
-      duration: 240, easing: 'cubic-bezier(.25, .7, .25, 1)',
-    });
-    return;
-  }
-
-  const down = {opacity: 0, transform: 'translateY(5px)'};
-  gliderMotion = glider.animate([
-    {...from, easing: 'cubic-bezier(.45, 0, .75, .55)'},
-    {left: from.left, right: from.right, ...down, offset: .40},
-    {...to, ...down, offset: .44, easing: 'cubic-bezier(.2, .7, .3, 1)'},
-    settled,
-  ], {duration: 245});
+  gliderMotion = glider.animate([from, settled], {
+    duration: longTrip ? 320 : 240,
+    easing: 'cubic-bezier(.25, .7, .25, 1)',
+  });
 }
 placeGlider(false);
 document.fonts?.ready.then(() => placeGlider(false));
@@ -119,43 +109,50 @@ reduceMotion.addEventListener('change', () => placeGlider(false));
 new ResizeObserver(() => placeGlider(false)).observe(document.querySelector('.topbar'));
 new ResizeObserver(() => placeGlider(false)).observe(document.querySelector('.tabs'));
 
-// A new page arrives in beats: its heading rises and settles, the main control follows a beat later,
-// then the supporting section. Each group moves as one block (text stays readable), only transform and
-// opacity change (layout and scroll stay put), and everything stays clickable while it settles.
+// A new page slides in the way the highlight travels: going to a tab on the left, the content moves
+// right to left; going right, left to right. It cascades from the top down, each block a little behind
+// the one above and easing out on its own, so the page flows in rather than moving as one slab.
+// Only transform and opacity change (layout and scroll stay put) and everything stays clickable.
 const ENTRANCE = {
   download: () => $('mediaWorkspace').classList.contains('hidden')
-    ? [['#emptyState'], ['#linkForm', '#clipOffer'], ['#batchPanel', '#downloadRecent', '#exportOptions', '#jobFooter']]
-    : [['#linkForm', '#clipOffer', '#mediaWorkspace .source-line'], ['#screen'],
-       ['#trimTools', '#batchPanel', '#exportOptions', '#jobFooter']],
-  lyrics: () => [['#lyricsTab .page-head'], ['.lyric-workflow > .field', '#lyricRecentOptions'],
-                 ['.lyric-timing', '#lyricsTab .job-footer']],
-  history: () => [['#historyTab .page-head'], ['#historyList']],
-  updates: () => {
-    const [head, ...rest] = $('updatesTab').children;
-    return [[head], rest.slice(0, 2), rest.slice(2)];  // heading; Updates label and card; the rest
-  },
+    ? ['#emptyState h1', '#emptyState p', '#linkForm', '#clipOffer', '#batchPanel', '#downloadRecent .section-head',
+       '#recentList > *', '#exportOptions', '#jobFooter']
+    : ['#linkForm', '#clipOffer', '#mediaWorkspace .source-text', '#mediaWorkspace .toggle', '#screen', '#trimTools',
+       '#batchPanel', '#exportOptions', '#jobFooter'],
+  lyrics: () => ['#lyricsTab .page-head h1', '#lyricsTab .page-head p', '.lyric-workflow > .field',
+                 '#lyricRecentOptions', '.lyric-timing', '#lyricsTab .job-footer'],
+  history: () => ['#historyTab .page-head h1', '#historySearch', '#historyList > *'],
+  updates: () => ['#updatesTab .page-head', '#updatesTab > :not(.page-head)'],
 };
+const CASCADE_STEP = 30;   // ms between one block and the next one down
+const CASCADE_STEPS = 8;   // long pages: everything past this joins the last step, so they arrive as quickly
 let entrance = [];
-function enterPage(name) {
+function enterPage(name, from) {
   for (const animation of entrance) animation.cancel();
   entrance = [];
-  if (reduceMotion.matches) return;
-  const shown = element => element && element.getClientRects().length > 0;
-  const groups = ENTRANCE[name]().map(group => group
-    .map(item => typeof item === 'string' ? document.querySelector(item) : item).filter(shown))
-    .filter(group => group.length);
-  groups.forEach((group, beat) => {
-    for (const element of group) {
-      entrance.push(element.animate([
-        {opacity: .85, transform: 'translateY(5px)'},
-        {opacity: 1, transform: 'translateY(0)'},
-      ], {duration: 190, delay: beat * 25, easing: 'cubic-bezier(.2, .7, .3, 1)', fill: 'backwards'}));
-    }
+  if (reduceMotion.matches || !from) return;
+  const direction = TABS.indexOf(name) < TABS.indexOf(from) ? 1 : -1;  // 1: starts right, moves left
+  const view = $('workspace').getBoundingClientRect();
+  const blocks = ENTRANCE[name]().flatMap(selector => [...document.querySelectorAll(selector)])
+    .map(element => ({element, box: element.getBoundingClientRect()}))
+    .filter(({element, box}) => element.getClientRects().length && box.top < view.bottom && box.bottom > view.top)
+    .sort((a, b) => Math.abs(a.box.top - b.box.top) < 16 ? a.box.left - b.box.left : a.box.top - b.box.top);  // rows top-down, each row left to right
+  blocks.forEach(({element}, index) => {
+    const step = Math.min(index, CASCADE_STEPS);
+    const distance = Math.max(16, 34 - step * 2) * direction;
+    entrance.push(element.animate([
+      {opacity: 0, transform: `translateX(${distance}px)`},
+      {opacity: 1, transform: 'translateX(0)'},
+    ], {
+      duration: 320 + step * 12, delay: step * CASCADE_STEP,
+      easing: 'cubic-bezier(.22, 1, .36, 1)', fill: 'backwards',
+    }));
   });
 }
 
 function tab(name) {
   const changed = page !== name;
+  const from = page;
   page = name;
   for (const id of TABS) show(id + 'Tab', id === name);
   for (const button of document.querySelectorAll('[data-tab]')) {
@@ -167,7 +164,7 @@ function tab(name) {
   placeGlider();
   if (changed) {
     $('workspace').scrollTop = 0;
-    enterPage(name);
+    enterPage(name, from);
   }
   renderBackgroundJob();
   pagers[name]?.render();
