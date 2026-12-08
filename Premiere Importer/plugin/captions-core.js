@@ -9,7 +9,7 @@
   'use strict';
 
   const TICKS_PER_SECOND = 254016000000;   // Premiere's tick, the same at every frame rate
-  const PLUGIN_VERSION = '1.0.4';   // keep in step with manifest.json
+  const PLUGIN_VERSION = '1.0.5';   // keep in step with manifest.json
   const MAX_WORDS = 12;
   /* The two looks the editor designed in Premiere and exported as Motion Graphics templates (issue #3).
      Each template is 1080 × 1350 (4:5) and has one editable text control, TextLayer. The look (font,
@@ -23,6 +23,8 @@
   };
   const DESIGN = {width: 1080, height: 1350};
   const TEXT_CONTROL = 'TextLayer';
+  // Where the templates come from: Premiere's Essential Graphics (authorApp "ppro"), not After Effects.
+  const TEMPLATE_SOURCE = 'Premiere-authored MOGRTs (authorApp ppro)';
   const DEFAULTS = {preset: 'gold', maxWords: 4, cueMode: 'keep', placement: 'start'};
   const MAX_CAPTIONS = 3000;
   const SHORTS_SCHEMA = 'media-tools/transcript-for-shorts';
@@ -419,8 +421,16 @@
       return {code: 'text-format',
         message: `The template’s text control (${named[0].name}) came back as ${named[0].type}, which this plugin can’t set yet.`};
     }
-    return {code: 'text-missing',
-      message: `The template has no editable text control (${TEXT_CONTROL}); ${list.length} other control${list.length === 1 ? '' : 's'} checked.`};
+    const checked = `${list.length} other control${list.length === 1 ? '' : 's'} checked`;
+    // No template component at all (only the clip's own Opacity, Motion and so on): the text layer isn't shown to plugins.
+    if (!list.some(p => /Capsule/i.test(p.componentMatch || ''))) {
+      const parts = [];
+      for (const p of list) if (p.component && parts.indexOf(p.component) < 0) parts.push(p.component);
+      return {code: 'text-missing',
+        message: `Premiere shows plugins no text control in this graphic (only ${parts.join(', ') || 'nothing'}; ${checked}). `
+          + 'Premiere 27 lets plugins edit text only in templates made in After Effects; these were made in Premiere.'};
+    }
+    return {code: 'text-missing', message: `The template has no editable text control (${TEXT_CONTROL}); ${checked}.`};
   }
 
   // One parameter as a report line.
@@ -469,7 +479,7 @@
     return out.replace(/(?:[A-Za-z]:)?(?:[\\/][^\\/\s"'<>|]+){2,}[\\/]?/g, '<path>');
   }
 
-  return {PLUGIN_VERSION, TICKS_PER_SECOND, DEFAULTS, MAX_WORDS, PRESETS, DESIGN, TEXT_CONTROL, readFile, parseSrt, groupWords, splitCue,
+  return {PLUGIN_VERSION, TICKS_PER_SECOND, DEFAULTS, MAX_WORDS, PRESETS, DESIGN, TEXT_CONTROL, TEMPLATE_SOURCE, readFile, parseSrt, groupWords, splitCue,
           buildCaptions, overLimit, frameAt, toFrames, ticks, framesPerSecond, timecode, validate, fit, importId, itemName,
           pending, preset, wordsFor, designFit, setLegacyText, readTemplateText, errorInfo, scrub,
           textKind, unwrapValue, describeValue, textProblem, paramLine, newerVersion};

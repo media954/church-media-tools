@@ -21,6 +21,7 @@ const C = window.MTCaptions;
 const $ = id => document.getElementById(id);
 const LOOK_KEY = 'mediaTools.styledCaptions.look';
 const REPORT_KEY = 'mediaTools.styledCaptions.lastImport';
+const TEST_KEY = 'mediaTools.styledCaptions.lastTest';
 const REPORT_LIMIT = 8000;
 const POLL_MS = 2000;
 const GLOW = 'MotionPulse - Text Glow (10%)';
@@ -290,8 +291,8 @@ async function copyText(text) {
   return false;
 }
 
-async function copyDetails(button) {
-  const text = lastReport || storedReport();
+async function copyDetails(button, report) {
+  const text = report !== undefined ? report : lastReport || storedReport();
   if (!text) return;
   if (await copyText(text)) {
     const was = button.textContent;
@@ -846,10 +847,14 @@ async function testGraphics() {
   const say = line => { report.push(line); $('checkReport').textContent = report.join('\n'); };
   if (env.kind !== 'premiere') { say('Open this panel in Premiere to insert test graphics.'); return; }
   busy = 'testing';
+  setHidden($('copyTest'), true);
   render();
+  let info = null;
   try {
-    say(`${uxp.host.name} ${uxp.host.version}; plugin ${C.PLUGIN_VERSION}`);
-    const info = await readSequence();
+    say(`Insert test graphics, ${new Date().toISOString()}`);
+    say(`${uxp.host.name} ${uxp.host.version}${uxp.host.buildNumber ? ` (build ${uxp.host.buildNumber})` : ''}; plugin ${C.PLUGIN_VERSION}`);
+    say(`Templates: ${C.TEMPLATE_SOURCE}, inserted with insertMogrtFromPath; text read through the graphic’s component parameters`);
+    info = await readSequence();
     seq = info;
     const shape = C.designFit(info.width, info.height, 'gold');
     say(`Timeline: ${info.width}×${info.height}${shape.exact ? ' (the templates’ own size ✓)' : shape.sameShape ? ' (4:5 ✓)' : ' (not 4:5 ✗)'}, `
@@ -881,7 +886,8 @@ async function testGraphics() {
         say('Parameters:\n  ' + found.list.join('\n  '));
       } catch (e) {
         const err = staged(e, 'insert');
-        say(`${style.label}: FAILED at ${err.stage} ✗ ${err.message}${err.code ? ` [${err.code}]` : ''}${err.cleanup ? ` (${err.cleanup})` : ''}`);
+        say(`${style.label}: FAILED at ${err.stage} ✗ ${err.message}${err.code ? ` [${err.code}]` : ''}`);
+        say(`Cleanup: ${err.cleanup || 'nothing to take out'}`);
         if (err.params) say('Template controls:\n  ' + err.params.join('\n  '));
       }
       at += 3 * fps;
@@ -893,8 +899,22 @@ async function testGraphics() {
     say(`Stopped: ${C.errorInfo(e).message}`);
   } finally {
     busy = '';
+    saveTestReport(report.join('\n'), info);
     render();
   }
+}
+
+// The last test run, kept apart from the last import, with names and paths taken out.
+function saveTestReport(text, info) {
+  let out = C.scrub(text, info ? [info.name, info.projectName || ''] : []);
+  if (out.length > REPORT_LIMIT) out = out.slice(0, REPORT_LIMIT - 20) + '\n… (shortened)';
+  try { localStorage.setItem(TEST_KEY, out); } catch (e) { /* kept on screen only */ }
+  $('checkReport').textContent = out;
+  setHidden($('copyTest'), !out);
+}
+
+function storedTest() {
+  try { return localStorage.getItem(TEST_KEY) || ''; } catch (e) { return ''; }
 }
 
 // ---- Updates ---------------------------------------------------------------------------------------
@@ -983,6 +1003,7 @@ function start() {
   on('stop', 'click', () => { if (busy !== 'adding') return; stopRequested = true; feedback('Stopping after this caption…', '', {}); });
   on('copy', 'click', () => copyDetails($('copy')));
   on('copyLast', 'click', () => copyDetails($('copyLast')));
+  on('copyTest', 'click', () => copyDetails($('copyTest'), storedTest() || $('checkReport').textContent));
   on('troubleToggle', 'click', () => openTrouble(/is-hidden/.test($('trouble').className)));
   on('testInsert', 'click', askTest);
   on('testGo', 'click', testGraphics);
@@ -997,6 +1018,8 @@ function start() {
   // 2. The menus and saved choices.
   try { buildMenus(savedLook()); } catch (e) { show('startup', `The style menus couldn’t be set up: ${e.message}`); }
   lastReport = storedReport();
+  const test = storedTest();
+  if (test) { $('checkReport').textContent = test; setHidden($('copyTest'), false); }
   if (env.kind === 'broken') {
     show('startup', `This panel couldn’t reach Premiere (${C.errorInfo(env.error).message}). Close and reopen it; if this stays, reinstall the plugin.`);
   }

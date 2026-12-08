@@ -2,6 +2,33 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.16.1: The Premiere panel names why text can't be set, and keeps its test report
+
+From the latest notes on [issue #3](https://github.com/media954/church-media-tools/issues/3).
+
+**Import Styled Captions 1.0.5** ([download](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.5.ccx); the 1.0.4 panel offers it with **Update to 1.0.5**)
+
+- **The cause, named.** On Premiere 27.0.0, 1.0.4's report showed the inserted Gold graphic exposes only Opacity, Motion and Vector Motion to plugins, with no text and no template component.
+  - Adobe documents text editing (`MogrtText`) only for templates made in After Effects. It covers text, font, size and faux styles, but not colour.
+  - There is no plugin API for Type tool graphics.
+  - The panel now says this instead of "no editable text".
+  - Gold and White, which were made in Premiere, can't be filled in by a plugin; they need rebuilding in After Effects.
+- **The test report is kept.** **Insert test graphics** now saves its report apart from the last import. The report gives:
+  - the host version and build, and where the templates came from;
+  - the target track;
+  - every component and parameter, the failing stage and the cleanup.
+
+  It survives closing the panel and copies with **Copy test report**. Timeline names and paths are taken out.
+
+### What was checked, and where
+
+Browser mocks on the Windows development PC, not Premiere:
+
+- `panel.test.html`: 41 checks pass. A new one covers the saved test report: kept apart, kept after reopening, copied without names, and no stray graphics.
+- `core.test.html`: 40 checks pass, now including the 1.0.4 host report's exact components.
+
+Still not tested in Premiere. Colours, and any route that edits text, wait on After Effects-made templates.
+
 ## 1.16.0: A livelier Download tab, a bluer grey, and a Premiere panel that updates itself
 
 From the latest note on [issue #3](https://github.com/media954/church-media-tools/issues/3) and the requests that came with it.

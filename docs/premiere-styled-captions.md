@@ -54,9 +54,9 @@ to the captions the way the glow is added.
 
 ## Install
 
-1. Download [`Import Styled Captions 1.0.4.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.4.ccx)
+1. Download [`Import Styled Captions 1.0.5.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.5.ccx)
    (it's kept in the repository at `Premiere Importer/release/`). From a terminal on the Mac:
-   `curl -L -o "$HOME/Downloads/Import Styled Captions 1.0.4.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.4.ccx"`
+   `curl -L -o "$HOME/Downloads/Import Styled Captions 1.0.5.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.5.ccx"`
 2. Quit Premiere, then double-click the `.ccx` file. Creative Cloud installs it (it may say the plugin isn't from the
    Adobe marketplace; that's expected for a plugin made for this church).
 3. Open Premiere. The panel is under **Window › UXP Plugins › Import Styled Captions** (in some versions the menu is
@@ -148,7 +148,7 @@ At the bottom of the panel, closed until you open it:
 
 1. Copy the two exported templates into `Premiere Importer/plugin/templates/`, named exactly
    `White single-word.mogrt` and `Gold with black box.mogrt`.
-2. Run `python3 "Premiere Importer/build.py"`. It makes `Premiere Importer/dist/Import Styled Captions 1.0.4.ccx`, and
+2. Run `python3 "Premiere Importer/build.py"`. It makes `Premiere Importer/dist/Import Styled Captions 1.0.5.ccx`, and
    refuses if a template is missing.
 3. Raise `version` in `Premiere Importer/plugin/manifest.json` first, so Premiere sees an update, and copy the new
    `.ccx` into `Premiere Importer/release/` (replacing the old one) so the download link above serves it. It can also be
@@ -189,7 +189,13 @@ On Windows, without Premiere (there's no Premiere on the development PC):
 
 **Real Premiere results** are kept apart from these. On 27.0.0 (the Mac, issue #3), 1.0.3 inserted the Gold graphic
 on V3 but stopped at text on caption 1 ("no editable text (TextLayer)"). 1.0.4 now reports which of the three it is,
-with every control's names, value type and any read error; that report is the next thing needed. Premiere 2026
+with every control's names, value type and any read error. On 27.0.0 (the Mac), 1.0.4's report showed the inserted
+Gold graphic exposes only Opacity, Motion and Vector Motion: 20 controls, none of them text, and no template
+component. Adobe documents text editing (`MogrtText`, 27.0) only for After Effects-authored templates, with text, font,
+size and faux styles but no colour; there is no API for Type tool graphics. So the Premiere-authored templates can't be
+filled in by a plugin; the route is rebuilding Gold and White in After Effects with Source Text (and a colour control)
+exposed. Since 1.0.5 the panel says this directly, and **Insert test graphics** saves its report apart from the last
+import (Troubleshooting › **Copy test report**). Premiere 2026
 (26.2.2) is now on the Windows PC, but without Creative Cloud or the UXP Developer Tool there is no supported way to
 load the plugin there yet, so nothing has been run in it.
 - The panel in a browser with `?demo` on a pretend 1080 × 1350 sequence, for the look.
@@ -201,7 +207,7 @@ it); restoring the selection after a removal; the automatic timeline refresh; Co
 the glow and fonts; saving and reopening; and the real dock at 360 × 520 with a mouse wheel, a trackpad and the
 keyboard.
 
-On the Mac, to check 1.0.4: install it; with a spare timeline, run **Insert test graphics…** and keep its report
+On the Mac, to check 1.0.5: install it; with a spare timeline, run **Insert test graphics…** and keep its report
 (it lists every control of both templates, and on a text failure says read failure, unsupported format or missing);
 add one cue, then a full file; open another timeline with the panel open and watch the header follow; try Playhead;
 click Stop part way and carry on; lock the top empty track and add; resize the dock to its smallest; save, close and

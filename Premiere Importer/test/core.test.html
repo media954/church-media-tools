@@ -300,8 +300,14 @@ test('Text problems: read failure, unsupported format, missing control', () => {
   eq(C.textProblem([p('Source Text', {type: 'null'})]).code, 'text-read');
   eq(C.textProblem([p('TextLayer', {type: 'TextDocument; keys text'})]),
      {code: 'text-format', message: 'The template’s text control (TextLayer) came back as TextDocument; keys text, which this plugin can’t set yet.'});
-  eq(C.textProblem([p('Position'), p('Scale')]),
+  eq(C.textProblem([p('Position', {componentMatch: 'AE.ADBE Capsule'}), p('Scale', {componentMatch: 'AE.ADBE Capsule'})]),
      {code: 'text-missing', message: 'The template has no editable text control (TextLayer); 2 other controls checked.'});
+  // The 1.0.4 report from Premiere 27.0.0: only the clip's own components, no template component.
+  eq(C.textProblem([p('Opacity', {component: 'Opacity', componentMatch: 'AE.ADBE Opacity'}),
+                    p('Position', {component: 'Motion', componentMatch: 'AE.ADBE Motion'}),
+                    p('Scale', {component: 'Vector Motion', componentMatch: 'AE.ADBE Graphic Group'})]),
+     {code: 'text-missing', message: 'Premiere shows plugins no text control in this graphic (only Opacity, Motion, Vector Motion; '
+       + '3 other controls checked). Premiere 27 lets plugins edit text only in templates made in After Effects; these were made in Premiere.'});
   eq(C.textProblem([p('Position', {error: 'boom'})]).code, 'text-read', 'with no named control, any unreadable one may be it');
   eq(C.paramLine(Object.assign(p('TextLayer', {componentMatch: 'AE.ADBE Capsule', matchName: 'M1'}), {kind: 'text'})),
      'Graphic Parameters [AE.ADBE Capsule] › TextLayer [M1]: number 1 → text');

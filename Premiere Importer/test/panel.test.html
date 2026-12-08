@@ -220,6 +220,7 @@ async function panel(config = {}) {
   if (!config.keepSettings) {
     localStorage.removeItem('mediaTools.styledCaptions.look');
     localStorage.removeItem('mediaTools.styledCaptions.lastImport');
+    localStorage.removeItem('mediaTools.styledCaptions.lastTest');
   }
   const frame = document.getElementById('frame');
   const html = PAGE.replace('<head>', '<head><base href="../plugin/">')
@@ -661,6 +662,27 @@ test('Insert test graphics: never automatic, asks first naming the timeline, Can
   eq(P.T.inserts, 2, 'one per style');
   ok(!/FAILED/.test(P.text('checkReport')), P.text('checkReport'));
   ok(/Frames: asked \d+–\d+, got \d+–\d+ ✓/.test(P.text('checkReport')), 'frames checked');
+});
+
+test('The test report is saved apart from the last import, survives reopening, and copies without names', async () => {
+  const P = await panel({sequence: {name: 'Pastor Private Spare'}, noTextControl: true});
+  P.click('troubleToggle');
+  P.click('testInsert');
+  await until(() => !P.hidden('testConfirm'), 'confirm');
+  P.click('testGo');
+  await until(() => !P.hidden('copyTest'), 'the saved report', 8000);
+  const shown = P.text('checkReport');
+  ok(/Premiere Pro 27\.0\.0; plugin /.test(shown) && /Templates: Premiere-authored MOGRTs/.test(shown), shown);
+  ok(/FAILED at text ✗ .*\[text-missing\]\nCleanup: the half-made graphic was taken out again\nTemplate controls:\n  Graphic Parameters/.test(shown), shown);
+  eq(P.T._seq._video[1].length, 0, 'no stray graphics');
+  const Q = await panel({sequence: {name: 'Other'}, keepSettings: true});
+  eq([Q.text('checkReport'), Q.hidden('copyTest')], [shown, false], 'kept after reopening');
+  Q.click('troubleToggle');
+  eq(Q.text('lastReport'), 'No import yet.', 'the last import is separate');
+  Q.click('copyTest');
+  await until(() => Q.T.clipboard, 'the clipboard');
+  eq(Q.T.clipboard, shown);
+  ok(!/Pastor Private/.test(Q.T.clipboard), 'timeline name kept out');
 });
 
 test('Insert test graphics on JSON text (older Premiere): quotes, backslash and $ read back exactly', async () => {
