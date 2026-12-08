@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<main>
+  <h1>Import Styled Captions</h1>
+
+  <section>
+    <button id="choose" class="primary">Choose captions file…</button>
+    <p class="hint" id="chooseHint">A Media Tools Captions SRT, SEND FOR SHORTS.json or grouped-timings.json.</p>
+    <dl id="fileInfo" hidden>
+      <dt>File</dt><dd id="fileName"></dd>
+      <dt>Timing</dt><dd id="timing"></dd>
+      <dt>First caption</dt><dd id="firstCaption"></dd>
+      <dt>Placement</dt><dd id="placementText"></dd>
+    </dl>
+  </section>
+
+  <section id="cueChoice" hidden>
+    <p class="label">This file has no word timings</p>
+    <label class="choice"><input type="radio" name="cueMode" value="keep" checked> Keep original timing</label>
+    <label class="choice"><input type="radio" name="cueMode" value="split"> Split approximately <span class="hint">(within each caption; times are estimated)</span></label>
+  </section>
+
+  <section class="look">
+    <label class="row">Words per caption
+      <select id="maxWords"></select>
+    </label>
+    <label class="row">Text colour
+      <select id="color">
+        <option value="#ffffff">White</option>
+        <option value="#ffd400">Yellow</option>
+        <option value="#000000">Black</option>
+      </select>
+    </label>
+    <label class="choice"><input type="checkbox" id="box" checked> Black box behind text</label>
+    <p class="hint">Bold, centred, in the lower part of the picture, sized to the sequence.</p>
+  </section>
+
+  <section>
+    <div id="preview" aria-hidden="true"><span id="previewText">Your first caption shows here</span></div>
+  </section>
+
+  <section>
+    <p class="label">Start</p>
+    <label class="choice"><input type="radio" name="placement" value="start" checked> At the sequence start (file time 0 = sequence start)</label>
+    <label class="choice"><input type="radio" name="placement" value="playhead"> Start at playhead</label>
+  </section>
+
+  <p id="warning" class="warning" hidden></p>
+  <p id="status" role="status" class="status"></p>
+
+  <section class="actions">
+    <button id="import" class="primary" disabled>Add captions</button>
+    <button id="refresh">Update from sequence</button>
+  </section>
+
+  <details>
+    <summary>Check the template (first time in a new Premiere version)</summary>
+    <p class="hint">Adds one test caption at the playhead on a new track, sets its length, text and colour, then reports what
+      Premiere did. Delete the test caption afterwards.</p>
+    <button id="check">Check template</button>
+    <pre id="checkReport"></pre>
+  </details>
+</main>
+<script src="captions-core.js"></script>
+<script src="main.js"></script>
+</body>
+</html>

@@ -1,0 +1,328 @@
+{
+  "lead_seconds": 0.5,
+  "duration_seconds": 15.9,
+  "grouping": "Local rules; wording, musical emphasis and timing not verified",
+  "cues": [
+    {
+      "start_ms": 0,
+      "text": "Good morning, church.",
+      "words": [
+        {
+          "word": " Good",
+          "start": 0.4,
+          "end": 0.64,
+          "probability": 0.95
+        },
+        {
+          "word": " morning,",
+          "start": 0.72,
+          "end": 0.96,
+          "probability": 0.95
+        },
+        {
+          "word": " church.",
+          "start": 1.04,
+          "end": 1.28,
+          "probability": 0.95
+        }
+      ],
+      "sung_start": 0.4,
+      "sung_end": 1.28,
+      "flags": [],
+      "end_ms": 1460
+    },
+    {
+      "start_ms": 1460,
+      "text": "We are so glad",
+      "words": [
+        {
+          "word": " We",
+          "start": 1.96,
+          "end": 2.2,
+          "probability": 0.95
+        },
+        {
+          "word": " are",
+          "start": 2.28,
+          "end": 2.52,
+          "probability": 0.95
+        },
+        {
+          "word": " so",
+          "start": 2.6,
+          "end": 2.84,
+          "probability": 0.95
+        },
+        {
+          "word": " glad",
+          "start": 2.92,
+          "end": 3.16,
+          "probability": 0.95
+        }
+      ],
+      "sung_start": 1.96,
+      "sung_end": 3.16,
+      "flags": [],
+      "end_ms": 2740
+    },
+    {
+      "start_ms": 2740,
+      "text": "you are here",
+      "words": [
+        {
+          "word": " you",
+          "start": 3.24,
+          "end": 3.48,
+          "probability": 0.95
+        },
+        {
+          "word": " are",
+          "start": 3.56,
+          "end": 3.8,
+          "probability": 0.95
+        },
+        {
+          "word": " here",
+          "start": 3.88,
+          "end": 4.12,
+          "probability": 0.95
+        }
+      ],
+      "sung_start": 3.24,
+      "sung_end": 4.12,
+      "flags": [],
+      "end_ms": 3700
+    },
+    {
+      "start_ms": 3700,
+      "text": "with us today.",
+      "words": [
+        {
+          "word": " with",
+          "start": 4.2,
+          "end": 4.44,
+          "probability": 0.95
+        },
+        {
+          "word": " us",
+          "start": 4.52,
+          "end": 4.76,
+          "probability": 0.95
+        },
+        {
+          "word": " today.",
+          "start": 4.84,
+          "end": 5.08,
+          "probability": 0.95
+        }
+      ],
+      "sung_start": 4.2,
+      "sung_end": 5.08,
+      "flags": [],
+      "end_ms": 5500
+    },
+    {
+      "start_ms": 5500,
+      "text": "Let us open",
+      "words": [
+        {
+          "word": " Let",
+          "start": 6.0,
+          "end": 6.24,
+          "probability": 0.95
+        },
+        {
+          "word": " us",
+          "start": 6.32,
+          "end": 6.56,
+          "probability": 0.95
+        },
+        {
+          "word": " open",
+          "start": 6.64,
+          "end": 6.88,
+          "probability": 0.95
+        }
+      ],
+      "sung_start": 6.0,
+      "sung_end": 6.88,
+      "flags": [],
+      "end_ms": 6460
+    },
+    {
+      "start_ms": 6460,
+      "text": "our Bibles",
+      "words": [
+        {
+          "word": " our",
+          "start": 6.96,
+          "end": 7.2,
+          "probability": 0.95
+        },
+        {
+          "word": " Bibles",
+          "start": 7.28,
+          "end": 7.52,
+          "probability": 0.95
+        }
+      ],
+      "sung_start": 6.96,
+      "sung_end": 7.52,
+      "flags": [],
+      "end_ms": 7600
+    },
+    {
+      "start_ms": 7600,
+      "text": "together to Psalm",
+      "words": [
+        {
+          "word": " together",
+          "start": 8.1,
+          "end": 8.34,
+          "probability": 0.95
+        },
+        {
+          "word": " to",
+          "start": 8.42,
+          "end": 8.66,
+          "probability": 0.95
+        },
+        {
+          "word": " Psalm",
+          "start": 8.74,
+          "end": 8.98,
+          "probability": 0.95
+        }
+      ],
+      "sung_start": 8.1,
+      "sung_end": 8.98,
+      "flags": [],
+      "end_ms": 8560
+    },
+    {
+      "start_ms": 8560,
+      "text": "23 and read",
+      "words": [
+        {
+          "word": " 23",
+          "start": 9.06,
+          "end": 9.3,
+          "probability": 0.95
+        },
+        {
+          "word": " and",
+          "start": 9.38,
+          "end": 9.62,
+          "probability": 0.95
+        },
+        {
+          "word": " read",
+          "start": 9.7,
+          "end": 9.94,
+          "probability": 0.95
+        }
+      ],
+      "sung_start": 9.06,
+      "sung_end": 9.94,
+      "flags": [],
+      "end_ms": 9520
+    },
+    {
+      "start_ms": 9520,
+      "text": "it out loud",
+      "words": [
+        {
+          "word": " it",
+          "start": 10.02,
+          "end": 10.26,
+          "probability": 0.95
+        },
+        {
+          "word": " out",
+          "start": 10.34,
+          "end": 10.58,
+          "probability": 0.95
+        },
+        {
+          "word": " loud",
+          "start": 10.66,
+          "end": 10.9,
+          "probability": 0.95
+        }
+      ],
+      "sung_start": 10.02,
+      "sung_end": 10.9,
+      "flags": [],
+      "end_ms": 11000
+    },
+    {
+      "start_ms": 11000,
+      "text": "Amen.",
+      "words": [
+        {
+          "word": " Amen.",
+          "start": 11.5,
+          "end": 11.74,
+          "probability": 0.95
+        }
+      ],
+      "sung_start": 11.5,
+      "sung_end": 11.74,
+      "flags": [],
+      "end_ms": 11600
+    },
+    {
+      "start_ms": 11600,
+      "text": "Amen.",
+      "words": [
+        {
+          "word": " Amen.",
+          "start": 12.1,
+          "end": 12.34,
+          "probability": 0.95
+        }
+      ],
+      "sung_start": 12.1,
+      "sung_end": 12.34,
+      "flags": [],
+      "end_ms": 12500
+    },
+    {
+      "start_ms": 12500,
+      "text": "Yes Lord, thank you.",
+      "words": [
+        {
+          "word": " Yes",
+          "start": 13.0,
+          "end": 13.0,
+          "probability": 0.9
+        },
+        {
+          "word": " Lord,",
+          "start": 13.0,
+          "end": 13.4,
+          "probability": 0.9
+        },
+        {
+          "word": " thank",
+          "start": 13.5,
+          "end": 13.7,
+          "probability": 0.9
+        },
+        {
+          "word": " you.",
+          "start": 13.7,
+          "end": 13.9,
+          "probability": 0.9
+        }
+      ],
+      "sung_start": 13.0,
+      "sung_end": 13.9,
+      "flags": [
+        "Very short word duration: check timing.",
+        "Zero-duration word timestamp: check timing."
+      ],
+      "end_ms": 15900
+    }
+  ]
+}

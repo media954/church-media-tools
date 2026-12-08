@@ -2,6 +2,27 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.11.0: Import Styled Captions, a Premiere plugin (not yet tried in Premiere)
+
+From [issue #3](https://github.com/media954/church-media-tools/issues/3). The code is in `Premiere Importer/`; how to install, use and check it is in [docs/premiere-styled-captions.md](docs/premiere-styled-captions.md).
+
+- **One panel in Premiere** (Window › UXP Plugins › Import Styled Captions). Pick a Captions SRT, SEND FOR SHORTS.json or grouped-timings.json; it shows the file, whether it has word or whole-caption timing, the first caption and where it will go.
+- **Look**: Words per caption (4 by default, 1 for one word at a time), text colour (white by default) and a black box behind the text (on by default). Bold, centred, low in the picture, with a preview at the sequence's shape. The look is remembered.
+- **Placement**: file time 0 at the sequence start, or at the playhead. It warns when the captions run past the end of the sequence.
+- **Timing**: word-timed files are regrouped to the limit, shown half a second early like the SRT, converted to whole frames once, with words on the same frame handled. Files with whole-caption timing can keep it, or have long captions split inside their own time, marked as estimated.
+- **Safe**: the whole file is checked before anything is added. Captions go on a new video track, and the plugin checks that no other clip moved. Trying again after an interruption adds only the missing captions.
+- **Check template** runs the prototype the issue asks for: one test caption at a known frame, trimmed, with text and colour set, box on and off, and a report of what Premiere did and its version.
+
+### What was checked, and where
+
+There's no Premiere on the development PC, so only the parts that don't need it are checked:
+
+- `Premiere Importer/test/core.test.html`: 26 checks of reading, grouping, frame conversion, placement, validation and retries, on files made by Media Tools' own exporters (`Premiere Importer/test/make_fixtures.py`).
+- The panel in a browser on a pretend sequence: file details, timing choices, warnings, the preview, remembering the look.
+- `build.py` packages the `.ccx` and refuses to without the two caption templates.
+
+**Still to do on a Mac with Premiere**: export the two caption templates (steps in the doc), run `build.py`, install the `.ccx`, run **Check template**, and try a real import. The GitHub release with the `.ccx` waits for those templates.
+
 ## 1.10.0: Grey lightness, heading motion, no Premiere style reminder
 
 From [issue #4](https://github.com/media954/church-media-tools/issues/4) and [issue #1](https://github.com/media954/church-media-tools/issues/1).
