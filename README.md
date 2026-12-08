@@ -69,6 +69,7 @@ The code is organised like this:
 - `updater.py`: update check, build and swap.
 - `index.html` and `assets/`: the interface. `tools.js` holds the Captions and Updates pages.
 - `App.swift`: the native window, file pickers, file drops and quit-for-update.
+- `VERSION`: the release number (like 1.8.1). Raise it with each release and give the release notes a matching heading: the last part for fixes, the middle for new features, the first for a big change in how the app works.
 - `build_app.py`: builds the bundle. Its flags are `--runtime-from`/`--runtime-dir`, `--deps-from APP` to reuse an installed app's `bin/` and `vendor/`, and `--commit SHA`.
 - `Lyric Tools/`: the lyric scripts. `caption_tracks.py` reads subtitle tracks and `transcript_export.py` writes the run folder and the shareable transcript. They read `VF_LYRICS_MODELS`, `VF_LYRICS_BIN` and `VF_LYRICS_OUTPUT`, and fall back to their own folder.
 

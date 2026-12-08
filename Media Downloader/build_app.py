@@ -9,6 +9,7 @@ import datetime
 import json
 import os
 import plistlib
+import re
 import shutil
 import platform
 import subprocess
@@ -72,7 +73,12 @@ if not commit:
                                 text=True, check=True).stdout.strip() or None
     except (OSError, subprocess.CalledProcessError):
         commit = None
+# The release number from VERSION (1.8.1 and so on); shown in Settings and the update check.
+version = (repo/'VERSION').read_text().strip() if (repo/'VERSION').is_file() else None
+if version and not re.fullmatch(r'\d+\.\d+\.\d+', version):
+    raise SystemExit(f'VERSION must look like 1.8.1, not {version!r}')
 (tool/'build-info.json').write_text(json.dumps({
+    'version': version,
     'commit': commit,
     'built': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
     'repository': 'media954/church-media-tools',
@@ -84,8 +90,8 @@ info = {
     'CFBundleName':'Media Tools',
     'CFBundleDisplayName':'Media Tools',
     'CFBundleIdentifier':'ca.victoryfaith.media-downloader.redesign',
-    'CFBundleVersion':'4',
-    'CFBundleShortVersionString':'4.0',
+    'CFBundleVersion':version or '4',
+    'CFBundleShortVersionString':version or '4.0',
     'CFBundleExecutable':'MediaDownloader',
     'CFBundlePackageType':'APPL',
     'LSMinimumSystemVersion':'13.0',

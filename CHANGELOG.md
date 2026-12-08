@@ -1,6 +1,14 @@
 # Media Tools release notes
 
-## Captions from YouTube, one folder per recording, and a transcript to share
+Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
+
+## 1.8.1: Version numbers
+
+- **Versions are numbered.** Settings shows "Version 1.8.1" instead of a commit code, and the update check names the newest version the same way ("You have Version 1.8.0"). An app built before numbering existed still shows its build code until it updates.
+- The number comes from the `VERSION` file in the repository and is recorded in each build (and in the app's Finder info). Updating still compares the exact build, so nothing is skipped if a number is reused.
+- Earlier release notes are numbered back to 1.0.0.
+
+## 1.8.0: Captions from YouTube, one folder per recording, and a transcript to share
 
 From the rewritten [issue #2](https://github.com/media954/church-media-tools/issues/2).
 
@@ -31,20 +39,20 @@ Still to check on a Mac:
 - A full Whisper run and its setup on Apple silicon.
 - Building the bundle, and importing the Captions SRT into After Effects.
 
-## Pages slide in from the side you came from
+## 1.7.1: Pages slide in from the side you came from
 
 - **The page entrance now slides and flows.** Content slides in the same direction as the highlight: going to a tab on the left, it moves right to left; going right, left to right. It cascades from the top down, each block a beat behind the one above (cards in a row go left to right), so the page flows in instead of moving as one piece. Long pages stay quick: anything below the first few rows arrives together, and only what's on screen moves.
 - **The highlight glides to and from Settings** like it does between the other tabs, instead of fading out and reappearing. The longer trip to the gear takes slightly longer.
 - Still only on a real tab change, cancelled cleanly on rapid switching, clickable throughout, and off with Reduce Motion.
 
-## Pages arrive in beats
+## 1.7.0: Pages arrive in beats
 
 - **Each tab has a short entrance.** On a tab change the page shows straight away: its heading rises a few pixels and settles, the main control follows a beat later, then the rest of the page. The whole entrance takes under a quarter of a second, and everything can be clicked while it settles.
 - Download uses the title, preview and export options as its beats once a video is loaded. Captions: heading, recording picker, then timing and the Make captions bar. History: heading and search, then the results as one block. Settings: heading, Updates, then the other groups together.
 - It plays only when you change tabs. Re-selecting the current tab, searching History and job progress leave the page still. Rapid switching settles on the last tab picked, and Reduce Motion shows the page directly.
 - The title icon now moves with its heading instead of having its own rise, so it doesn't bounce twice. The tab icons, the highlight glide and the Settings dip are unchanged.
 
-## Livelier buttons and a working grey slider (after build 8ee1b70)
+## 1.6.0: Livelier buttons and a working grey slider
 
 - **The grey tone slider now visibly works.** Its warm end was only a couple of RGB steps from cool, so moving it changed almost nothing. It now blends to the warm grey from the brief (tuned to the same lightness as cool, so text contrast holds). The track shows cool-to-warm, and the knob grows while held and springs back.
 - **Press squeeze is back.** Every button squeezes slightly when pressed and springs back; tabs squeeze only their word and icon. The trim handles and playhead never move.
@@ -54,13 +62,13 @@ Still to check on a Mac:
 - Reduce Motion turns all of this off.
 - Fixed in the previous version: the Windows preview didn't fill in the new grey setting, and the old Cool/Warm preference is now cleared once a slider value is saved.
 
-## Grey tone slider and quieter controls
+## 1.5.0: Grey tone slider and quieter controls
 
 - **Settings › Appearance** now has a Cool to Warm slider with a live preview and a subtle warm endpoint. The slider and accent are saved independently. Existing Cool and Warm selections carry forward to their corresponding endpoints.
 - The highlight glides between Download, Captions and History at stable tab widths. It dips and fades when entering or leaving Settings. The destination appears with a short fade, and Reduce Motion switches directly.
 - Buttons use quieter surfaces, tighter colour feedback and no press bounce. The selected tab has a single accent surface, and the Media Tools name stays visible at the minimum Mac window width.
 
-## Navigation, appearance and update restart (December 8, 2026, after build 7bee203)
+## 1.4.0: Navigation, appearance and update restart (December 8, 2026)
 
 From the revised prompt on [issue #1](https://github.com/media954/church-media-tools/issues/1).
 
@@ -71,7 +79,7 @@ From the revised prompt on [issue #1](https://github.com/media954/church-media-t
 
 Not yet done on a Mac: the recordings (continuous slide and the Settings dip), both greys with every accent after relaunch, the icons at toolbar size with labels covered, and an update completed while idle and while a job runs (opening exactly once).
 
-## Visual polish (December 8, 2026, after build ae58b0a)
+## 1.3.0: Visual polish (December 8, 2026)
 
 From the polish brief in [issue #1](https://github.com/media954/church-media-tools/issues/1).
 
@@ -85,7 +93,7 @@ From the polish brief in [issue #1](https://github.com/media954/church-media-too
 
 Not yet done on a Mac: the review pass in the native app (Download → Settings → Captions and back, rapid switching, Reduce Motion, every accent at both window sizes, Cmd+C on an error) and the before/after screenshots and recording.
 
-## Captions, preview and polish
+## 1.2.0: Captions, preview and polish
 
 - **Lyrics is now Captions.** The tab, page and buttons say Captions (**Make captions**, **Set up captions**), since it works for any recording, not just songs. Output files and folders are unchanged. The download subtitle option is now called **Subtitles** so the two don't get mixed up.
 - **Show early by** starts at 0 seconds and has large − and + buttons (hold to keep stepping) instead of the small arrows.
@@ -96,7 +104,7 @@ Not yet done on a Mac: the review pass in the native app (Download → Settings 
 - Buttons squeeze in slightly when pressed and spring back (off when the Mac's Reduce Motion is on).
 - **Top tabs:** the highlight and underline slide smoothly to the tab you pick (stretching toward it, then settling), and only the tab's word squeezes when pressed.
 
-## Downloading improvements
+## 1.1.0: Downloading improvements
 
 - **Download engine updates without a rebuild.** Settings › Downloading › **Update download engine** installs the newest yt-dlp into Application Support. It checks the newest version on PyPI, checks the file against PyPI's checksum, and checks that the new version starts before using it. The app also checks once a week on its own. **Use previous version** undoes a bad release, and the weekly check won't reinstall that version.
 - **Plain-English errors.** Private, age-restricted, sign-in-only, removed, region-blocked and rate-limited videos each say what happened and what to do. So do unsupported links, site changes ("Update the download engine") and a full disk. yt-dlp's full output stays under Details.
@@ -106,7 +114,7 @@ Not yet done on a Mac: the review pass in the native app (Download → Settings 
 - **Retry after a dropped connection.** yt-dlp retries short drops itself; longer ones are retried twice more and continue the partly downloaded file.
 - **Copied links.** Coming back to the app with a video link copied offers **Use copied link** under the link box. The app only ever reads supported video links from the clipboard.
 
-## Workspace and tab refresh
+## 1.0.0: Workspace and tab refresh
 
 - **Download** opens with the link field and recent downloads. Once a video loads, **Export options** sits below the preview and shows the format, quality and destination at a glance. Open it to change those settings, captions or precise cut. The trim fields stay with the timeline when the window is short.
 - **Lyrics** keeps recording selection, recent recordings and timing settings together. Completed runs still offer **Reveal grouped SRT** and **Show output folder**.

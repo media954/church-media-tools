@@ -193,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
         p = urlparse(self.path)
         if p.path == '/':
             initial = {'preferences': PREFERENCES, 'history': HISTORY,
-                       'build': {'commit': '15565de', 'built': '2026-12-07T18:00:00Z', 'bundled': True}}
+                       'build': {'version': '1.8.1', 'commit': '15565de', 'built': '2026-12-07T18:00:00Z', 'bundled': True}}
             page = (APP / 'index.html').read_text(encoding='utf-8')
             page = page.replace('__BOOTSTRAP__', json.dumps(initial).replace('<', '\\u003c'))
             page = page.replace('__ACCENT__', PREFERENCES.get('accent', 'blue'))
@@ -297,8 +297,8 @@ class Handler(BaseHTTPRequestHandler):
                                    file=files['share'],
                                    log='Preparing locally. No assistant or cloud API is used.\n[preview] Pretend transcript.\n'))
         if path == '/update/check':
-            return self.reply({'current': '15565de', 'available': True, 'can_update': True, 'reason': '', 'last_error': '',
-                               'latest': {'sha': 'f' * 40, 'short': 'fffffff', 'date': '2026-12-08T09:30:00Z',
+            return self.reply({'current': '1.8.1', 'available': True, 'can_update': True, 'reason': '', 'last_error': '',
+                               'latest': {'sha': 'f' * 40, 'short': 'fffffff', 'version': '1.9.0', 'label': '1.9.0', 'date': '2026-12-08T09:30:00Z',
                                           'message': 'Preview: a pretend newer version'}})
         if path == '/update':
             return self.reply(plan([('Checking GitHub', 1, False), ('Downloading update', 3, True), ('Unpacking', 1, False),

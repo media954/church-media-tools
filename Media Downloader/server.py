@@ -1178,7 +1178,7 @@ def clipboard_links():
 
 def build_summary():
     info=updater.build_info(ROOT); commit=info.get('commit')
-    return {'commit':commit[:7] if isinstance(commit,str) and commit else None,
+    return {'version':info.get('version'),'commit':commit[:7] if isinstance(commit,str) and commit else None,
             'built':info.get('built'),'bundled':BUNDLED}
 
 class Handler(BaseHTTPRequestHandler):

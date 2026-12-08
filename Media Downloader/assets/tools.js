@@ -491,7 +491,8 @@
   function versionText() {
     if (!build.bundled) return 'Development version';
     const date = build.built ? new Date(build.built).toLocaleDateString() : '';
-    return build.commit ? `Version ${build.commit}${date ? ' · built ' + date : ''}` : 'Version unknown';
+    const name = build.version ? `Version ${build.version}` : build.commit ? `Build ${build.commit}` : 'Version unknown';
+    return name + (date ? ' · built ' + date : '');
   }
   $('versionLine').textContent = versionText();
   let lastChecked = 0;
@@ -499,6 +500,12 @@
     $('updateCurrent').textContent = lastChecked
       ? 'Last checked ' + new Date(lastChecked).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) + '.'
       : '';
+  }
+
+  // "Version 1.8.1"; a build from before numbered versions is named by its commit instead.
+  function named(build) {
+    const text = typeof build === 'string' ? build : (build.version || build.label || build.short);
+    return /^\d+\.\d+\.\d+$/.test(text || '') ? `Version ${text}` : /^[0-9a-f]{7}$/.test(text || '') ? `build ${text}` : text;
   }
 
   async function checkUpdates() {
@@ -519,15 +526,15 @@
       }
       if (!r.can_update) {
         $('updateHeadline').textContent = 'Updates are off in this copy';
-        $('updateDetail').textContent = `${r.reason} Newest on GitHub: ${latest.short} · ${latest.message} (${when}).`;
+        $('updateDetail').textContent = `${r.reason} Newest on GitHub: ${named(latest)} · ${latest.message} (${when}).`;
       } else if (r.available) {
         $('updateHeadline').textContent = 'An update is available';
-        $('updateDetail').textContent = `${latest.message} (version ${latest.short}, ${when}). You have ${r.current}. ` +
+        $('updateDetail').textContent = `${named(latest)}: ${latest.message} (${when}). You have ${named(r.current)}. ` +
           'Updating takes a minute or two and you can keep working meanwhile. When it’s ready the app restarts on its own, after any download or captions job finishes.';
         show('updateNow', true);
       } else {
         $('updateHeadline').textContent = 'Media Tools is up to date';
-        $('updateDetail').textContent = `Version ${latest.short} · ${latest.message} (${when}).`;
+        $('updateDetail').textContent = `${named(latest)} · ${latest.message} (${when}).`;
       }
     } catch (error) {
       $('updateHeadline').textContent = 'Could not check for updates';

@@ -7,6 +7,7 @@ The running app is never touched until a verified replacement exists.
 """
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -21,6 +22,9 @@ REPO = 'media954/church-media-tools'
 BRANCH = 'main'
 LATEST_URL = f'https://api.github.com/repos/{REPO}/commits/{BRANCH}'
 ARCHIVE_URL = f'https://codeload.github.com/{REPO}/zip/{{sha}}'
+# The release number (1.8.1 and so on) lives in VERSION at the top of the repository.
+VERSION_URL = f'https://raw.githubusercontent.com/{REPO}/{{sha}}/VERSION'
+VERSION_PATTERN = re.compile(r'\d+\.\d+\.\d+')
 EXECUTABLE = 'MediaDownloader'
 FAILED = 'swap-failed.txt'
 DEV_REASON ='Updates work in the installed app, not the development launcher.'
@@ -33,6 +37,34 @@ def urlopen_json(url):
         'User-Agent': 'media-tools-updater', 'Accept': 'application/vnd.github+json'})
     with urllib.request.urlopen(request, timeout=15) as response:
         return json.load(response)
+
+
+def urlopen_text(url):
+    request = urllib.request.Request(url, headers={'User-Agent': 'media-tools-updater'})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        return response.read(200).decode('utf-8', 'replace')
+
+
+def clean_version(text):
+    """'1.8.1' from a VERSION file's text, or None when it isn't a release number."""
+    text = str(text or '').strip()
+    return text if VERSION_PATTERN.fullmatch(text) else None
+
+
+def version_at(sha, fetch_text=urlopen_text):
+    """The release number of a GitHub commit. Builds from before numbering have none."""
+    try:
+        return clean_version(fetch_text(VERSION_URL.format(sha=sha)))
+    except (OSError, ValueError):
+        return None
+
+
+def label(info):
+    """How a build is named on screen: its release number, else its commit for older builds."""
+    if info.get('version'):
+        return info['version']
+    sha = info.get('commit') or info.get('sha')
+    return sha[:7] if isinstance(sha, str) and sha else None
 
 
 def app_bundle(root):
@@ -52,20 +84,23 @@ def build_info(root):
         return {'commit': None}
 
 
-def latest(fetch=urlopen_json):
+def latest(fetch=urlopen_json, fetch_text=urlopen_text):
     try:
         data = fetch(LATEST_URL)
         sha = data['sha']
         commit = data['commit']
         if not isinstance(sha, str) or len(sha) != 40:
             raise ValueError('unexpected reply')
-        return {'sha': sha, 'short': sha[:7], 'date': commit['committer']['date'],
-                'message': commit['message'].strip().splitlines()[0]}
+        found = {'sha': sha, 'short': sha[:7], 'date': commit['committer']['date'],
+                 'message': commit['message'].strip().splitlines()[0]}
     except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
         detail = str(error) or error.__class__.__name__
         if isinstance(error, KeyError) and isinstance(data, dict) and data.get('message'):
             detail = data['message']
         raise RuntimeError(f'Could not reach GitHub: {detail}') from error
+    found['version'] = version_at(sha, fetch_text)
+    found['label'] = label(found)
+    return found
 
 
 def last_failure(storage):
@@ -81,13 +116,13 @@ def last_failure(storage):
     return 'The last update could not be installed, so the previous version was kept. ' + text[-500:]
 
 
-def check(root, fetch=urlopen_json, storage=None):
+def check(root, fetch=urlopen_json, storage=None, fetch_text=urlopen_text):
     bundle = app_bundle(root)
-    commit = build_info(root).get('commit')
-    current = commit[:7] if isinstance(commit, str) and commit else (
-        'Development' if bundle is None else 'Unknown')
+    info = build_info(root)
+    commit = info.get('commit')
+    current = label(info) or ('Development' if bundle is None else 'Unknown')
     failure = last_failure(storage)
-    newest = latest(fetch)
+    newest = latest(fetch, fetch_text)
     return {'current': current, 'latest': newest, 'available': commit != newest['sha'],
             'can_update': bundle is not None, 'reason': '' if bundle else DEV_REASON,
             'last_error': failure}
@@ -201,7 +236,8 @@ def update(job, req, run, root, storage):
         # A failed or cancelled update leaves nothing behind; the app is unchanged.
         shutil.rmtree(work, ignore_errors=True)
         raise
-    job['result'] = {'ready': True, 'sha': target['short'], 'message': target['message']}
+    job['result'] = {'ready': True, 'sha': target['short'], 'version': target['version'],
+                     'label': target['label'], 'message': target['message']}
     job.update(stage='Complete', percent=100)
 
 

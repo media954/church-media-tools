@@ -1,6 +1,7 @@
 import json,shlex,tempfile,unittest,zipfile
 from pathlib import Path,PurePosixPath
 import updater
+TEXT=lambda url:'1.8.1\n'
 COMMIT={'sha':'a'*40,'commit':{'message':'Add lyrics page\n\nDetails','committer':{'date':'2026-12-07T10:00:00Z'}}}
 class UpdaterTests(unittest.TestCase):
  def setUp(self):
@@ -13,26 +14,38 @@ class UpdaterTests(unittest.TestCase):
  def test_latest_parses(self):
   seen=[]
   def fetch(url):seen.append(url);return COMMIT
-  latest=updater.latest(fetch)
-  self.assertEqual(seen,['https://api.github.com/repos/media954/church-media-tools/commits/main'])
-  self.assertEqual(latest,{'sha':'a'*40,'short':'aaaaaaa','date':'2026-12-07T10:00:00Z','message':'Add lyrics page'})
+  def text(url):seen.append(url);return '1.8.1\n'
+  latest=updater.latest(fetch,text)
+  self.assertEqual(seen,['https://api.github.com/repos/media954/church-media-tools/commits/main',
+                         'https://raw.githubusercontent.com/media954/church-media-tools/'+'a'*40+'/VERSION'])
+  self.assertEqual(latest,{'sha':'a'*40,'short':'aaaaaaa','date':'2026-12-07T10:00:00Z','message':'Add lyrics page',
+                           'version':'1.8.1','label':'1.8.1'})
+ def test_latest_before_numbered_versions(self):
+  # Commits from before VERSION existed (or a bad file) are named by their commit, and still offered.
+  def missing(url):raise OSError('404')
+  self.assertEqual(updater.latest(lambda url:COMMIT,missing)['label'],'aaaaaaa')
+  self.assertIsNone(updater.latest(lambda url:COMMIT,lambda url:'<html>')['version'])
  def test_latest_network_error(self):
   def fetch(url):raise OSError('offline')
-  with self.assertRaisesRegex(RuntimeError,'^Could not reach GitHub: offline'):updater.latest(fetch)
+  with self.assertRaisesRegex(RuntimeError,'^Could not reach GitHub: offline'):updater.latest(fetch,TEXT)
  def test_latest_bad_reply(self):
-  with self.assertRaisesRegex(RuntimeError,'^Could not reach GitHub'):updater.latest(lambda url:{'message':'API rate limit exceeded'})
+  with self.assertRaisesRegex(RuntimeError,'^Could not reach GitHub'):updater.latest(lambda url:{'message':'API rate limit exceeded'},TEXT)
  def test_check_dev_mode(self):
   root=self.base/'repo'/'Media Downloader';root.mkdir(parents=True)
-  result=updater.check(root,lambda url:COMMIT)
+  result=updater.check(root,lambda url:COMMIT,fetch_text=TEXT)
   self.assertEqual(result['current'],'Development');self.assertFalse(result['can_update'])
   self.assertIn('installed app',result['reason'])
  def test_check_up_to_date_and_available(self):
   root=self.tool('a'*40)
-  result=updater.check(root,lambda url:COMMIT);self.assertFalse(result['available']);self.assertTrue(result['can_update']);self.assertEqual(result['current'],'aaaaaaa')
-  (root/'build-info.json').write_text(json.dumps({'commit':'b'*40}))
-  self.assertTrue(updater.check(root,lambda url:COMMIT)['available'])
+  result=updater.check(root,lambda url:COMMIT,fetch_text=TEXT);self.assertFalse(result['available']);self.assertTrue(result['can_update']);self.assertEqual(result['current'],'aaaaaaa')
+  (root/'build-info.json').write_text(json.dumps({'commit':'b'*40,'version':'1.8.0'}))
+  result=updater.check(root,lambda url:COMMIT,fetch_text=TEXT)
+  self.assertTrue(result['available']);self.assertEqual(result['current'],'1.8.0');self.assertEqual(result['latest']['label'],'1.8.1')
  def test_check_unknown_build_offers_update(self):
-  self.assertTrue(updater.check(self.tool(),lambda url:COMMIT)['available'])
+  self.assertTrue(updater.check(self.tool(),lambda url:COMMIT,fetch_text=TEXT)['available'])
+ def test_repository_version_is_a_release_number(self):
+  text=(Path(updater.__file__).resolve().parent.parent/'VERSION').read_text()
+  self.assertIsNotNone(updater.clean_version(text))
  def test_safe_extract_rejects_traversal(self):
   archive=self.base/'bad.zip';dest=self.base/'out';dest.mkdir()
   with zipfile.ZipFile(archive,'w') as z:z.writestr('repo-main/ok.txt','ok');z.writestr('../evil.txt','x')
@@ -69,8 +82,8 @@ class UpdaterTests(unittest.TestCase):
  def test_check_reports_last_swap_failure_once(self):
   root=self.tool('a'*40);storage=self.base/'storage';(storage/'updates').mkdir(parents=True)
   (storage/'updates'/'swap-failed.txt').write_text('mv: Permission denied')
-  self.assertIn('Permission denied',updater.check(root,lambda url:COMMIT,storage)['last_error'])
-  self.assertEqual(updater.check(root,lambda url:COMMIT,storage)['last_error'],'')
+  self.assertIn('Permission denied',updater.check(root,lambda url:COMMIT,storage,TEXT)['last_error'])
+  self.assertEqual(updater.check(root,lambda url:COMMIT,storage,TEXT)['last_error'],'')
  def test_app_bundle(self):
   self.assertEqual(updater.app_bundle(self.tool()),self.base/'Media Tools.app')
   self.assertIsNone(updater.app_bundle(self.base/'repo'/'Media Downloader'))
