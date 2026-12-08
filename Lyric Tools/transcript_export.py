@@ -71,7 +71,7 @@ def seconds(value):
     return round(float(value), 3)
 
 
-def share_document(title, cues, precision, transcript, duration, origin=None, lead=0.0, language=None):
+def share_document(title, cues, precision, transcript, duration, origin=None, lead=0.0, language=None, words=None):
     """The SEND FOR SHORTS transcript: readable on its own, with no local paths in it.
 
     cues: [{'start', 'end', 'text', 'words'?}] in saved-media seconds.
@@ -108,6 +108,11 @@ def share_document(title, cues, precision, transcript, duration, origin=None, le
         doc['captions_srt_reading_lead_seconds'] = seconds(lead)
         doc['captions_srt_note'] = ('The Captions SRT shows each caption this much early, for reading. '
                                     'The times in this file are when the words are spoken, without that lead.')
+    if words:
+        doc['captions_srt_words_per_caption'] = words
+        doc['captions_srt_words_note'] = (
+            'The Captions SRT groups the words into captions of at most this many words. The cues below '
+            'are the transcript as its source timed it, not those captions.')
     rows = []
     for i, cue in enumerate(cues, 1):
         row = {'index': i, 'start': seconds(cue['start']), 'end': seconds(cue['end']), 'text': cue['text']}

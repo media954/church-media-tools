@@ -199,7 +199,46 @@
         <div class="step-value"><input id="lyricLead" type="number" inputmode="decimal" min="0" max="5" step="0.1" value="0"><span class="muted">sec</span></div>
         <button type="button" id="leadUp" class="step-button" aria-label="Show 0.1 seconds earlier">+</button>
       </div>
+      <label for="captionWords">Words per caption</label>
+      <select id="captionWords">
+          <option value="1">1 · one word at a time</option>
+          <option value="2">2</option>
+          <option value="3">3</option>
+          <option value="4" selected>4 · default</option>
+          <option value="5">5</option>
+          <option value="6">6</option>
+          <option value="7">7</option>
+          <option value="8">8</option>
+          <option value="9">9</option>
+          <option value="10">10</option>
+          <option value="11">11</option>
+          <option value="12">12</option>
+      </select>
+      <label for="premiereStyle">Premiere style</label>
+      <input id="premiereStyle" maxlength="60" autocomplete="off" spellcheck="false" placeholder="e.g. VF Box (a reminder)">
     </div>
+          <div id="wordsPreview" class="words-preview hidden" aria-live="polite">
+            <div class="words-preview-head"><b>Preview</b><span id="previewFrom" class="muted"></span></div>
+            <ol id="previewList" class="preview-list"></ol>
+            <p id="previewNote" class="muted"></p>
+            <div class="preview-actions">
+              <button id="wordTimings" type="button" class="ghost hidden">Generate word timings for this excerpt</button>
+              <button id="lyricRebuild" type="button" class="hidden"></button>
+            </div>
+          </div>
+          <details id="premiereGuide" class="premiere-guide">
+            <summary>Set the caption look in Premiere (first time)</summary>
+            <p class="muted">The SRT carries the words and their times. The font, colours and box are set in Premiere, saved once as a Track Style, then reused on every new SRT.</p>
+            <ol>
+              <li>Import the Captions SRT (File › Import) and drag it onto the timeline above the video. Premiere makes a caption track from it.</li>
+              <li>Select the captions on that track in the Timeline.</li>
+              <li>In the <b>Properties</b> panel set the font family, its style (for example Bold), the size and the text <b>Fill</b> colour. A good start: Arial Bold, white, aligned to the horizontal centre.</li>
+              <li>For a box behind the words, turn on <b>Background</b> where your version shows it, then choose black and set its opacity and size (padding). Leave it off for a clean look.</li>
+              <li>In the <b>Track style</b> menu, click <b>+</b>, choose <b>Create style</b>, give it a name such as <i>VF Box</i>, and pick <b>Save to Local styles</b> so every project can use it.</li>
+              <li>Next time: import the new SRT, select its captions and choose your style from the Track style menu.</li>
+            </ol>
+            <p class="muted">Make a second style the same way, for example <i>VF Clean</i> with the background off. Type the name you use in <b>Premiere style</b> above and Media Tools reminds you which one to apply. It can't apply the style for you.</p>
+          </details>
         </div>
       </section>
       <footer class="job-footer card">

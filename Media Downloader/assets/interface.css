@@ -466,6 +466,20 @@ summary:hover { color: var(--ink); }
 .result-files { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 3px; font-size: 12.5px; color: var(--muted); }
 .result-files b { color: var(--ink); font-weight: 600; }
 .result-files span { overflow-wrap: anywhere; }
+/* Words per caption preview: the first captions as the SRT will have them. */
+.words-preview { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.words-preview-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.words-preview-head .muted { font-size: 12px; }
+.preview-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; }
+.preview-list li { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); gap: 10px; font-size: 13px; }
+.preview-list time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+.preview-list .over { color: var(--danger, #ff8a80); }
+.words-preview p { margin: 0; font-size: 12.5px; }
+.preview-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.preview-actions:has(> .hidden + .hidden) { display: none; }
+.premiere-guide summary { color: var(--ink); min-height: 30px; padding-block: 5px; cursor: pointer; }
+.premiere-guide ol { margin: 4px 0 8px; padding-left: 20px; display: grid; gap: 5px; font-size: 13px; }
+.premiere-guide p { margin: 4px 0; font-size: 12.5px; }
 .history-head input { width: min(275px, 55%); }
 .search-empty { padding-block: 12px; }
 .settings-grid {
@@ -474,6 +488,10 @@ summary:hover { color: var(--ink); }
   gap: 8px 12px; align-items: center;
 }
 .settings-grid > label:not(.check) { font-size: 12px; color: var(--muted); text-align: right; }
+/* Captions: two label-and-field pairs a row; one pair a row in narrower windows. */
+.settings-grid.lyrics-grid { grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); }
+@media (max-width: 900px) { .settings-grid.lyrics-grid { grid-template-columns: auto minmax(0, 1fr); } }
+.lyrics-grid .stepper { justify-self: start; }
 .settings-grid select, .settings-grid input:not([type=checkbox]), .settings-grid button { min-height: 32px; padding-block: 4px; }
 .settings-grid select { width: 100%; min-width: 0; }
 .settings-grid .checks { grid-column: 5; grid-row: 1 / span 2; display: grid; gap: 8px; padding-left: 8px; }

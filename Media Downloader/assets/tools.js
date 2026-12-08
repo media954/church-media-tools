@@ -37,6 +37,7 @@
     details: 'lyricDetails', log: 'lyricLog'};
   let lyricState = null, lyricSource = '', sourceInfo = null, lyricJob = null, lastOutcome = null, lastResult = null;
   let tracks = [], tracksFor = '', tracksState = '', currentTab = 'download', pickedTrack = '';
+  let preview = null, previewKey = '', previewTimer = null;
   const fileName = path => String(path).split(/[\\/]/).filter(Boolean).pop() || String(path);
   const languageName = code => {
     if (!code) return '';
@@ -46,7 +47,8 @@
   const KIND_LABEL = {'youtube-uploaded': 'Uploaded', 'youtube-auto': 'Auto-generated', subtitles: 'Subtitles'};
 
   function lyricControls(disabled) {
-    for (const id of ['chooseRecording', 'lyricLead', 'leadDown', 'leadUp', 'useLatest']) $(id).disabled = disabled;
+    for (const id of ['chooseRecording', 'lyricLead', 'leadDown', 'leadUp', 'useLatest', 'captionWords', 'lyricRebuild',
+      'wordTimings']) $(id).disabled = disabled;
     $('transcriptFrom').disabled = disabled || !lyricSource;
     for (const button of $('lyricRecent').querySelectorAll('button')) button.disabled = disabled;
     if (!disabled) renderLead();
@@ -61,6 +63,7 @@
     $('lyricLead').value = value.toFixed(1);
     $('lyricLead').removeAttribute('aria-invalid');
     if (lyricJob) return;
+    schedulePreview();
     $('leadDown').disabled = value <= 0;
     $('leadUp').disabled = value >= 5;
   }
@@ -89,6 +92,90 @@
     renderLead(Math.min(5, Math.max(0, Math.round((readLead() + (event.key === 'ArrowUp' ? .1 : -.1)) * 10) / 10)));
   });
   renderLead();
+
+  // ----- Words per caption, and a preview of how the recording breaks up -----
+  const prefs = initial.preferences || {};
+  $('captionWords').value = String(prefs.caption_words || 4);
+  $('premiereStyle').value = prefs.premiere_style || '';
+  const captionWords = () => Number($('captionWords').value) || 4;
+  const remember = data => vf.api('/preferences', data).catch(error => { $('lyricMessage').textContent = error.message; });
+  $('captionWords').addEventListener('change', () => { remember({caption_words: captionWords()}); schedulePreview(); });
+  $('premiereStyle').addEventListener('change', () => {
+    $('premiereStyle').value = $('premiereStyle').value.trim().replace(/\s+/g, ' ');
+    remember({premiere_style: $('premiereStyle').value});
+  });
+
+  function schedulePreview() {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(refreshPreview, 200);
+  }
+  async function refreshPreview(force = false) {
+    if (!lyricSource) { show('wordsPreview', false); preview = null; previewKey = ''; return; }
+    const ask = {file: lyricSource, words: captionWords(), lead: readLead()};
+    const key = JSON.stringify(ask);
+    if (key === previewKey && !force) return;
+    previewKey = key;
+    let answer;
+    try { answer = await vf.api('/lyrics/preview', ask); }
+    catch (error) { answer = {available: false, error: error.message}; }
+    if (key !== previewKey) return;   // a newer choice is on its way
+    preview = answer;
+    renderPreview();
+  }
+  function renderPreview() {
+    show('wordsPreview', !!lyricSource);
+    const p = preview || {available: false};
+    const words = captionWords();
+    const plural = n => `${n} word${n === 1 ? '' : 's'}`;
+    $('previewFrom').textContent = p.available ? `from ${p.from}` : '';
+    $('previewList').replaceChildren(...(p.captions || []).map(c => {
+      const row = document.createElement('li');
+      const at = document.createElement('time');
+      // Short times (0:12.4): enough to find the moment, without hours on every line.
+      at.textContent = `${Math.floor(c.start / 60)}:${(c.start % 60).toFixed(1).padStart(4, '0')}`;
+      const text = document.createElement('span');
+      text.textContent = c.text;
+      if (c.text.split(/\s+/).length > words) text.className = 'over';
+      row.append(at, text);
+      return row;
+    }));
+    let note;
+    if (p.error) note = p.error;
+    else if (!p.available) note = 'A preview appears once this recording has subtitles saved with it or captions made from it.';
+    else {
+      note = `${p.count} captions of at most ${plural(words)}` + (p.count > (p.captions || []).length ? ', first few shown.' : '.');
+      if (!p.split && p.over_limit) {
+        note = `${p.over_limit} of ${p.count} captions have more than ${plural(words)}. These subtitles only time whole sentences, ` +
+          'so they can’t be split exactly. Generate word timings to split them.';
+      }
+    }
+    $('previewNote').textContent = note;
+    const canTranscribe = lyricState?.state !== 'unsupported';
+    show('wordTimings', !!(p.available && !p.split && p.over_limit && canTranscribe && usesWhisper() === false));
+    const run = p.run ? fileName(p.run.replace(/[\\/][^\\/]*$/, '')) : '';
+    show('lyricRebuild', !!run);
+    if (run) {
+      $('lyricRebuild').textContent = `Rebuild SRT from ${run} at ${plural(words)}`;
+      $('lyricRebuild').title = 'Makes a new run from the timings already saved. Nothing is transcribed again, and earlier runs stay.';
+    }
+  }
+  $('wordTimings').onclick = () => {
+    pickedTrack = 'whisper';
+    $('transcriptFrom').value = 'whisper';
+    $('transcriptFrom').dispatchEvent(new Event('change'));
+    $('lyricStart').focus();
+  };
+  $('lyricRebuild').onclick = async () => {
+    if (lyricJob || !preview?.run) return;
+    let response;
+    try {
+      response = await vf.api('/lyrics/rebuild', {file: preview.run, words: captionWords(), lead: readLead()});
+    } catch (error) {
+      $('lyricMessage').textContent = error.message;
+      return;
+    }
+    await runLyrics(response.job, false, true);
+  };
 
   // ----- Where the transcript comes from: YouTube's own subtitles (quick, no setup) or Whisper -----
   const usesWhisper = () => $('transcriptFrom').value === 'whisper';
@@ -157,6 +244,7 @@
     renderTranscriptNote();
     renderLyricButton();
     renderHeadline();
+    if (preview) renderPreview();
   });
 
   async function lookupTracks() {
@@ -232,7 +320,9 @@
     lastOutcome = null;
     lastResult = null;
     showResult(null);
+    preview = null;
     renderTranscriptChoice();
+    refreshPreview();
     renderLatest();
     lookupTracks();
   }
@@ -378,7 +468,7 @@
         return;
       }
       $('lyricLead').removeAttribute('aria-invalid');
-      request = {source: lyricSource, lead};
+      request = {source: lyricSource, lead, words: captionWords()};
       if (!whisper) {
         path = '/lyrics/captions';
         const option = $('transcriptFrom').selectedOptions[0];
@@ -417,10 +507,10 @@
   }
 
   // Follows a captions, transcription or setup job to the end; also used to pick one up again after a reload.
-  async function runLyrics(id, setup) {
+  async function runLyrics(id, setup, rebuilt = false) {
     showResult(null);
     $('lyricLog').textContent = '';
-    $('lyricHeadline').textContent = setup ? 'Setting up transcribing' : 'Making captions';
+    $('lyricHeadline').textContent = setup ? 'Setting up transcribing' : rebuilt ? 'Rebuilding captions' : 'Making captions';
     $('lyricMessage').textContent = 'Starting…';
     lyricControls(true);
     setActive(true);
@@ -439,8 +529,14 @@
       } else {
         lastResult = result.result || {};
         const run = fileName(lastResult.folder || '');
-        $('lyricHeadline').textContent = `Ready: ${lastResult.screens ?? ''} captions`;
-        $('lyricMessage').textContent = `Saved in ${run}. Send the transcript to whoever picks the clips, and import the SRT into your editor. Review the wording first.`;
+        const words = lastResult.words;
+        const style = $('premiereStyle').value.trim();
+        $('lyricHeadline').textContent = `Ready: ${lastResult.screens ?? ''} captions` +
+          (words ? `, at most ${words} word${words === 1 ? '' : 's'} each` : '');
+        $('lyricMessage').textContent = `Saved in ${run}. Send the transcript to whoever picks the clips, and import the SRT into your editor` +
+          (style ? `, then apply your Premiere Track Style “${style}” to its caption track.` : '.') +
+          (lastResult.over_limit ? ` ${lastResult.over_limit} captions are longer: these subtitles only time whole sentences. ` +
+            'Generate word timings for this excerpt to split them.' : '') + ' Review the wording first.';
         showResult(lastResult);
       }
     } catch (error) {
@@ -461,6 +557,7 @@
       lastOutcome = {headline: $('lyricHeadline').textContent, message: $('lyricMessage').textContent};
       await refreshLyrics();
       if (lastResult) showResult(lastResult);
+      refreshPreview(true);   // a new run gives the preview word timings
     }
   }
 

@@ -15,6 +15,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 APP = Path(__file__).resolve().parent.parent / 'Media Downloader'
+# The real caption grouping (standard library only), run on the test fixtures for the preview.
+sys.path.insert(0, str(APP.parent / 'Lyric Tools'))
+import caption_groups  # noqa: E402
+import caption_tracks  # noqa: E402
+FIXTURES = APP / 'fixtures'
+RUNS = set()   # recordings that have had a pretend caption run
 TYPES = {'.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
          '.png': 'image/png', '.svg': 'image/svg+xml', '.ttf': 'font/ttf'}
 DOWNLOADS = '/Users/media/Downloads'
@@ -50,13 +56,15 @@ HISTORY = [
 for n, song in enumerate(['Goodness of God', 'Build My Life', 'Graves Into Gardens', 'King of Kings',
                           'Holy Forever', 'Firm Foundation', 'Gratitude'], start=4):
     HISTORY.append({'file': media(song, f'preview{n}', '.mp3')[1], 'title': song, 'date': f'2026-11-{30 - n:02d} 11:00',
+                    **({'captions': {'language': 'en', 'source': 'uploaded', 'precision': 'cue'}} if n == 4 else {}),
                     'request': {'url': f'https://www.youtube.com/watch?v=preview{n}', 'site': 'Youtube',
                                 'start': 0, 'end': 300, 'duration': 300, 'kind': 'mp3', 'quality': '320'}})
 VIDEO = {'site': 'Youtube', 'thumbnail': None, 'id': 'preview', 'title': 'Goodness of God (Live) | Victory Faith Worship',
          'duration': 365, 'heights': [2160, 1080, 720, 480, 360],
          'subtitles': [{'value': 'Uploaded|en', 'label': 'English — Uploaded'},
                        {'value': 'YouTube auto-captions|en', 'label': 'English — YouTube auto-captions'}]}
-PREFERENCES = {'destination': DOWNLOADS, 'kind': 'mp4', 'cookies': '', 'level': False, 'accent': 'blue', 'warmth': 0}
+PREFERENCES = {'destination': DOWNLOADS, 'kind': 'mp4', 'cookies': '', 'level': False, 'accent': 'blue', 'warmth': 0,
+               'caption_words': 4, 'premiere_style': ''}
 JOBS = {}
 LOCK = threading.Lock()
 lyrics_ready = False
@@ -174,6 +182,31 @@ def source_info(value):
             'folder': (record or {}).get('folder') or f'{LIBRARY}/{title}'}
 
 
+def pretend_preview(req):
+    """Like the app: the newest run's timings, else the saved subtitles, grouped by the real code."""
+    info = source_info(req.get('file'))
+    words = caption_groups.checked_words(req.get('words', 4))
+    lead = float(req.get('lead') or 0)
+    runs = sorted(n for f, n in RUNS if f == info['folder'])
+    saved = info['saved']
+    if runs or (saved and saved['kind'] == 'youtube-auto'):
+        data = json.loads((FIXTURES / 'sermon-words.json').read_text(encoding='utf-8'))
+        cues = [{'start': s['start'], 'end': s['end'], 'text': s['text'].strip(),
+                 'words': [dict(w, word=w['word'].strip()) for w in s['words']]} for s in data['segments']]
+        precision, source = 'word', (f'Run {runs[-1]:03} (Whisper)' if runs else 'the subtitles saved with this download')
+        share = f'{info["folder"]}/Captions/Run {runs[-1]:03}/{info["title"]} - SEND FOR SHORTS.json' if runs else None
+    elif saved:
+        cues, precision = caption_tracks.read_track(FIXTURES / 'sentence-subtitles.en.srt')
+        source, share = 'the subtitles saved with this download', None
+    else:
+        return {'available': False, 'words': words}
+    planned = caption_groups.plan(cues, precision, words, lead, 20)
+    return {'available': True, 'words': words, 'from': source, 'run': share, 'precision': precision,
+            'split': planned['split'], 'over_limit': planned['over_limit'], 'count': len(planned['captions']),
+            'captions': [{'start': round(c['start'], 2), 'end': round(c['end'], 2), 'text': c['text']}
+                         for c in planned['captions'][:6]]}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -233,7 +266,13 @@ class Handler(BaseHTTPRequestHandler):
         req = json.loads(self.rfile.read(size) or b'{}')
         path = self.path
         if path == '/preferences':
-            PREFERENCES.update({k: v for k, v in req.items() if k in ('kind', 'destination', 'cookies', 'level', 'accent', 'warmth')})
+            if 'caption_words' in req:
+                try:
+                    req['caption_words'] = caption_groups.checked_words(req['caption_words'])
+                except ValueError as error:
+                    return self.reply({'error': str(error)}, 400)
+            PREFERENCES.update({k: v for k, v in req.items() if k in ('kind', 'destination', 'cookies', 'level', 'accent', 'warmth',
+                                                                       'caption_words', 'premiere_style')})
             return self.reply(PREFERENCES)
         if path == '/download-batch':
             urls = [str(u) for u in req.get('urls', [])][:20]
@@ -284,15 +323,36 @@ class Handler(BaseHTTPRequestHandler):
                 {'value': 'Uploaded|en', 'label': 'English — Uploaded', 'language': 'en', 'name': 'English', 'source': 'uploaded'},
                 {'value': 'YouTube auto-captions|en', 'label': 'English — YouTube auto-captions', 'language': 'en',
                  'name': 'English', 'source': 'auto'}]})
+        if path == '/lyrics/preview':
+            try:
+                return self.reply(pretend_preview(req))
+            except ValueError as error:
+                return self.reply({'error': str(error)}, 400)
+        if path == '/lyrics/rebuild':
+            share = str(req.get('file') or '')
+            run = share.rsplit('/', 1)[0]
+            folder = run.rsplit('/Captions/', 1)[0]
+            number = len([r for r in RUNS if r[0] == folder]) + 1
+            RUNS.add((folder, number))
+            new = f'{folder}/Captions/Run {number:03}'
+            title = share.rsplit('/', 1)[-1].replace(' - SEND FOR SHORTS.json', '')
+            files = {'share': f'{new}/{title} - SEND FOR SHORTS.json', 'srt': f'{new}/{title} - Captions.srt'}
+            return self.reply(plan([('Making captions from the saved timings', 1.5, False)],
+                                   result={'folder': new, 'recording_folder': folder, 'files': files, 'srt': files['srt'],
+                                           'screens': 31, 'precision': 'word', 'words': req.get('words'), 'over_limit': 0},
+                                   file=files['share']))
         if path in ('/lyrics', '/lyrics/captions'):
             whisper = path == '/lyrics'
             info = source_info(req.get('source'))
-            run = f'{info["folder"]}/Captions/Run 001'
+            number = len([r for r in RUNS if r[0] == info['folder']]) + 1
+            RUNS.add((info['folder'], number))
+            run = f'{info["folder"]}/Captions/Run {number:03}'
             files = {'share': f'{run}/{info["title"]} - SEND FOR SHORTS.json', 'srt': f'{run}/{info["title"]} - Captions.srt'}
             stages = ([('Reading recording', 1, False), ('Transcribing', 10, True), ('Grouping captions', 1, False)]
                       if whisper else [('Getting YouTube subtitles', 2, False), ('Writing the transcript', 1, False)])
             return self.reply(plan(stages, result={'folder': run, 'recording_folder': info['folder'], 'files': files,
-                                                   'srt': files['srt'], 'screens': 42,
+                                                   'srt': files['srt'], 'screens': 42, 'words': req.get('words'),
+                                                   'over_limit': 0,
                                                    'precision': 'word' if whisper or 'auto' in str(req.get('track')) else 'cue'},
                                    file=files['share'],
                                    log='Preparing locally. No assistant or cloud API is used.\n[preview] Pretend transcript.\n'))

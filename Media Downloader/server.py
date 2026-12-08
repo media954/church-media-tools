@@ -46,7 +46,7 @@ AUDIO_SUFFIXES = ('.mp3','.m4a','.wav','.aac','.flac','.ogg','.opus')
 # The caption scripts (standard library only) also read subtitle tracks and name output folders here.
 SCRIPTS = ROOT/'lyrics' if BUNDLED else ROOT.parent/'Lyric Tools'
 sys.path.insert(0, str(SCRIPTS))
-import caption_tracks, transcript_export
+import caption_tracks, transcript_export, caption_groups
 # New recordings go into this folder inside Downloads, one folder each, unless you chose another folder.
 LIBRARY_NAME = 'Media Tools Outputs'
 
@@ -96,6 +96,13 @@ def save_preferences(req):
         if 'accent' in req:
             if req['accent'] not in ACCENTS: raise ValueError('Choose one of the accent colours.')
             data['accent']=req['accent']
+        if 'caption_words' in req:
+            data['caption_words']=caption_groups.checked_words(req['caption_words'])
+        if 'premiere_style' in req:
+            # Only a reminder of the Track Style the editor saved in Premiere; nothing here applies it.
+            style=' '.join(str(req['premiere_style'] or '').split())
+            if len(style)>60: raise ValueError('Keep the Premiere style name under 60 characters.')
+            data['premiere_style']=style
         if 'warmth' in req:
             if not valid_warmth(req['warmth']):
                 raise ValueError('Choose a grey tone between 0 and 100 in steps of 5.')
@@ -988,6 +995,81 @@ def youtube_tracks(url):
         data=read_info(done.stdout)
     return subtitle_choices(data)
 
+def words_for(req):
+    """Words per caption for a run: the request's, else the remembered setting, else 4."""
+    value=req.get('words')
+    if value is None: value=preferences().get('caption_words',caption_groups.DEFAULT_WORDS)
+    return caption_groups.checked_words(value)
+
+def caption_runs(source,record):
+    """This recording's finished caption runs, newest first: [(run folder, share file)]."""
+    folder=captions_home(source,record)/'Captions'
+    runs=[]
+    if folder.is_dir():
+        for item in folder.iterdir():
+            match=transcript_export.RUN.match(item.name)
+            share=next(iter(sorted(item.glob('* - SEND FOR SHORTS.json'))),None) if match and item.is_dir() else None
+            if share: runs.append((int(match[1]),item,share))
+    return [(item,share) for _,item,share in sorted(runs,reverse=True)]
+
+def checked_share(value):
+    """A finished run's SEND FOR SHORTS file: <recording>/Captions/Run NNN/<title> - SEND FOR SHORTS.json."""
+    path=Path(str(value or ''))
+    if (not path.is_absolute() or not path.name.endswith(' - SEND FOR SHORTS.json')
+            or not transcript_export.RUN.match(path.parent.name) or path.parent.parent.name!='Captions'):
+        raise ValueError('Choose captions you made earlier.')
+    if not path.is_file(): raise ValueError('Those captions have been moved or deleted.')
+    return path
+
+PREVIEW_CAPTIONS=6
+KIND_NAMES={'whisper':'Whisper','youtube-auto':'YouTube automatic subtitles','youtube-uploaded':'YouTube uploaded subtitles'}
+
+def caption_preview(req):
+    """How the chosen recording breaks into captions at a word limit, from timings already on this
+    Mac: its newest caption run, else the subtitles saved with the download. Nothing is written."""
+    source=describe_source(req.get('file')); record=record_for(source['file'])
+    words=caption_groups.checked_words(req.get('words',caption_groups.DEFAULT_WORDS))
+    lead=checked_lead(req.get('lead',0))
+    runs=caption_runs(source['file'],record)
+    found=None
+    if runs:
+        run_folder,share=runs[0]
+        doc=json.loads(share.read_text(encoding='utf-8'))
+        precision='word' if doc.get('timing_precision')=='word' else 'cue'
+        cues=[dict(start=float(c['start']),end=float(c['end']),text=c['text'],
+                   **({'words':c['words']} if precision=='word' and c.get('words') else {})) for c in doc.get('cues') or []]
+        kind=(doc.get('transcript') or {}).get('kind')
+        found={'from':f'{run_folder.name} ({KIND_NAMES.get(kind,"subtitles")})','run':str(share),'cues':cues,
+               'precision':precision,'duration':float(doc.get('duration_seconds') or 0)}
+    else:
+        saved=saved_captions(record,source['file'])
+        if saved:
+            cues,precision=caption_tracks.read_track(saved['file'])
+            duration=float((record or {}).get('duration') or 0) or max(c['end'] for c in cues)
+            section=source.get('section')
+            in_point=float(section['start']) if section and saved.get('basis')=='source' else 0
+            cues=caption_tracks.clip(cues,in_point,in_point+duration)
+            found={'from':'the subtitles saved with this download','run':None,'cues':cues,'precision':precision,
+                   'duration':duration}
+    if not found or not found['cues']:
+        return {'available':False,'words':words}
+    duration=found['duration'] or max(c['end'] for c in found['cues'])
+    planned=caption_groups.plan(found['cues'],found['precision'],words,lead,duration)
+    return {'available':True,'words':words,'from':found['from'],'run':found['run'],'precision':found['precision'],
+            'split':planned['split'],'over_limit':planned['over_limit'],'count':len(planned['captions']),
+            'captions':[{'start':round(c['start'],2),'end':round(c['end'],2),'text':c['text']}
+                        for c in planned['captions'][:PREVIEW_CAPTIONS]]}
+
+def rebuild_job(job,req):
+    """New captions from a finished run's saved timings, at a new word limit or lead. No transcribing."""
+    share=checked_share(req.get('file'))
+    lead=checked_lead(req.get('lead',0)); words=words_for(req)
+    progress.phase(job,0,99,'Making captions from the saved timings',expected=2)
+    run(job,[sys.executable,str(SCRIPTS/'prepare_lyrics.py'),'--rebuild',str(share),'--words',str(words),
+             '--lead',f'{lead:g}'],dict(os.environ,PYTHONDONTWRITEBYTECODE='1'))
+    if not job.get('result'): raise RuntimeError('Captions finished without a result. Check Details.')
+    job.update(stage='Complete',percent=100)
+
 def checked_lead(value):
     try: lead=float(value)
     except (TypeError,ValueError): raise ValueError('Show early by must be a number of seconds.') from None
@@ -1034,7 +1116,7 @@ def worker(job,fn,req):
         if job.get('folder'):
             (Path(job['folder'])/'source.info.json').unlink(missing_ok=True)
 
-JOB_KINDS={'metadata':'inspect','download':'download','download_batch':'download-batch','engine_job':'engine','lyrics_job':'lyrics','captions_job':'lyrics','lyrics_setup_job':'lyrics-setup','update_job':'update'}
+JOB_KINDS={'metadata':'inspect','download':'download','download_batch':'download-batch','engine_job':'engine','lyrics_job':'lyrics','captions_job':'lyrics','rebuild_job':'lyrics','lyrics_setup_job':'lyrics-setup','update_job':'update'}
 
 def active_job():
     """The running job, so a reloaded page can pick it up again instead of losing track of it."""
@@ -1111,12 +1193,12 @@ def lyrics_job(job,req):
     """Transcribe on this Mac with Original Whisper."""
     source=describe_source(req.get('source')); record=record_for(source['file'])
     lyrics.prepare(job,dict(req,source=source['file'],machine=platform.machine()),run,lyrics_paths(),
-                   run_folder_args(source,record))
+                   run_folder_args(source,record)+['--words',str(words_for(req))])
 
 def captions_job(job,req):
     """Captions from subtitles YouTube already has: no speech model needed, so no setup either."""
     source=describe_source(req.get('source')); record=record_for(source['file'])
-    lead=checked_lead(req.get('lead',0))
+    lead=checked_lead(req.get('lead',0)); words=words_for(req)
     choice=str(req.get('track') or '')
     staging=STORAGE/'staging'/uuid.uuid4().hex
     staging.mkdir(parents=True,mode=0o700)
@@ -1133,7 +1215,7 @@ def captions_job(job,req):
             info={'kind':'youtube-uploaded' if kind=='Uploaded' else 'youtube-auto','language':code,'basis':'source'}
         if isinstance(req.get('track_name'),str): info['name']=req['track_name'][:80]
         args=[sys.executable,str(SCRIPTS/'prepare_lyrics.py'),source['file'],'--lead',f'{lead:g}',
-              '--track',str(track),'--track-info',json.dumps(info),*run_folder_args(source,record)]
+              '--track',str(track),'--track-info',json.dumps(info),'--words',str(words),*run_folder_args(source,record)]
         env=dict(os.environ,VF_LYRICS_BIN=str(FFMPEG.parent),PYTHONDONTWRITEBYTECODE='1')
         progress.phase(job,3,99,'Writing captions',expected=3)
         run(job,args,env)
@@ -1258,6 +1340,8 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/lyrics': result=start_job(lyrics_job,req)
             elif self.path=='/lyrics/captions': result=start_job(captions_job,req)
             elif self.path=='/lyrics/source': result=describe_source(req.get('file'))
+            elif self.path=='/lyrics/preview': result=caption_preview(req)
+            elif self.path=='/lyrics/rebuild': result=start_job(rebuild_job,req)
             elif self.path=='/lyrics/tracks':
                 source=describe_source(req.get('file'))
                 if not source['youtube']: raise ValueError('This recording didn’t come from YouTube.')

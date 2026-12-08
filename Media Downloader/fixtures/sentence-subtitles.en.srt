@@ -1,0 +1,11 @@
+1
+00:00:01,000 --> 00:00:06,000
+Welcome everyone to our Sunday service, we are glad you came today
+
+2
+00:00:06,500 --> 00:00:08,000
+Let us pray.
+
+3
+00:00:08,000 --> 00:00:08,000
+Amen.

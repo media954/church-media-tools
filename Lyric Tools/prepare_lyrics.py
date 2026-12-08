@@ -16,6 +16,8 @@ import sys
 
 from lyric_paths import ffmpeg, output_root
 from caption_tracks import clip, read_track
+from caption_groups import (DEFAULT_WORDS, FUNCTION_WORDS, checked_words, cue_srt, group_transcript, grouped_srt,
+                            over_limit, phrase_text, split_words, stamp, sustained_word, word_count, word_token)
 import transcript_export
 
 ROOT = Path(__file__).resolve().parent
@@ -28,144 +30,6 @@ def stage(text, lo, hi, expected=0):
     seconds when it can't report its own progress; 0 means it prints VFFRACTION lines.
     """
     print(f'VFPHASE {lo} {hi} {expected} {text}', flush=True)
-
-
-def stamp(ms):
-    hours, ms = divmod(ms, 3600000)
-    minutes, ms = divmod(ms, 60000)
-    seconds, ms = divmod(ms, 1000)
-    return f'{hours:02}:{minutes:02}:{seconds:02},{ms:03}'
-
-
-def phrase_text(words):
-    return re.sub(r'\s+([,.;:!?])', r'\1', ' '.join(w['word'].strip() for w in words)).strip()
-
-
-# Function words should normally travel with the phrase they introduce.
-FUNCTION_WORDS = set("a an the of to and but for with my your his our their so if i you he she we they those these who that in on at from by".split())
-
-def word_token(word):
-    return word['word'].strip().lower().strip(".,!?;:\"'")
-
-
-def sustained_word(words, i):
-    """A conservative timing hint, not a claim of musical emphasis."""
-    w = words[i]
-    before = w['start'] - words[i-1]['end'] if i else float('inf')
-    after = words[i+1]['start'] - w['end'] if i+1 < len(words) else float('inf')
-    return w['end'] - w['start'] >= 1.2 and before >= .65 and after >= .35
-
-
-def split_words(words):
-    """Short phrases, with up to seven words when that avoids a dangling fragment."""
-    n = len(words)
-    costs, nexts = [float('inf')] * (n + 1), [n] * (n + 1)
-    costs[n] = 0
-    for i in range(n - 1, -1, -1):
-        for j in range(i + 1, min(i + 7, n) + 1):
-            chunk = words[i:j]
-            # Keep sentences and substantial pauses; brief pauses after linking
-            # words ("so ... I") aren't reliable phrase boundaries in singing.
-            blocked = False
-            for k in range(i, j-1):
-                gap = words[k+1]['start']-words[k]['end']
-                sentence = re.search(r'[.!?;]$', words[k]['word'].strip())
-                if sentence or gap >= 2 or (gap >= .55 and word_token(words[k]) not in FUNCTION_WORDS):
-                    blocked = True; break
-            if blocked:
-                continue
-            count = len(phrase_text(chunk).split())
-            if count > 7 and j > i + 1:
-                break
-            cost = 2 + abs(count - 4) * .8 + max(0, count-5)*1.1
-            if i > 0 and word_token(chunk[0]) == 'of':
-                cost += 5
-            ending = chunk[-1]['word'].strip()
-            isolated_hold = j == i+1 and sustained_word(words, i)
-            if j < n and word_token(chunk[-1]) in FUNCTION_WORDS and not isolated_hold:
-                cost += 7
-            if count <= 2 and all(word_token(w) in FUNCTION_WORDS for w in chunk) and not isolated_hold:
-                cost += 12
-            # Avoid short flashing fragments; a sustained isolated word is different.
-            display_span = (words[j]['start'] if j < n else chunk[-1]['end']) - chunk[0]['start']
-            if display_span < .8:
-                cost += 5
-            if j == i+1 and sustained_word(words, i):
-                cost -= 6
-            if re.search(r'[,.;:!?]$', ending):
-                cost -= 2
-            if cost + costs[j] < costs[i]:
-                costs[i], nexts[i] = cost + costs[j], j
-    chunks = []
-    i = 0
-    while i < n:
-        j = nexts[i]
-        chunks.append(words[i:j]); i = j
-    return chunks
-
-
-def group_transcript(data, lead, duration):
-    if not math.isfinite(lead) or not 0 <= lead <= 5:
-        raise ValueError('Reading lead must be between 0 and 5 seconds.')
-    if not math.isfinite(duration) or duration <= 0:
-        raise ValueError('Recording duration must be positive.')
-    cues = []
-    previous = -1
-    for segment in data.get('segments', []):
-        words = [dict(w) for w in segment.get('words', []) if w.get('word', '').strip()]
-        if not words and segment.get('text', '').strip():
-            raise ValueError('This transcript has no word timestamps. Run the installed transcription tool again.')
-        for word in words:
-            start, end = float(word['start']), float(word['end'])
-            if not all(math.isfinite(t) for t in (start, end)) or start < 0 or end < start or start < previous:
-                raise ValueError('Invalid or out-of-order word timestamps; no timing guesses were made.')
-            word['start'], word['end'] = start, end
-            previous = start
-        # Keep original segment boundaries; never join separate segments by default.
-        sizes = segment.get('group_word_counts')
-        if sizes is not None:
-            if any(not isinstance(n, int) or n <= 0 for n in sizes) or sum(sizes) != len(words):
-                raise ValueError('Saved phrase groups do not match transcript words.')
-            chunks, cursor = [], 0
-            for size in sizes:
-                chunks.append(words[cursor:cursor+size]); cursor += size
-        else:
-            chunks = split_words(words)
-        for chunk in chunks:
-            start_ms = max(0, round((chunk[0]['start'] - lead) * 1000))
-            cue = {'start_ms': start_ms, 'text': phrase_text(chunk), 'words': chunk,
-                   'sung_start': chunk[0]['start'], 'sung_end': chunk[-1]['end'], 'flags': []}
-            cue['flags'].extend(dict.fromkeys(w['timing_note'] for w in chunk if w.get('timing_note')))
-            if len(phrase_text(chunk).split()) > 5:
-                cue['flags'].append('Longer phrase kept together: check text fits the screen.')
-            if any(w['end'] - w['start'] < .04 for w in chunk):
-                cue['flags'].append('Very short word duration: check timing.')
-            if any(w['end'] <= w['start'] for w in chunk):
-                cue['flags'].append('Zero-duration word timestamp: check timing.')
-            if any(w.get('probability', 1) < .5 for w in chunk):
-                cue['flags'].append('Low transcription confidence: check wording.')
-            # Clamping early starts at zero can put several cues at the same time.
-            # Merge instead of dropping words or inventing onset timings.
-            if cues and start_ms <= cues[-1]['start_ms']:
-                prior = cues[-1]
-                prior['words'].extend(chunk)
-                prior['text'] = phrase_text(prior['words'])
-                prior['sung_end'] = cue['sung_end']
-                prior['flags'].extend(cue['flags'] + ['Merged coincident starts: review phrase length.'])
-            else:
-                cues.append(cue)
-    if not cues:
-        raise ValueError('No timed words found.')
-    duration_ms = round(duration * 1000)
-    if cues[-1]['start_ms'] >= duration_ms:
-        raise ValueError('Last lyric starts beyond the recording duration.')
-    for i, cue in enumerate(cues):
-        cue['end_ms'] = cues[i + 1]['start_ms'] if i + 1 < len(cues) else duration_ms
-        if cue['end_ms'] - cue['start_ms'] < 500:
-            cue['flags'].append('Very short screen: review readability.')
-        if cue['end_ms'] / 1000 - cue['sung_end'] > 5:
-            cue['flags'].append('Long hold through silence/instrumental; retained to avoid gaps.')
-    return cues
 
 
 def write_outputs(output, data, lead, duration):
@@ -195,27 +59,6 @@ def write_outputs(output, data, lead, duration):
     return len(cues)
 
 
-def grouped_srt(cues, mark=False):
-    return '\n\n'.join(f"{i}\n{stamp(c['start_ms'])} --> {stamp(c['end_ms'])}\n"
-                       + ('★ ' if mark and c['flags'] else '') + c['text']
-                       for i, c in enumerate(cues, 1)) + '\n'
-
-
-def cue_srt(cues, lead):
-    """Captions from cue-timed subtitles: each shown `lead` seconds early, never overlapping the next."""
-    rows = []
-    for cue in cues:
-        start = max(0.0, cue['start'] - lead)
-        if rows and start < rows[-1][0] + .001:
-            start = rows[-1][0] + .001
-        if rows:
-            rows[-1][1] = min(rows[-1][1], start)
-        rows.append([start, cue['end'], cue['text']])
-    rows = [r for r in rows if r[1] > r[0]]
-    return '\n'.join(f'{i}\n{stamp(round(a * 1000))} --> {stamp(round(b * 1000))}\n{text}\n'
-                     for i, (a, b, text) in enumerate(rows, 1)), len(rows)
-
-
 def whisper_cues(data):
     """Whisper's own segments, as readable cues with their measured word times."""
     cues = []
@@ -232,19 +75,22 @@ def whisper_cues(data):
     return cues
 
 
-def write_run(work, *, title, duration, lead, cues, precision, transcript, language, origin, grouping=None):
-    """Write a finished run into its (still hidden) folder. Returns (share, srt, screens).
+def write_run(work, *, title, duration, lead, cues, precision, transcript, language, origin, grouping=None,
+              words=DEFAULT_WORDS):
+    """Write a finished run into its (still hidden) folder. Returns (share, srt, screens, over).
 
-    cues are saved-recording times. grouping is word-timestamp data for phrase captions; without
-    it (cue-only subtitles) the Captions SRT follows the subtitle cues themselves."""
+    cues are saved-recording times. grouping is word-timestamp data for phrase captions, regrouped
+    to at most `words` words each; without it (cue-only subtitles) the Captions SRT follows the
+    subtitle cues themselves, and `over` counts the ones with more words than that."""
     review = work / transcript_export.REVIEW
     review.mkdir(exist_ok=True)
     share_name, srt_name = transcript_export.file_names(title)
-    document = transcript_export.share_document(title, cues, precision, transcript, duration, origin, lead, language)
+    document = transcript_export.share_document(title, cues, precision, transcript, duration, origin, lead, language,
+                                                words=words)
     transcript_export.write_share(work / share_name, document)
-    notes = []
+    notes, over = [], 0
     if grouping is not None:
-        grouped = group_transcript(grouping, lead, duration)
+        grouped = group_transcript(grouping, lead, duration, words)
         (work / srt_name).write_text(grouped_srt(grouped), encoding='utf-8')
         (review / 'REVIEW ONLY - Flagged Captions.srt').write_text(grouped_srt(grouped, True), encoding='utf-8')
         # Word-highlight input for After Effects (Import Word Highlight Captions.jsx reads cues[].words).
@@ -254,13 +100,18 @@ def write_run(work, *, title, duration, lead, cues, precision, transcript, langu
         }, indent=2, ensure_ascii=False), encoding='utf-8')
         screens = len(grouped)
         notes = [f'Cue {i}: {c["text"]}\n  ' + ' '.join(c['flags']) for i, c in enumerate(grouped, 1) if c['flags']]
-        layout = ('Short phrases with no gaps: each caption stays until the next begins. '
+        layout = (f'Phrases of at most {words} word{"s" if words != 1 else ""}, with no gaps: each caption stays until the next begins. '
                   'The SRT shows each one {lead:g} s early for reading; the transcript keeps the spoken times.')
     else:
         text, screens = cue_srt(cues, lead)
         (work / srt_name).write_text(text, encoding='utf-8')
+        over = over_limit(cues, words)
         layout = ('One caption per subtitle cue, as the source timed them, shown {lead:g} s early for reading. '
                   'This source has no word times, so there is no word-highlight file.')
+        if over:
+            layout += (f' {over} of these captions have more than {words} words. The source only timed whole '
+                       'sentences, so they could not be split exactly. To split them, make captions again with '
+                       'Transcribe on this Mac (Generate word timings for this excerpt).')
     (work / transcript_export.REVIEW / 'START HERE.txt').write_text(
         f'{title}\n\n'
         f'{share_name}\n  The transcript to share for finding short clips. It needs no audio and no explanation:\n'
@@ -271,7 +122,7 @@ def write_run(work, *, title, duration, lead, cues, precision, transcript, langu
         'Review the wording before publishing. Automatic captions and transcription can mishear names and scripture.\n\n'
         'REVIEW NOTES\n' + ('\n\n'.join(notes) if notes else 'No automatic flags. Review is still needed.') + '\n',
         encoding='utf-8')
-    return work / share_name, work / srt_name, screens
+    return work / share_name, work / srt_name, screens, over
 
 
 def track_label(kind):
@@ -301,6 +152,93 @@ def stop(*_):
     raise KeyboardInterrupt
 
 
+def finish_run(work, captions_dir, args, *, title, duration, cues, precision, transcript, language, origin,
+               grouping, manifest):
+    """Write the files, the local manifest and publish the run. Returns (run, share, srt, screens, over)."""
+    stage('Writing captions', 94, 99.9, 2)
+    share, srt, screens, over = write_run(work, title=title, duration=duration, lead=args.lead, cues=cues,
+                                          precision=precision, transcript=transcript, language=language,
+                                          origin=origin, grouping=grouping, words=args.words)
+    # The local manifest keeps this Mac's paths; the shared transcript never does.
+    (work / transcript_export.REVIEW / 'run.json').write_text(json.dumps(dict(manifest, **{
+        'title': title, 'origin': origin, 'lead_seconds': args.lead, 'words_per_caption': args.words,
+        'duration_seconds': duration, 'timing_precision': precision, 'transcript': transcript,
+        'created': datetime.now().isoformat(timespec='seconds'), 'grouping_version': 4,
+        'files': {'share': share.name, 'srt': srt.name}}), indent=2, ensure_ascii=False), encoding='utf-8')
+    run = transcript_export.publish_run(work, captions_dir)
+    return run, run / share.name, run / srt.name, screens, over
+
+
+def report(run, captions_dir, share, srt, screens, over, precision, transcript, words):
+    print(f'Finished: {screens} captions.\n{share}\n{srt}', flush=True)
+    print('VFRESULT ' + json.dumps({
+        'folder': str(run), 'recording_folder': str(captions_dir.parent), 'review_folder': str(run / transcript_export.REVIEW),
+        'files': {'share': str(share), 'srt': str(srt)}, 'srt': str(srt), 'screens': screens,
+        'precision': precision, 'transcript': transcript['kind'], 'words': words, 'over_limit': over},
+        ensure_ascii=False), flush=True)
+
+
+def read_share(path):
+    """A finished run's SEND FOR SHORTS transcript, checked, as the pieces a run is made from."""
+    try:
+        doc = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        raise ValueError('Couldn’t read the earlier transcript. It may have been moved or changed.') from None
+    if not isinstance(doc, dict) or doc.get('schema') != transcript_export.SCHEMA or not isinstance(doc.get('cues'), list):
+        raise ValueError('That file isn’t a Media Tools transcript (SEND FOR SHORTS).')
+    if doc.get('schema_version', 0) > transcript_export.SCHEMA_VERSION:
+        raise ValueError('That transcript was made by a newer version of Media Tools. Update the app first.')
+    precision = 'word' if doc.get('timing_precision') == 'word' else 'cue'
+    cues = []
+    for row in doc['cues']:
+        cue = {'start': float(row['start']), 'end': float(row['end']), 'text': str(row['text'])}
+        if precision == 'word' and row.get('words'):
+            cue['words'] = [{'word': str(w['word']), 'start': float(w['start']), 'end': float(w['end'])} for w in row['words']]
+        cues.append(cue)
+    if not cues:
+        raise ValueError('The earlier transcript has no captions in it.')
+    source, time_origin = doc.get('source') or {}, doc.get('time_origin') or {}
+    origin = {'url': source.get('url'), 'video_id': source.get('video_id'), 'site': source.get('site'),
+              'source_title': source.get('title')}
+    if 'source_in_point_seconds' in time_origin:
+        origin['source_in_point'] = float(time_origin['source_in_point_seconds'])
+        origin['in_point_exact'] = 'note' not in time_origin
+    origin = {k: v for k, v in origin.items() if v not in (None, '')}
+    duration = float(doc.get('duration_seconds') or 0) or max(c['end'] for c in cues)
+    return doc, {'cues': cues, 'precision': precision, 'transcript': doc.get('transcript') or {'kind': 'unknown'},
+                 'language': doc.get('language'), 'origin': origin, 'duration': duration}
+
+
+def rebuild(args):
+    """New captions from an earlier run's transcript: no audio, no model, no transcribing.
+
+    The spoken times are reused exactly; only the phrase breaks and the reading lead change.
+    The earlier run is left as it is, and the new one gets the next Run number."""
+    doc, parts = read_share(args.rebuild)
+    earlier = args.rebuild.resolve().parent
+    captions_dir = args.captions_dir or earlier.parent
+    title = args.title or doc.get('title') or earlier.parent.parent.name
+    signal.signal(signal.SIGTERM, stop)
+    stage('Reading the earlier transcript', 2, 50, 1)
+    work = transcript_export.start_run(captions_dir)
+    try:
+        review = work / transcript_export.REVIEW
+        review.mkdir()
+        shutil.copy2(args.rebuild, review / f'Transcript from {earlier.name}.json')
+        cues, precision = parts['cues'], parts['precision']
+        grouping = None
+        if precision == 'word':
+            grouping = {'segments': [{'text': c['text'], 'words': c['words']} for c in cues if c.get('words')]}
+        run, share, srt, screens, over = finish_run(
+            work, captions_dir, args, title=title, duration=parts['duration'], cues=cues, precision=precision,
+            transcript=parts['transcript'], language=parts['language'], origin=parts['origin'], grouping=grouping,
+            manifest={'rebuilt_from': str(earlier)})
+    except BaseException:
+        transcript_export.discard_run(work)
+        raise
+    report(run, captions_dir, share, srt, screens, over, precision, parts['transcript'], args.words)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source', nargs='?', type=Path)
@@ -315,7 +253,18 @@ def main():
     parser.add_argument('--captions-dir', type=Path, help='The recording\'s Captions folder; each run gets a Run NNN folder in it.')
     parser.add_argument('--title', help='Title used in the output file names.')
     parser.add_argument('--duration', type=float, help='Recording length in seconds (read from the file when left out).')
+    parser.add_argument('--words', default=str(DEFAULT_WORDS), help='Most words per caption, 1 to 12 (default 4).')
+    parser.add_argument('--rebuild', type=Path, help='Make new captions from a finished run\'s SEND FOR SHORTS file, '
+                                                     'without transcribing again. Earlier runs are left as they are.')
     args = parser.parse_args()
+    try:
+        args.words = checked_words(args.words)
+    except ValueError as error:
+        parser.error(str(error))
+    if args.rebuild:
+        if not math.isfinite(args.lead) or not 0 <= args.lead <= 5:
+            parser.error('Reading lead must be between 0 and 5 seconds.')
+        return rebuild(args)
     if args.gui:
         args.source = Path(dialog('POSIX path of (choose file with prompt "Choose the recording (MP3, WAV, M4A or MP4)")'))
         answer = dialog('text returned of (display dialog "How many seconds BEFORE the words should each caption appear?\n0.5 is the TOTAL reading lead; 0 means no lead.\nEach phrase will stay until the next begins." default answer "0.5" buttons {"Cancel", "Prepare Captions"} default button "Prepare Captions" with title "Prepare Captions")')
@@ -376,27 +325,15 @@ def main():
             cues, precision = whisper_cues(grouping), 'word'
             transcript = {'kind': 'whisper', 'provider': 'Whisper large-v3 on this Mac'}
             language = grouping.get('language')
-        stage('Writing captions', 94, 99.9, 2)
-        share, srt, screens = write_run(work, title=title, duration=duration, lead=args.lead, cues=cues,
-                                        precision=precision, transcript=transcript, language=language,
-                                        origin=origin, grouping=grouping)
-        # The local manifest keeps this Mac's paths; the shared transcript never does.
-        (review / 'run.json').write_text(json.dumps({
-            'source': str(args.source.resolve()), 'title': title, 'origin': origin, 'track': info if args.track else None,
-            'reused_transcript': str(args.transcript) if args.transcript else None, 'lead_seconds': args.lead,
-            'duration_seconds': duration, 'timing_precision': precision, 'transcript': transcript,
-            'created': datetime.now().isoformat(timespec='seconds'), 'grouping_version': 3,
-            'files': {'share': share.name, 'srt': srt.name}}, indent=2, ensure_ascii=False), encoding='utf-8')
-        run = transcript_export.publish_run(work, captions_dir)
+        run, share, srt, screens, over = finish_run(
+            work, captions_dir, args, title=title, duration=duration, cues=cues, precision=precision,
+            transcript=transcript, language=language, origin=origin, grouping=grouping,
+            manifest={'source': str(args.source.resolve()), 'track': info if args.track else None,
+                      'reused_transcript': str(args.transcript) if args.transcript else None})
     except BaseException:
         transcript_export.discard_run(work)
         raise
-    share, srt = run / share.name, run / srt.name
-    print(f'Finished: {screens} captions.\n{share}\n{srt}', flush=True)
-    print('VFRESULT ' + json.dumps({
-        'folder': str(run), 'recording_folder': str(captions_dir.parent), 'review_folder': str(run / transcript_export.REVIEW),
-        'files': {'share': str(share), 'srt': str(srt)}, 'srt': str(srt), 'screens': screens,
-        'precision': precision, 'transcript': transcript['kind']}, ensure_ascii=False), flush=True)
+    report(run, captions_dir, share, srt, screens, over, precision, transcript, args.words)
     if args.gui:
         subprocess.run(['/usr/bin/open', '-R', str(share)], check=True)
         dialog('on run argv\ndisplay dialog ("Ready. Send the SEND FOR SHORTS file to whoever picks the clips, and import the Captions SRT into your editor.\n\n" & item 1 of argv) buttons {"OK"} default button "OK" with title "Prepare Captions"\nend run', run)

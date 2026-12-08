@@ -2,6 +2,38 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.9.0: Words per caption, rebuilding captions and Premiere caption styles
+
+From [issue #3](https://github.com/media954/church-media-tools/issues/3).
+
+- **Words per caption** (Captions › Transcript and timing). Choose 1 to 12; 4 is the default and 1 shows one word at a time. It is a ceiling for the whole caption, however Premiere wraps it. Within it, captions end at a pause or punctuation where they can. No word is dropped, moved or respelled, and repeats stay. The setting is remembered.
+- **Preview.** Below the setting, the first captions show as the SRT will have them, with their times. They come from the recording's newest caption run, or else from the subtitles saved with the download, and update as you change the limit or **Show early by**.
+- **Rebuild SRT from Run NNN.** When a recording already has captions, this makes a new run at the new limit from the saved timings. It takes seconds: no transcribing, no audio. Earlier runs and the original transcript stay as they are. An excerpt keeps its times in the original video, and **Show early by** is applied once.
+- **Subtitles timed by whole sentences** (most uploaded YouTube subtitles) can't be split exactly. They are kept as YouTube timed them, the preview marks the ones over the limit, and **Generate word timings for this excerpt** switches to transcribing on this Mac. A caption with no length no longer becomes an invalid cue: its words join the caption before.
+- **The look is set in Premiere.** **Set the caption look in Premiere (first time)** on the Captions page, and [docs/premiere-caption-styles.md](docs/premiere-caption-styles.md), walk through styling the caption track (a start: Arial Bold, white, black box, centred) and saving it as a **Track Style** in Local styles, then applying it to each new SRT. **Premiere style** stores the name you used (such as *VF Box*) as a reminder, and the finished screen says which style to apply. Media Tools doesn't set fonts or colours, because nothing in an SRT carries them.
+- The transcript for shorts and **START HERE.txt** record the words-per-caption limit.
+
+### What was checked, and where
+
+Checked on Windows:
+
+- `Media Downloader/test_caption_limits.py` (19 tests), using a word-timed sermon transcript and sentence-timed subtitles in `Media Downloader/fixtures/`:
+  - limits of 1, 2, 4 and 8, keeping every word in order;
+  - punctuation and pauses, a repeated "Amen.", and a zero-length word;
+  - cue-only subtitles;
+  - a trimmed source at 30:00, rebuilt with the lead applied once;
+  - rebuilding with a new limit while the earlier run stays unchanged;
+  - the remembered setting, the preview, and rejected rebuild paths.
+- The existing caption, grouping and downloader tests.
+- The Captions page in the Windows preview: the limit and preview, the over-limit note and the word timings button, a run, the style reminder on the finished screen, and a rebuild into Run 002.
+
+Still to check:
+
+- In Premiere (not installed here): import a four-word SRT, save *VF Box* to Local styles, apply it to a second sequence, then save and apply a second style with the background off. The steps follow Adobe's January 2026 guide.
+- On a Mac: a Whisper run with a word limit, and the bundle build.
+
+Next, separately: a prototype of the gold spoken-word highlight from the After Effects workflow, in Premiere.
+
 ## 1.8.1: Version numbers
 
 - **Versions are numbered.** Settings shows "Version 1.8.1" instead of a commit code, and the update check names the newest version the same way ("You have Version 1.8.0"). An app built before numbering existed still shows its build code until it updates.

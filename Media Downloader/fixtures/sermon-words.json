@@ -1,0 +1,232 @@
+{
+ "language": "en",
+ "text": "",
+ "segments": [
+  {
+   "start": 0.4,
+   "end": 5.08,
+   "text": " Good morning, church. We are so glad you are here with us today.",
+   "words": [
+    {
+     "word": " Good",
+     "start": 0.4,
+     "end": 0.64,
+     "probability": 0.95
+    },
+    {
+     "word": " morning,",
+     "start": 0.72,
+     "end": 0.96,
+     "probability": 0.95
+    },
+    {
+     "word": " church.",
+     "start": 1.04,
+     "end": 1.28,
+     "probability": 0.95
+    },
+    {
+     "word": " We",
+     "start": 1.96,
+     "end": 2.2,
+     "probability": 0.95
+    },
+    {
+     "word": " are",
+     "start": 2.28,
+     "end": 2.52,
+     "probability": 0.95
+    },
+    {
+     "word": " so",
+     "start": 2.6,
+     "end": 2.84,
+     "probability": 0.95
+    },
+    {
+     "word": " glad",
+     "start": 2.92,
+     "end": 3.16,
+     "probability": 0.95
+    },
+    {
+     "word": " you",
+     "start": 3.24,
+     "end": 3.48,
+     "probability": 0.95
+    },
+    {
+     "word": " are",
+     "start": 3.56,
+     "end": 3.8,
+     "probability": 0.95
+    },
+    {
+     "word": " here",
+     "start": 3.88,
+     "end": 4.12,
+     "probability": 0.95
+    },
+    {
+     "word": " with",
+     "start": 4.2,
+     "end": 4.44,
+     "probability": 0.95
+    },
+    {
+     "word": " us",
+     "start": 4.52,
+     "end": 4.76,
+     "probability": 0.95
+    },
+    {
+     "word": " today.",
+     "start": 4.84,
+     "end": 5.08,
+     "probability": 0.95
+    }
+   ]
+  },
+  {
+   "start": 6.0,
+   "end": 10.9,
+   "text": " Let us open our Bibles together to Psalm 23 and read it out loud",
+   "words": [
+    {
+     "word": " Let",
+     "start": 6.0,
+     "end": 6.24,
+     "probability": 0.95
+    },
+    {
+     "word": " us",
+     "start": 6.32,
+     "end": 6.56,
+     "probability": 0.95
+    },
+    {
+     "word": " open",
+     "start": 6.64,
+     "end": 6.88,
+     "probability": 0.95
+    },
+    {
+     "word": " our",
+     "start": 6.96,
+     "end": 7.2,
+     "probability": 0.95
+    },
+    {
+     "word": " Bibles",
+     "start": 7.28,
+     "end": 7.52,
+     "probability": 0.95
+    },
+    {
+     "word": " together",
+     "start": 8.1,
+     "end": 8.34,
+     "probability": 0.95
+    },
+    {
+     "word": " to",
+     "start": 8.42,
+     "end": 8.66,
+     "probability": 0.95
+    },
+    {
+     "word": " Psalm",
+     "start": 8.74,
+     "end": 8.98,
+     "probability": 0.95
+    },
+    {
+     "word": " 23",
+     "start": 9.06,
+     "end": 9.3,
+     "probability": 0.95
+    },
+    {
+     "word": " and",
+     "start": 9.38,
+     "end": 9.62,
+     "probability": 0.95
+    },
+    {
+     "word": " read",
+     "start": 9.7,
+     "end": 9.94,
+     "probability": 0.95
+    },
+    {
+     "word": " it",
+     "start": 10.02,
+     "end": 10.26,
+     "probability": 0.95
+    },
+    {
+     "word": " out",
+     "start": 10.34,
+     "end": 10.58,
+     "probability": 0.95
+    },
+    {
+     "word": " loud",
+     "start": 10.66,
+     "end": 10.9,
+     "probability": 0.95
+    }
+   ]
+  },
+  {
+   "start": 11.5,
+   "end": 12.34,
+   "text": " Amen. Amen.",
+   "words": [
+    {
+     "word": " Amen.",
+     "start": 11.5,
+     "end": 11.74,
+     "probability": 0.95
+    },
+    {
+     "word": " Amen.",
+     "start": 12.1,
+     "end": 12.34,
+     "probability": 0.95
+    }
+   ]
+  },
+  {
+   "start": 13.0,
+   "end": 13.9,
+   "text": " Yes Lord, thank you.",
+   "words": [
+    {
+     "word": " Yes",
+     "start": 13.0,
+     "end": 13.0,
+     "probability": 0.9
+    },
+    {
+     "word": " Lord,",
+     "start": 13.0,
+     "end": 13.4,
+     "probability": 0.9
+    },
+    {
+     "word": " thank",
+     "start": 13.5,
+     "end": 13.7,
+     "probability": 0.9
+    },
+    {
+     "word": " you.",
+     "start": 13.7,
+     "end": 13.9,
+     "probability": 0.9
+    }
+   ]
+  }
+ ]
+}
