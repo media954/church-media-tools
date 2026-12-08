@@ -52,8 +52,27 @@ class AccentTests(unittest.TestCase):
             with mock.patch.object(server, 'PREFERENCES', pathlib.Path(folder) / 'preferences.json'):
                 self.assertEqual(server.save_preferences({'accent': 'mint'})['accent'], 'mint')
                 self.assertEqual(server.preferences()['accent'], 'mint')
+                for colour in ('sky', 'coral'):
+                    self.assertEqual(server.save_preferences({'accent': colour})['accent'], colour)
+                    self.assertEqual(server.preferences()['accent'], colour)
                 with self.assertRaises(ValueError):
                     server.save_preferences({'accent': 'red'})
+
+    def test_every_swatch_is_an_allowed_accent_with_colours(self):
+        import pathlib
+        here = pathlib.Path(server.__file__).parent
+        page = (here / 'index.html').read_text(encoding='utf-8')
+        css = (here / 'assets' / 'interface.css').read_text(encoding='utf-8')
+        import re
+        swatches = re.findall(r'data-swatch="(\w+)"', page)
+        self.assertEqual(sorted(swatches), sorted(server.ACCENTS))
+        for name in swatches:
+            self.assertIn(f'.swatch[data-swatch={name}]', css)
+            if name != 'blue':
+                self.assertIn(f':root[data-accent={name}]', css)
+        # Accent colour comes first in Appearance.
+        appearance = page[page.index('appearance-card'):]
+        self.assertLess(appearance.index('accentLabel'), appearance.index('for="warmth"'))
 
     def test_lightness_is_checked_remembered_and_separate(self):
         import tempfile

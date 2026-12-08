@@ -212,6 +212,83 @@ const MOCK = String.raw`
     if (name === 'uxp') return uxp;
     throw new Error('no module ' + name);
   };
+  if (!T.cep) return;
+
+  /* The CEP panel (cep: true): window.__adobe_cep__ runs the real host.jsx against a pretend ExtendScript
+     Premiere (app, qe, Time) with the same tracks and locks. colourControl gives the template a Fill Color
+     control; noMgt makes getMGTComponent return nothing. */
+  T.scripts = []; T.colourSet = null; T.cepOpened = [];
+  function coll(list, count) { const o = {}; o[count] = list.length; list.forEach((x, i) => { o[i] = x; }); return o; }
+  function esItem(list, startTicks) {
+    let endTicks = startTicks + TPF * 30, name = '';
+    let value = '{"textEditValue":"Template text","fontEditValue":["Coolvetica"],"fontTextRunLength":[13],"other":"$1"}';
+    const params = [{displayName: 'TextLayer', getValue: () => value, setValue: v => { value = T.garbleText ? value : v; }}];
+    if (T.colourControl) params.push({displayName: 'Fill Color', getValue: () => 0, setColorValue: (a, r, g, b) => { T.colourSet = [a, r, g, b]; }});
+    const props = coll(params, 'numItems');
+    props.getParamForDisplayName = n => params.find(p => p.displayName === n) || null;
+    const item = {
+      get name() { return name; }, set name(n) { name = n; },
+      get start() { return {ticks: String(startTicks)}; },
+      get end() { return {ticks: String(endTicks)}; }, set end(t) { endTicks = Number(t.ticks); },
+      components: coll([{displayName: 'Opacity'}, {displayName: 'Motion'}, {displayName: 'Graphic Parameters'}], 'numItems'),
+      getMGTComponent: () => T.noMgt ? null : {displayName: 'Graphic Parameters', properties: props},
+      remove() { list.splice(list.indexOf(item), 1); T.removed++; },
+      _value: () => JSON.parse(value),
+    };
+    return item;
+  }
+  function sequence() {
+    if (!T.sequence) return null;
+    const spec = T.sequence;
+    if (T._seqs[spec.name]) return (T._seq = T._seqs[spec.name]);
+    const plan = spec.tracks || [{clips: 1}];
+    const video = plan.map(() => []), locked = plan.map(t => !!t.locked);
+    plan.forEach((t, i) => { for (let c = 0; c < (t.clips || 0); c++) { const it = esItem(video[i], c * TPF * 100); it.name = 'clip.mp4'; video[i].push(it); } });
+    const track = (list, i) => ({get clips() { return coll(list, 'numItems'); }, isLocked: () => !!locked[i]});
+    const s = {
+      name: spec.name, sequenceID: spec.guid || 'guid-' + spec.name, timebase: String(TPF),
+      frameSizeHorizontal: 1080, frameSizeVertical: 1350, zeroPoint: {ticks: '0'}, end: {ticks: String(TPF * 1800)},
+      getPlayerPosition: () => ({ticks: String((spec.playhead || 0) * TPF)}),
+      get videoTracks() { return coll(video.map(track), 'numTracks'); },
+      get audioTracks() { return coll([track([], -1)], 'numTracks'); },
+      importMGT(path, ticks, v) {
+        T.inserts++;
+        T.templates = (T.templates || []).concat(path);
+        if (locked[v]) throw new Error('The track is locked.');
+        const it = esItem(video[v], Number(ticks));
+        video[v].push(it);
+        return it;
+      },
+      _video: video,
+      _addTrack() { if (!T.noNewTracks) { video.push([]); locked.push(false); } },
+    };
+    T._seq = s;
+    return (T._seqs[spec.name] = s);
+  }
+  const app = {get project() { return {name: 'Private Project Name', get activeSequence() { return sequence(); }}; },
+               version: '26.2.2', build: '', enableQE() {}};
+  const qe = {project: {getActiveSequence: () => ({addTracks: () => sequence()._addTrack()})}};
+  function Time() { this.ticks = '0'; }
+  // (No dollar sign anywhere in this mock's code: String.replace would read it as a pattern.)
+  const evaluate = new Function('app', 'qe', 'Time', window.parent.__hostJsx + '\nreturn function (src) { return eval(src); };')(app, qe, Time);
+  window.__adobe_cep__ = {
+    getSystemPath: () => 'file:///C:/Users/someone/AppData/Roaming/Adobe/CEP/extensions/com.mediatools.styledcaptions.cep',
+    evalScript(src, cb) {
+      T.scripts.push(src);
+      setTimeout(() => { let out; try { out = String(evaluate(src)); } catch (e) { out = 'EvalScript error.'; } cb(out); }, 1);
+    },
+  };
+  window.cep = {
+    fs: {
+      showOpenDialogEx() {
+        T.picker++;
+        T._next = T.queue.shift();
+        return {err: 0, data: T._next ? ['C:\\Users\\someone\\Captions\\' + T._next.name] : []};
+      },
+      readFile: () => ({err: 0, data: T._next.text}),
+    },
+    util: {openURLInDefaultBrowser: u => { T.cepOpened.push(u); }},
+  };
 })();`;
 
 // A fresh panel for each test: the real page, with the pretend host put in before its scripts.
@@ -613,7 +690,7 @@ test('Copy details: stage, counts, settings and steps, with no file, timeline or
   const t = P.T.clipboard;
   ok(t.startsWith(`Import Styled Captions ${P.w.MTCaptions.PLUGIN_VERSION} · Premiere Pro 27.0.0`), t.split('\n')[0]);
   ok(/Result: Failed at transaction on caption 2 of \d+ \(frames \d+–\d+\)\. Added and verified: 1\./.test(t), t);
-  ok(/Settings: Gold with black box, 4 words, word timing, start at timeline start/.test(t), 'settings');
+  ok(/Settings: Gold with black box, Style default text, 4 words, word timing, start at timeline start/.test(t), 'settings');
   ok(/Target: V2 \(new track\)/.test(t) && /Steps:\n  ok sequence/.test(t) && /FAIL transaction \(caption 2\)/.test(t), t);
   ok(!/Secret Service|Pastor Smith|Private Project|someone|AppData|plugins/.test(t), 'names and paths removed:\n' + t);
   ok(!/Grace|God|Jesus|church/i.test(t), 'no transcript text');
@@ -695,6 +772,114 @@ test('Insert test graphics on JSON text (older Premiere): quotes, backslash and 
   ok(!/FAILED/.test(P.text('checkReport')), P.text('checkReport'));
 });
 
+// ---- Text colour --------------------------------------------------------------------------------------
+
+test('Text colour: under Style, named, in the preview and its glow, remembered', async () => {
+  const P = await panel();
+  const sel = P.$('colour');
+  eq(Array.from(sel.options).map(o => [o.value, o.textContent]), [['style', 'Style default'], ['sky', 'Sky Blue'], ['coral', 'Soft Coral']]);
+  eq(sel.value, 'style', 'default');
+  ok(P.$('preset').compareDocumentPosition(sel) & 4, 'after Style');
+  ok(sel.compareDocumentPosition(P.$('sample')) & 4, 'before the sample');
+  eq(P.$('sampleText').style.color, 'rgb(232, 184, 74)', 'gold by default');
+  await P.select('colour', 'sky');
+  eq([P.$('sampleText').style.color, P.$('colourDot').style.backgroundColor], ['rgb(139, 212, 255)', 'rgb(139, 212, 255)'], 'sky');
+  ok(/Sky Blue/.test(sel.title), sel.title);
+  await P.select('preset', 'white');
+  ok(/139, 212, 255/.test(P.$('sampleText').style.textShadow), `glow in the text colour: ${P.$('sampleText').style.textShadow}`);
+  await P.select('colour', 'coral');
+  eq(P.$('sampleText').style.color, 'rgb(255, 156, 136)', 'coral');
+  const Q = await panel({keepSettings: true});
+  eq([Q.$('colour').value, Q.$('preset').value], ['coral', 'white'], 'remembered');
+});
+
+test('UXP plugin: a chosen colour is refused before anything is added, and says how to go on', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}});
+  await P.choose(ONE_CUE);
+  await P.select('colour', 'sky');
+  const said = await P.add();
+  ok(/needs the CEP panel/.test(said) && /Style default/.test(said), said);
+  eq(P.T.inserts, 0, 'nothing inserted');
+});
+
+// ---- The CEP panel (ExtendScript through host.jsx) -----------------------------------------------------
+
+test('CEP: one cue placed with importMGT, its text, frames and name set and read back; nothing else changed', async () => {
+  const P = await panel({cep: true, sequence: {name: 'Short 4x5'}});
+  await until(() => P.text('timeline') === 'Timeline · Short 4x5', 'the header');
+  await P.choose(ONE_CUE);
+  eq(await P.add(), 'Added 1 caption on V2.', 'result');
+  const [item] = P.T._seq._video[1];
+  const value = item._value();
+  eq(value.textEditValue, 'Grace and peace "to you" \\ $1 $&', 'text');
+  eq([value.fontTextRunLength, value.fontEditValue, value.other], [[value.textEditValue.length], ['Coolvetica'], '$1'], 'the rest');
+  ok(/^Caption 0001 \[mt[0-9a-f]{8}\]$/.test(item.name), item.name);
+  eq([Number(item.start.ticks) / TPF, Number(item.end.ticks) / TPF], [30, 90], 'frames');
+  eq(P.T._seq._video[0].length, 1, 'the video untouched');
+  ok(P.T.scripts.some(s => /^MT\.insert\(/.test(s)) && P.T.scripts.some(s => /^MT\.fill\(/.test(s)), 'through host.jsx');
+  eq(P.T.colourSet, null, 'style colour left alone');
+});
+
+test('CEP: many cues, interrupted and resumed, never doubled; a new track when V2 has clips', async () => {
+  const P = await panel({cep: true, sequence: {name: 'Short 4x5', tracks: [{clips: 1}, {clips: 1}]}});
+  await P.choose(file(SERMON));
+  const n = Number(P.text('import').match(/Add (\d+)/)[1]);
+  ok(/^Added \d+ captions on V3\.$/.test(await P.add()), 'on a new V3');
+  eq(P.T._seq._video[2].length, n, 'each once');
+  P.$('feedback').className = 'feedback is-hidden';
+  ok(/already on V3/.test(await P.add()), 'adding again adds nothing');
+  eq(P.T._seq._video[2].length, n, 'still each once');
+});
+
+test('CEP: a chosen colour goes through the template’s colour control and is part of the import identity', async () => {
+  const P = await panel({cep: true, colourControl: true, sequence: {name: 'Short 4x5'}});
+  await P.choose(ONE_CUE);
+  eq(await P.add(), 'Added 1 caption on V2.', 'style colour');
+  eq(P.T.colourSet, null, 'not touched');
+  await P.select('colour', 'coral');
+  P.$('feedback').className = 'feedback is-hidden';
+  eq(await P.add(), 'Added 1 caption on V3.', 'a different import: its own track');
+  eq(P.T.colourSet, [255, 255, 156, 136], 'Soft Coral');
+  ok(P.T._seq._video[1][0].name !== P.T._seq._video[2][0].name, 'different ids');
+  P.click('troubleToggle');
+  ok(/Soft Coral text/.test(P.text('lastReport')) && /ok colour \(Soft Coral through Fill Color\)/.test(P.text('lastReport')), P.text('lastReport'));
+});
+
+test('CEP: no colour control: the first caption is taken out and the editor is told plainly', async () => {
+  const P = await panel({cep: true, sequence: {name: 'Short 4x5'}});
+  await P.choose(ONE_CUE);
+  await P.select('colour', 'sky');
+  const said = await P.add();
+  ok(/no colour control/.test(said) && /Style default/.test(said) && /Nothing was added/.test(said), said);
+  eq(P.feedbackKind(), 'error');
+  eq((P.T._seq._video[1] || []).length, 0, 'nothing left');
+  eq(P.T.removed, 1, 'taken out');
+});
+
+test('CEP: Insert test graphics names the CEP route and shows the text value as stored', async () => {
+  const P = await panel({cep: true, sequence: {name: 'Spare'}});
+  await until(() => P.text('timeline') === 'Timeline · Spare', 'the header');
+  P.click('troubleToggle');
+  P.click('testInsert');
+  await until(() => !P.hidden('testConfirm'), 'confirm');
+  P.click('testGo');
+  await until(() => /Other clips moved: no ✓/.test(P.text('checkReport')), 'the report', 8000);
+  const shown = P.text('checkReport');
+  ok(!/FAILED/.test(shown), shown);
+  ok(/Premiere 26\.2\.2; plugin /.test(shown) && /CEP panel/.test(shown), shown);
+  ok(/Text value as the template stores it: \{"textEditValue"/.test(shown), shown);
+  ok(/Text colour: Style default/.test(shown), shown);
+});
+
+test('CEP: an update opens the CEP package in the browser', async () => {
+  const P = await panel({cep: true, sequence: {name: 'Short 4x5'}, remoteVersion: '9.1.0'});
+  await until(() => !P.hidden('update'), 'the update button', 4000);
+  P.click('update');
+  await until(() => P.T.cepOpened.length, 'the browser');
+  ok(/release\/Import%20Styled%20Captions%209\.1\.0%20\(CEP\)\.zip$/.test(P.T.cepOpened[0]), P.T.cepOpened[0]);
+  ok(/install script/.test(P.text('updateNote')), P.text('updateNote'));
+});
+
 // ---- Layout in a narrow dock ------------------------------------------------------------------------
 
 async function sizedPanel(height, config) {
@@ -742,7 +927,7 @@ test('Keyboard order follows the page: file, style, placement, Add, Troubleshoot
   await P.choose(file(SERMON));
   const order = Array.from(P.d.querySelectorAll('button, select, input'))
     .filter(el => !/\bis-hidden\b/.test(el.className) && el.offsetParent !== null).map(el => el.id);
-  eq(order, ['change', 'preset', 'placement', 'maxWords', 'import', 'troubleToggle'], 'tab order');
+  eq(order, ['change', 'preset', 'colour', 'placement', 'maxWords', 'import', 'troubleToggle'], 'tab order');
 });
 
 // ---- Updates ---------------------------------------------------------------------------------------
@@ -843,6 +1028,7 @@ test('Without Premiere’s modules: a visible error, and the buttons still answe
 (async function run() {
   PAGE = await (await fetch('../plugin/index.html', {cache: 'no-store'})).text();
   if (!PAGE.includes('<script src="main.js">')) throw new Error('index.html no longer loads main.js as this test expects');
+  window.__hostJsx = await (await fetch('../plugin/host.jsx', {cache: 'no-store'})).text();
   for (const name of FIXTURES) FIX[name] = await (await fetch('fixtures/' + encodeURIComponent(name), {cache: 'no-store'})).text();
   let failed = 0;
   const list = document.getElementById('results');

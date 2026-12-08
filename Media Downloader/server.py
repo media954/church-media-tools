@@ -81,7 +81,7 @@ def history_records():
     except FileNotFoundError:
         return []
 
-ACCENTS=('blue','violet','mint','apricot')
+ACCENTS=('blue','violet','mint','apricot','sky','coral')
 
 
 def valid_warmth(value):

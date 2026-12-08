@@ -336,6 +336,17 @@
       <h3 class="section-label">Appearance</h3>
       <div class="card appearance-card">
         <div class="appearance-row">
+          <h2 id="accentLabel">Accent colour</h2>
+          <div class="swatches" role="radiogroup" aria-labelledby="accentLabel">
+            <button type="button" class="swatch" role="radio" data-swatch="blue" aria-checked="true"><span class="swatch-dot" aria-hidden="true"></span>Blue</button>
+            <button type="button" class="swatch" role="radio" data-swatch="sky" aria-checked="false" tabindex="-1"><span class="swatch-dot" aria-hidden="true"></span>Sky Blue</button>
+            <button type="button" class="swatch" role="radio" data-swatch="violet" aria-checked="false" tabindex="-1"><span class="swatch-dot" aria-hidden="true"></span>Violet</button>
+            <button type="button" class="swatch" role="radio" data-swatch="mint" aria-checked="false" tabindex="-1"><span class="swatch-dot" aria-hidden="true"></span>Mint</button>
+            <button type="button" class="swatch" role="radio" data-swatch="apricot" aria-checked="false" tabindex="-1"><span class="swatch-dot" aria-hidden="true"></span>Apricot</button>
+            <button type="button" class="swatch" role="radio" data-swatch="coral" aria-checked="false" tabindex="-1"><span class="swatch-dot" aria-hidden="true"></span>Soft Coral</button>
+          </div>
+        </div>
+        <div class="appearance-row">
           <label for="warmth">Grey tone</label>
           <div class="tone-control">
             <input id="warmth" type="range" min="0" max="100" step="5" value="__WARMTH__" aria-describedby="toneEnds">
@@ -350,15 +361,6 @@
               <div class="tone-ends" id="lightnessEnds"><span>Darker</span><span>Lighter</span></div>
             </div>
             <button type="button" id="lightnessReset" class="ghost">Reset</button>
-          </div>
-        </div>
-        <div class="appearance-row">
-          <h2 id="accentLabel">Accent colour</h2>
-          <div class="swatches" role="radiogroup" aria-labelledby="accentLabel">
-            <button type="button" class="swatch" role="radio" data-swatch="blue" aria-checked="true"><span class="swatch-dot" aria-hidden="true"></span>Blue</button>
-            <button type="button" class="swatch" role="radio" data-swatch="violet" aria-checked="false" tabindex="-1"><span class="swatch-dot" aria-hidden="true"></span>Violet</button>
-            <button type="button" class="swatch" role="radio" data-swatch="mint" aria-checked="false" tabindex="-1"><span class="swatch-dot" aria-hidden="true"></span>Mint</button>
-            <button type="button" class="swatch" role="radio" data-swatch="apricot" aria-checked="false" tabindex="-1"><span class="swatch-dot" aria-hidden="true"></span>Apricot</button>
           </div>
         </div>
         <p id="appearanceStatus" role="status"></p>

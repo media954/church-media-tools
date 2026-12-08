@@ -29,6 +29,8 @@ const GLOW = 'MotionPulse - Text Glow (10%)';
 const env = (() => {
   const search = typeof location !== 'undefined' && location && typeof location.search === 'string' ? location.search : '';
   if (/[?&]demo(?:[=&]|$)/.test(search)) return {kind: 'demo'};
+  // The CEP panel: Premiere's older panel engine, which reaches templates' text through ExtendScript (host.jsx).
+  if (typeof window !== 'undefined' && window.__adobe_cep__) return {kind: 'cep'};
   try {
     if (typeof require !== 'function') throw new Error('open it from Premiere’s Window › UXP Plugins menu');
     return {kind: 'premiere', ppro: require('premierepro'), uxp: require('uxp')};
@@ -38,6 +40,48 @@ const env = (() => {
 })();
 const ppro = env.ppro;
 const uxp = env.uxp;
+const inPremiere = env.kind === 'premiere' || env.kind === 'cep';
+let hostName = uxp && uxp.host ? `${uxp.host.name} ${uxp.host.version}${uxp.host.buildNumber ? ` (build ${uxp.host.buildNumber})` : ''}` : '';
+
+// ---- The CEP bridge: MT.<fn>(arg) in host.jsx, answered as {"ok":…,"data"|"error"} -------------------
+
+function cepPath(kind) {
+  let path = decodeURI(window.__adobe_cep__.getSystemPath(kind));
+  path = path.replace(/^file:\/{2,3}/, '');
+  if (/^[A-Za-z]:/.test(path)) return path.replace(/\//g, '\\');   // Windows
+  return path.charAt(0) === '/' ? path : '/' + path;
+}
+
+function host(fn, arg) {
+  const literal = arg === undefined ? '' : JSON.stringify(arg).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+  return new Promise((resolve, reject) => {
+    window.__adobe_cep__.evalScript(`MT.${fn}(${literal})`, raw => {
+      let answer;
+      try { answer = JSON.parse(raw); }
+      catch (e) {
+        reject(new Error(raw === 'EvalScript error.' ? 'Premiere’s script engine couldn’t run the panel’s script (host.jsx).'
+          : `Premiere answered something unexpected: ${String(raw).slice(0, 160)}`));
+        return;
+      }
+      if (answer && answer.ok) { resolve(answer.data); return; }
+      const err = new Error(answer && answer.error ? answer.error : 'Premiere reported an unknown error.');
+      if (answer && answer.code) err.code = answer.code;
+      if (answer && Array.isArray(answer.params)) err.params = answer.params;
+      reject(err);
+    });
+  });
+}
+
+// Loads host.jsx if Premiere hasn't (the manifest's ScriptPath normally has).
+function loadHost() {
+  return new Promise(resolve => {
+    window.__adobe_cep__.evalScript('typeof MT', type => {
+      if (type === 'object') { resolve(); return; }
+      const file = cepPath('extension').replace(/\\/g, '/') + '/host.jsx';
+      window.__adobe_cep__.evalScript(`$.evalFile(${JSON.stringify(file)})`, () => resolve());
+    });
+  });
+}
 
 let picked = null;          // {name, text, parsed}: the file, read and checked
 let seq = null;             // the active sequence as last read, or null
@@ -90,12 +134,14 @@ function savedLook() {
   if (!(Number.isInteger(look.maxWords) && look.maxWords >= 1 && look.maxWords <= C.MAX_WORDS)) look.maxWords = C.DEFAULTS.maxWords;
   if (look.cueMode !== 'split') look.cueMode = 'keep';
   if (look.placement !== 'playhead') look.placement = 'start';
+  if (!C.COLOURS[look.colour]) look.colour = 'style';
   return look;
 }
 
 function currentLook() {
   return {preset: $('preset').value || C.DEFAULTS.preset, maxWords: chosenWords,
-          cueMode: $('split').checked ? 'split' : 'keep', placement: $('placement').value === 'playhead' ? 'playhead' : 'start'};
+          cueMode: $('split').checked ? 'split' : 'keep', placement: $('placement').value === 'playhead' ? 'playhead' : 'start',
+          colour: C.COLOURS[$('colour').value] ? $('colour').value : 'style'};
 }
 
 function rememberLook() {
@@ -107,6 +153,9 @@ function buildMenus(look) {
   clear($('maxWords'));
   addOption($('preset'), 'gold', C.PRESETS.gold.label);
   addOption($('preset'), 'white', C.PRESETS.white.label);
+  clear($('colour'));
+  for (const id of Object.keys(C.COLOURS)) addOption($('colour'), id, C.COLOURS[id].label);
+  setSelect($('colour'), look.colour || 'style');
   for (let n = 1; n <= C.MAX_WORDS; n++) addOption($('maxWords'), String(n), String(n));
   setSelect($('preset'), look.preset);
   chosenWords = look.maxWords;
@@ -130,6 +179,15 @@ async function readSequence() {
   if (env.kind === 'demo') {
     return {demo: true, name: 'Demo sequence', guid: 'demo', tpf: 8475667200, zeroFrames: 0, playheadFrame: 300, endFrame: 1800,
             width: 1080, height: 1350};
+  }
+  if (env.kind === 'cep') {
+    let d;
+    try { d = await host('sequenceInfo'); } catch (e) { throw problem(e.message, 'sequence'); }
+    hostName = d.host || hostName;
+    const tpf = Number(d.tpf);
+    const frame = ticks => Math.round(Number(ticks) / tpf);
+    return {cep: true, name: d.name, projectName: d.projectName, guid: d.guid, tpf, zeroFrames: frame(d.zero),
+            playheadFrame: frame(d.playhead), endFrame: frame(d.end), width: d.width, height: d.height};
   }
   if (env.kind !== 'premiere') throw problem('This panel only works inside Premiere.', 'preflight');
   const project = await ppro.Project.getActiveProject();
@@ -156,7 +214,7 @@ async function refreshSequence() {
 function showTimeline() {
   const el = $('timeline');
   if (seq) { el.textContent = `Timeline · ${seq.name}`; setClass(el, 'missing', false); }
-  else { el.textContent = env.kind === 'premiere' ? 'Open a timeline in Premiere' : seqProblem || 'Open a timeline in Premiere'; setClass(el, 'missing', true); }
+  else { el.textContent = inPremiere ? 'Open a timeline in Premiere' : seqProblem || 'Open a timeline in Premiere'; setClass(el, 'missing', true); }
   shownKey = keyOf(seq);
 }
 
@@ -177,7 +235,9 @@ function makePlan(info, look, captions, words) {
 }
 
 function importIdFor(info, look, words, offset) {
-  return C.importId(picked.text, {preset: look.preset, words, cueMode: look.cueMode, offset, sequence: String(info.guid)});
+  const settings = {preset: look.preset, words, cueMode: look.cueMode, offset, sequence: String(info.guid)};
+  if (look.colour && look.colour !== 'style') settings.colour = C.textColour(look).hex;   // older ids stay as they were
+  return C.importId(picked.text, settings);
 }
 
 function render() {
@@ -233,7 +293,7 @@ function render() {
   if (busy) reason = busy === 'adding' ? 'Adding captions…' : 'Inserting test graphics…';
   $('import').disabled = !ready || !!busy;
   $('importReason').textContent = ready && !busy ? '' : reason;
-  for (const id of ['choose', 'change', 'preset', 'maxWords', 'split', 'placement', 'testInsert', 'testGo']) $(id).disabled = !!busy;
+  for (const id of ['choose', 'change', 'preset', 'colour', 'maxWords', 'split', 'placement', 'testInsert', 'testGo']) $(id).disabled = !!busy;
   if (!busy) $('maxWords').disabled = false;
   return plan;
 }
@@ -264,9 +324,14 @@ function sample(captions, look) {
     text.style.fontFamily = `"${style.font}", "Arial Narrow", Arial, sans-serif`;
     text.style.fontSize = style.lockedWords ? '26px' : '19px';
     text.style.whiteSpace = 'nowrap';
-    text.style.color = style.color;
+    const colour = C.textColour(look);
+    const glow = colour.hex + '8c';   // the style's soft glow, in the text's own colour
+    text.style.color = colour.hex;
+    $('colourDot').style.backgroundColor = colour.hex;
+    $('colourDot').title = colour.label;
+    $('colour').title = colour.custom ? colour.label + ' ' + colour.hex : colour.label + ' (' + colour.hex + ')';
     text.style.backgroundColor = style.box ? '#000000' : 'transparent';
-    text.style.textShadow = style.glow ? '0 0 6px rgba(255,255,255,.55)' : 'none';
+    text.style.textShadow = style.glow ? '0 0 6px ' + glow : 'none';
     $('sample').style.backgroundColor = style.box ? '#3a3a40' : '#222225';
   } catch (e) { /* the sample is decoration; never let it stop the panel */ }
 }
@@ -358,7 +423,7 @@ function staged(e, stage, ctx) {
 function reportText(attempt) {
   const lines = [];
   const look = attempt.look || {};
-  lines.push(`Import Styled Captions ${C.PLUGIN_VERSION}${uxp && uxp.host ? ` · ${uxp.host.name} ${uxp.host.version}` : ''}`);
+  lines.push(`Import Styled Captions ${C.PLUGIN_VERSION}${hostName ? ` · ${hostName}` : ''}${env.kind === 'cep' ? ' · CEP panel (ExtendScript)' : ''}`);
   lines.push(`When: ${attempt.when}`);
   lines.push(`What: ${attempt.kind === 'test' ? 'Insert test graphics' : 'Add captions'}`);
   const e = attempt.error;
@@ -378,7 +443,7 @@ function reportText(attempt) {
     lines.push(`Result: Done. Added and verified: ${attempt.committed} of ${attempt.total}.`);
   }
   if (look.preset) {
-    lines.push(`Settings: ${C.PRESETS[look.preset].label}, ${C.wordsFor(look)} words, ${picked ? `${picked.parsed.timing} timing` : 'no file'}`
+    lines.push(`Settings: ${C.PRESETS[look.preset].label}, ${C.textColour(look).label} text, ${C.wordsFor(look)} words, ${picked ? `${picked.parsed.timing} timing` : 'no file'}`
       + `${picked && picked.parsed.timing === 'cue' ? `, ${look.cueMode === 'split' ? 'split' : 'kept'}` : ''}, start at ${look.placement === 'playhead' ? 'playhead' : 'timeline start'}`);
   }
   if (attempt.seq) {
@@ -432,6 +497,15 @@ async function chooseFile() {
     input.click();
     return;
   }
+  if (env.kind === 'cep') {
+    const chosen = window.cep.fs.showOpenDialogEx(false, false, 'Choose a caption file', '', ['json', 'srt']);
+    const path = chosen && !chosen.err && chosen.data && chosen.data[0];
+    if (!path) return;   // cancelled: keep what was chosen before
+    const read = window.cep.fs.readFile(path);
+    if (read.err) { show('fileError', `That file couldn’t be read (error ${read.err}).`); return; }
+    useFile(path.split(/[\\/]/).pop(), read.data);
+    return;
+  }
   if (env.kind !== 'premiere') { show('startup', 'This panel only works inside Premiere.'); return; }
   let entry = await uxp.storage.localFileSystem.getFileForOpening({types: ['json', 'srt']});
   if (Array.isArray(entry)) entry = entry[0];
@@ -444,6 +518,10 @@ async function chooseFile() {
 
 async function templatePath(presetId) {
   const name = C.preset(presetId).template;
+  if (env.kind === 'cep') {
+    const root = cepPath('extension');
+    return root + (/^[A-Za-z]:/.test(root) ? '\\templates\\' : '/templates/') + name;
+  }
   const folder = await uxp.storage.localFileSystem.getPluginFolder();
   let entry;
   try { entry = await folder.getEntry(`templates/${name}`); }
@@ -468,11 +546,16 @@ async function isLocked(track) {
 
 // How many clips are on video track i, or -1 if there is no such track.
 async function countOn(info, index) {
+  if (info.cep) {
+    const tracks = await host('tracks');
+    return index >= tracks.length ? -1 : tracks[index].count;
+  }
   if (index >= await info.sequence.getVideoTrackCount()) return -1;
   return (await trackItems(await info.sequence.getVideoTrack(index))).length;
 }
 
 async function scanTracks(info) {
+  if (info.cep) return (await host('tracks')).map((t, index) => ({index, count: t.count, locked: !!t.locked}));
   const tracks = [];
   const count = await info.sequence.getVideoTrackCount();
   for (let i = 0; i < count; i++) {
@@ -495,6 +578,7 @@ function chooseTrack(tracks) {
 
 // Captions an earlier, interrupted import with the same id already made, and the track they are on.
 async function earlierImport(info, id) {
+  if (info.cep) return host('earlier', id);
   const names = [];
   let track = null;
   const count = await info.sequence.getVideoTrackCount();
@@ -509,6 +593,7 @@ async function earlierImport(info, id) {
 
 // Where every clip on every other track is, so the first insert can prove it moved nothing.
 async function snapshot(info, skipTrack) {
+  if (info.cep) return host('snapshot', skipTrack);
   const marks = [];
   const add = async (kind, count, get) => {
     for (let i = 0; i < count; i++) {
@@ -645,7 +730,55 @@ async function removeItem(info, item, trackIndex, expectedAfter) {
 
 /* One caption: insert, find its text, then length, name and text in one transaction, then read it back.
    If anything after the insert fails, the new graphic is removed again, so a retry never finds a leftover. */
+/* The same caption, through ExtendScript (CEP): insert, prove the track on the first, then words, length and
+   name in one call, then read back. Any failure after the insert takes that graphic out again. */
+async function insertCaptionCep(run, index, frames, name) {
+  const {info, template, attempt, track} = run;
+  const ctx = {index, frames: [frames.start, frames.end], first: run.count === run.startCount};
+  if (ctx.first && track.isNew && await countOn(info, track.index) === -1) {
+    await step(attempt, 'track', async () => {
+      const made = await host('addTrack');
+      if (made.after <= track.index) throw new Error(`Premiere didn’t make a new video track V${track.index + 1} for the captions.`);
+    }, ctx);
+  }
+  const placed = await step(attempt, 'insert', () => host('insert', {path: template, ticks: String(C.ticks(frames.start, info.tpf)), track: track.index}), ctx);
+  const takeOut = async err => {
+    try { await host('remove'); err.cleanup = 'the half-made graphic was taken out again'; }
+    catch (c) { err.cleanup = `couldn’t take the half-made graphic out: ${C.errorInfo(c).message}`; err.leftover = true; }
+    return err;
+  };
+  if (ctx.first) {
+    const moved = run.before !== undefined && await snapshot(info, track.index) !== run.before;
+    if (placed.count !== run.count + 1 || moved) {
+      throw await takeOut(staged(problem(moved ? 'Adding a caption moved other clips.' : `The graphic didn’t land on V${track.index + 1} as expected.`, 'track'), 'track', ctx));
+    }
+    noteStep(attempt, 'track', true, `V${track.index + 1} gained the graphic`);
+  }
+  try {
+    const set = await step(attempt, 'text', () => host('fill', {control: C.TEXT_CONTROL, encoded: JSON.stringify(frames.text),
+      length: frames.text.length, end: String(C.ticks(frames.end, info.tpf)), name, first: ctx.first || !!run.testing,
+      colour: run.colour && run.colour.custom ? C.rgb(run.colour.hex) : null}), ctx);
+    if (set.raw) run.sample = set.raw;
+    if (ctx.first && set.colour) noteStep(attempt, 'colour', true, `${run.colour.label} through ${set.colour}`);
+    await step(attempt, 'readback', async () => {
+      const start = Math.round(Number(set.start) / info.tpf), end = Math.round(Number(set.end) / info.tpf);
+      if (start !== frames.start || end !== frames.end) throw new Error(`Asked for frames ${frames.start}–${frames.end}, got ${start}–${end}.`);
+      if (set.name !== name) throw new Error('The caption’s name didn’t stick.');
+      const text = C.readTemplateText(set.value);
+      if (text === null) { if (ctx.first) noteStep(attempt, 'readback', true, 'text couldn’t be read back; times and name checked'); }
+      else if (text !== frames.text) throw new Error('The caption’s text read back differently from what was written.');
+    }, ctx);
+    const components = set.components || [];
+    return {item: {getStartTime: async () => ({ticks: set.start}), getEndTime: async () => ({ticks: set.end})},
+            found: {text: {param: {displayName: set.control}, kind: 'text-json', value: set.value}, components, colour: set.colour || null,
+                    glow: components.some(c => /glow/i.test(c)), list: set.params || []}};
+  } catch (e) {
+    throw await takeOut(staged(e, 'text', ctx));
+  }
+}
+
 async function insertCaption(run, index, frames, name) {
+  if (run.info.cep) return insertCaptionCep(run, index, frames, name);
   const {info, template, attempt, track} = run;
   const ctx = {index, frames: [frames.start, frames.end], first: run.count === run.startCount};
   const items = await step(attempt, 'insert', async () => {
@@ -723,7 +856,9 @@ function failureText(attempt, e) {
   if (e.index !== undefined) text += ` on caption ${e.index + 1} of ${attempt.total}`;
   text += `: ${e.message} `;
   text += attempt.committed ? `${plural(attempt.committed, 'caption was', 'captions were')} added and checked. ` : 'Nothing was added. ';
-  text += e.leftover ? STAGES.cleanup : STAGES[e.stage] || '';
+  text += e.leftover ? STAGES.cleanup
+    : e.code === 'colour-missing' ? 'Set Text colour to Style default to add the captions in the style’s own colour.'
+    : STAGES[e.stage] || '';
   return text.trim();
 }
 
@@ -758,6 +893,10 @@ async function addCaptions() {
       finished = true;
       return;
     }
+    if (!info.cep && C.textColour(look).custom) {
+      throw problem(`${C.textColour(look).label} text needs the CEP panel (Window › Extensions › Import Styled Captions); this UXP `
+        + 'plugin can’t change a template’s colour. Set Text colour to Style default to add them here.', 'preflight');
+    }
     id = importIdFor(info, look, words, plan.offset);
     const tracks = await step(attempt, 'track', () => scanTracks(info));
     attempt.tracks = describeTracks(tracks);
@@ -779,7 +918,7 @@ async function addCaptions() {
     const template = await step(attempt, 'template', () => templatePath(look.preset));
     const startCount = await countOn(info, track.index);
     const run = {info, template, attempt, track, startCount: Math.max(0, startCount), count: Math.max(0, startCount),
-                 before: await snapshot(info, track.index)};
+                 before: await snapshot(info, track.index), colour: C.textColour(look)};
     let added = 0, glow = false;
     for (const index of todo) {
       if (stopRequested) { attempt.stopped = true; break; }
@@ -845,16 +984,18 @@ async function testGraphics() {
   setHidden($('testConfirm'), true);
   const report = [];
   const say = line => { report.push(line); $('checkReport').textContent = report.join('\n'); };
-  if (env.kind !== 'premiere') { say('Open this panel in Premiere to insert test graphics.'); return; }
+  if (!inPremiere) { say('Open this panel in Premiere to insert test graphics.'); return; }
   busy = 'testing';
   setHidden($('copyTest'), true);
   render();
   let info = null;
   try {
     say(`Insert test graphics, ${new Date().toISOString()}`);
-    say(`${uxp.host.name} ${uxp.host.version}${uxp.host.buildNumber ? ` (build ${uxp.host.buildNumber})` : ''}; plugin ${C.PLUGIN_VERSION}`);
-    say(`Templates: ${C.TEMPLATE_SOURCE}, inserted with insertMogrtFromPath; text read through the graphic’s component parameters`);
     info = await readSequence();
+    say(`${hostName || 'Premiere'}; plugin ${C.PLUGIN_VERSION}`);
+    say(env.kind === 'cep'
+      ? `Templates: ${C.TEMPLATE_SOURCE}, inserted with ExtendScript importMGT; text set through getMGTComponent (CEP panel)`
+      : `Templates: ${C.TEMPLATE_SOURCE}, inserted with insertMogrtFromPath; text read through the graphic’s component parameters (UXP plugin)`);
     seq = info;
     const shape = C.designFit(info.width, info.height, 'gold');
     say(`Timeline: ${info.width}×${info.height}${shape.exact ? ' (the templates’ own size ✓)' : shape.sameShape ? ' (4:5 ✓)' : ' (not 4:5 ✗)'}, `
@@ -865,7 +1006,9 @@ async function testGraphics() {
     say(`Test track: V${track.index + 1} (${track.isNew ? 'new' : 'empty'})`);
     const fps = Math.round(C.framesPerSecond(info.tpf));
     const startCount = Math.max(0, await countOn(info, track.index));
-    const run = {info, attempt: newAttempt('test', null), track, startCount, count: startCount, before: await snapshot(info, track.index)};
+    const run = {info, attempt: newAttempt('test', null), track, startCount, count: startCount, before: await snapshot(info, track.index), testing: true,
+                 colour: C.textColour(currentLook())};
+    say(`Text colour: ${run.colour.label} (${run.colour.hex})`);
     let at = info.playheadFrame;
     for (const id of ['gold', 'white']) {
       const style = C.PRESETS[id];
@@ -882,8 +1025,10 @@ async function testGraphics() {
         if (found.text.kind === 'text' && typeof value.isUniformStyling === 'function' && value.isUniformStyling())
           say(`Font: ${value.getFontName()} ${value.getFontSize()} (designed: ${style.font} ${style.fontSize})`);
         say(`Components: ${found.components.join(', ')}`);
+        if (run.colour.custom) say(`Colour: ${run.colour.label} set through ${found.colour} ✓`);
         if (style.glow) say(`Glow inside the template: ${found.glow ? 'yes ✓' : `no; add ${GLOW} after importing`}`);
         say('Parameters:\n  ' + found.list.join('\n  '));
+        if (run.sample) { say(`Text value as the template stores it: ${run.sample}`); run.sample = ''; }
       } catch (e) {
         const err = staged(e, 'insert');
         say(`${style.label}: FAILED at ${err.stage} ✗ ${err.message}${err.code ? ` [${err.code}]` : ''}`);
@@ -926,6 +1071,8 @@ const REPO = 'https://raw.githubusercontent.com/media954/church-media-tools/main
 const UPDATE = {
   manifest: REPO + 'plugin/manifest.json',
   ccx: v => `${REPO}release/Import%20Styled%20Captions%20${v}.ccx`,
+  cepName: v => `Import Styled Captions ${v} (CEP).zip`,
+  cep: v => `${REPO}release/Import%20Styled%20Captions%20${v}%20(CEP).zip`,
 };
 let latest = null;          // a newer version, once one is found
 let updating = false;
@@ -957,6 +1104,13 @@ async function checkUpdate(manual) {
 async function installUpdate() {
   if (!latest || updating) return;
   const url = UPDATE.ccx(latest);
+  if (env.kind === 'cep') {
+    // The CEP panel updates from its own zip, installed by the same script as before.
+    const zip = UPDATE.cep(latest);
+    try { window.cep.util.openURLInDefaultBrowser(zip); } catch (e) { /* the note still names the file */ }
+    show('updateNote', `Version ${latest} opened in your browser as “${UPDATE.cepName(latest)}”. Unzip it, run its install script, then restart Premiere.`);
+    return;
+  }
   updating = true;
   $('update').disabled = true;
   $('update').textContent = 'Downloading…';
@@ -1009,6 +1163,7 @@ function start() {
   on('testGo', 'click', testGraphics);
   on('testCancel', 'click', () => setHidden($('testConfirm'), true));
   on('preset', 'change', () => { rememberLook(); render(); });
+  on('colour', 'change', () => { rememberLook(); render(); });
   on('maxWords', 'change', () => { chosenWords = Number($('maxWords').value) || chosenWords; rememberLook(); render(); });
   on('split', 'change', () => { rememberLook(); render(); });
   on('placement', 'change', () => { rememberLook(); render(); });
@@ -1025,10 +1180,11 @@ function start() {
   }
   // 3. What's on screen, then the sequence, kept current while the panel is open.
   try { render(); } catch (e) { show('startup', `The panel couldn’t show everything: ${e.message}`); }
-  refreshSequence();
-  if (env.kind === 'premiere') {
+  if (env.kind === 'cep') loadHost().then(() => refreshSequence());
+  else refreshSequence();
+  if (inPremiere) {
     try {
-      if (uxp.entrypoints && typeof uxp.entrypoints.setup === 'function')
+      if (uxp && uxp.entrypoints && typeof uxp.entrypoints.setup === 'function')
         uxp.entrypoints.setup({panels: {importStyledCaptions: {show() { refreshSequence(); }}}});
     } catch (e) { /* the show hook is a nicety; the timer below still follows the timeline */ }
     window.addEventListener('focus', () => refreshSequence());

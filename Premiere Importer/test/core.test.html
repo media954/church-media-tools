@@ -43,6 +43,16 @@ async function load() {
 const read = name => C.readFile(name, F[name].text);
 const spokenWords = file => [].concat(...file.cues.map(c => c.words.map(w => w.text)));
 
+test('Text colour: style default or the two accents, as hex and RGB; unknown falls back to the style', () => {
+  eq(C.textColour({preset: 'gold', colour: 'style'}), {id: 'style', label: 'Style default', hex: '#E8B84A', custom: false});
+  eq(C.textColour({preset: 'white'}).hex, '#FFFFFF', 'white style');
+  eq(C.textColour({preset: 'white', colour: 'sky'}), {id: 'sky', label: 'Sky Blue', hex: '#8BD4FF', custom: true});
+  eq(C.textColour({preset: 'gold', colour: 'coral'}).hex, '#FF9C88', 'coral');
+  eq(C.textColour({preset: 'gold', colour: 'red'}).id, 'style', 'unknown');
+  eq([C.rgb('#8BD4FF'), C.rgb('ff9c88')], [{red: 139, green: 212, blue: 255}, {red: 255, green: 156, blue: 136}]);
+  eq(C.DEFAULTS.colour, 'style', 'default');
+});
+
 test('A Captions SRT is read as cue timing, with its text and times', () => {
   const file = read('Sunday Sermon - Captions.srt');
   eq([file.kind, file.timing, file.lead], ['srt', 'cue', 0]);

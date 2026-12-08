@@ -32,6 +32,9 @@ button:hover { background: #323238; border-color: #45454d; }
 button:focus, select:focus, input:focus { outline: 2px solid #aebcf7; outline-offset: 1px; }
 button.primary { font-weight: 600; color: #171719; background: #aebcf7; border-color: #aebcf7; }
 button.primary:hover { background: #c3cdf9; border-color: #c3cdf9; }
+/* The app's soft glow on coloured controls: 4px, no spread, about 11% of the colour (ignored where UXP lacks it). */
+button.primary:enabled, button.pill:enabled { box-shadow: 0 0 4px 0 rgba(174, 188, 247, .11); }
+.feedback.done { box-shadow: 0 0 4px 0 rgba(174, 188, 247, .11); }
 button:disabled, button.primary:disabled { color: #6d6d76; background: #222225; border-color: #38383f; }
 button.quiet { background: transparent; border-color: transparent; color: #aebcf7; padding: 2px 4px; }
 button.quiet:hover { background: #29292e; }
@@ -51,6 +54,12 @@ button.pill:disabled { color: #a5a5ae; background: #29292e; border-color: #38383
             border: 1px solid #38383f; border-radius: 6px; }
 .file-name { flex: 1; min-width: 0; margin-right: 8px; }
 
+/* Text colour, directly under Style: label, a dot of the colour, and its named menu. */
+.colour-row { display: flex; align-items: center; margin-top: 8px; }
+.colour-row label { flex: 1; color: #eeeef1; }
+.colour-dot { width: 12px; height: 12px; border-radius: 6px; margin-right: 8px; border: 1px solid rgba(255, 255, 255, .25);
+              box-sizing: border-box; }
+.colour-row select { width: 150px; }
 .sample { position: relative; height: 52px; margin-top: 8px; background: #222225; border: 1px solid #38383f;
           border-radius: 6px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
 #sampleText { max-width: 92%; text-align: center; line-height: 1.15; padding: 1px 6px; overflow: hidden; }

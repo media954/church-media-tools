@@ -9,7 +9,7 @@
   'use strict';
 
   const TICKS_PER_SECOND = 254016000000;   // Premiere's tick, the same at every frame rate
-  const PLUGIN_VERSION = '1.0.5';   // keep in step with manifest.json
+  const PLUGIN_VERSION = '2.0.0';   // keep in step with manifest.json
   const MAX_WORDS = 12;
   /* The two looks the editor designed in Premiere and exported as Motion Graphics templates (issue #3).
      Each template is 1080 × 1350 (4:5) and has one editable text control, TextLayer. The look (font,
@@ -25,7 +25,13 @@
   const TEXT_CONTROL = 'TextLayer';
   // Where the templates come from: Premiere's Essential Graphics (authorApp "ppro"), not After Effects.
   const TEMPLATE_SOURCE = 'Premiere-authored MOGRTs (authorApp ppro)';
-  const DEFAULTS = {preset: 'gold', maxWords: 4, cueMode: 'keep', placement: 'start'};
+  // Text colour: the style's own, or one of Media Tools' two accent colours (same values as the app's).
+  const COLOURS = {
+    style: {label: 'Style default', hex: null},
+    sky: {label: 'Sky Blue', hex: '#8BD4FF'},
+    coral: {label: 'Soft Coral', hex: '#FF9C88'},
+  };
+  const DEFAULTS = {preset: 'gold', maxWords: 4, cueMode: 'keep', placement: 'start', colour: 'style'};
   const MAX_CAPTIONS = 3000;
   const SHORTS_SCHEMA = 'media-tools/transcript-for-shorts';
 
@@ -293,6 +299,20 @@
     return 'mt' + h.toString(16).padStart(8, '0');
   }
 
+  // The colour a look's text gets: {id, label, hex}, where hex is the style's own when it's left at the default.
+  function textColour(look) {
+    const id = look && COLOURS[look.colour] ? look.colour : 'style';
+    const style = preset(look && look.preset);
+    return {id, label: COLOURS[id].label, hex: (COLOURS[id].hex || style.color).toUpperCase(), custom: id !== 'style'};
+  }
+
+  // '#8BD4FF' → {red: 139, green: 212, blue: 255}
+  function rgb(hex) {
+    const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(hex));
+    if (!m) fail(`Not a colour: ${hex}`);
+    return {red: parseInt(m[1], 16), green: parseInt(m[2], 16), blue: parseInt(m[3], 16)};
+  }
+
   function itemName(id, index) { return `Caption ${String(index + 1).padStart(4, '0')} [${id}]`; }
 
   // The captions an earlier attempt with the same id hasn't made yet, so a retry never doubles one.
@@ -481,6 +501,6 @@
 
   return {PLUGIN_VERSION, TICKS_PER_SECOND, DEFAULTS, MAX_WORDS, PRESETS, DESIGN, TEXT_CONTROL, TEMPLATE_SOURCE, readFile, parseSrt, groupWords, splitCue,
           buildCaptions, overLimit, frameAt, toFrames, ticks, framesPerSecond, timecode, validate, fit, importId, itemName,
-          pending, preset, wordsFor, designFit, setLegacyText, readTemplateText, errorInfo, scrub,
+          pending, preset, wordsFor, textColour, rgb, COLOURS, designFit, setLegacyText, readTemplateText, errorInfo, scrub,
           textKind, unwrapValue, describeValue, textProblem, paramLine, newerVersion};
 }));

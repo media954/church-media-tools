@@ -91,6 +91,16 @@
 :root[data-accent=violet] { --accent: #c8b3ef; --accent-surface: #3a3349; --accent-hover: #473e5c; }
 :root[data-accent=mint] { --accent: #85d2b7; --accent-surface: #213e33; --accent-hover: #244d3f; }
 :root[data-accent=apricot] { --accent: #e9b388; --accent-surface: #473222; --accent-hover: #593d27; }
+/* One very soft glow for deliberately coloured UI, from the colour in use: 4px, no spread, about 10%.
+   --glow follows the accent; --glow-own and --glow-text follow the element's own colour (currentColor),
+   so every palette works. Text gets the lighter one so it stays crisp. Never pulses, never stacks. */
+:root {
+  --glow: 0 0 4px 0 color-mix(in srgb, var(--accent) 11%, transparent);
+  --glow-own: 0 0 4px 0 color-mix(in srgb, currentColor 11%, transparent);
+  --glow-text: 0 0 3px color-mix(in srgb, currentColor 8%, transparent);
+}
+:root[data-accent=sky] { --accent: #8bd4ff; --accent-surface: #1f3c4f; --accent-hover: #264a62; }
+:root[data-accent=coral] { --accent: #ff9c88; --accent-surface: #4a2a24; --accent-hover: #5c332b; }
 
 * { box-sizing: border-box; }
 body {
@@ -522,6 +532,8 @@ summary:hover { color: var(--ink); }
 .swatch[data-swatch=violet] { --dot: #c8b3ef; }
 .swatch[data-swatch=mint] { --dot: #85d2b7; }
 .swatch[data-swatch=apricot] { --dot: #e9b388; }
+.swatch[data-swatch=sky] { --dot: #8bd4ff; }
+.swatch[data-swatch=coral] { --dot: #ff9c88; }
 .about-card { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 
 /* ---------- Workflow controls ---------- */
@@ -786,6 +798,22 @@ dialog .row { display: flex; align-items: center; justify-content: space-between
 .swatch:hover .swatch-dot { transform: scale(1.15); }
 #play:hover:not(:disabled) img { transform: scale(1.18); }
 .link-form:focus-within img { transform: rotate(-12deg) scale(1.08); }
+
+/* ---------- The soft glow on coloured UI (tokens at the top) ---------- */
+.tab-glider::after, .switch-tile input:checked, .rail .playhead { box-shadow: var(--glow); }
+.toggle-glider { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent), 0 6px 14px -10px #000, var(--glow); }
+.rail .playhead::after { box-shadow: 0 0 0 2px var(--card), var(--glow); }
+.tabs button.active, .toggle button.active, button.icon-button.active,
+.source-note.problem, .result-problem, #appearanceStatus { text-shadow: var(--glow-text); }
+.tabs button.active .tab-icon, .toggle button.active .toggle-icon, button.icon-button.active svg {
+  filter: drop-shadow(0 0 3px color-mix(in srgb, currentColor 10%, transparent));
+}
+button.primary:not(:disabled) { box-shadow: var(--glow-own); }
+button.primary:hover:not(:disabled) { box-shadow: 0 8px 20px -10px #ffffff80; }
+.swatch[aria-checked=true] .swatch-dot { box-shadow: 0 0 4px 0 color-mix(in srgb, var(--dot) 14%, transparent); }
+#warmth::-webkit-slider-thumb, #lightness::-webkit-slider-thumb { box-shadow: 0 2px 6px #0009, var(--glow); }
+#warmth::-moz-range-thumb, #lightness::-moz-range-thumb { box-shadow: var(--glow); }
+.loader-progress { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 12%, transparent)); }
 
 @media (prefers-reduced-motion: reduce) {
   button, .tab-label, .tab-icon, .gear-icon, .page-icon, .swatch-dot, #play img, .link-form img {

@@ -2,6 +2,53 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.17.0: A Premiere panel that fills in the captions, two new accent colours, and a soft glow
+
+From the latest note on [issue #3](https://github.com/media954/church-media-tools/issues/3).
+
+**Media Tools**
+
+- **Two new accent colours: Sky Blue (#8BD4FF) and Soft Coral (#FF9C88).** **Accent colour** is now the first row of Settings › Appearance, with six named swatches: Blue, Sky Blue, Violet, Mint, Apricot, Soft Coral. Each one sets the highlight, its surface and hover tints, and is remembered like the others.
+- **A soft glow on coloured parts.** One shared style: about 4 px, no spread, around 11% of the element's own colour, never pulsing (8% on text). It's on the active tab and toggle, switches that are on, the playhead, the main button, the chosen swatch, slider thumbs, the loader bar, and coloured icons and status text. It follows the accent.
+
+**Import Styled Captions 2.0.0: the CEP panel**
+
+- **It fills in the captions.** Premiere 27's plugin API (UXP) can't reach the text of templates made in Premiere, which is why 1.0.3–1.0.5 stopped at text. 2.0.0 adds the same panel as a **CEP panel** that runs in Premiere 2022 and later, including 2026 and 2027.
+  - It places each caption with ExtendScript (`importMGT`) on its own new video track.
+  - It writes the words into the template's `TextLayer` (`getMGTComponent`), keeping the template's font, size and look.
+  - It sets each caption's length and name, and reads them back. Every caption stays its own editable graphic.
+  - Everything else is the same panel: retries without doubles, Stop, the track checks, the reports.
+- **Install:** download [`Import Styled Captions 2.0.0 (CEP).zip`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.0.0%20(CEP).zip), unzip it, quit Premiere, and run `install-mac.command` (Mac) or `install-windows.ps1` (Windows).
+  - The script copies the panel to your user's CEP extensions folder.
+  - It also turns on Adobe's `PlayerDebugMode` for your user, which lets Premiere load a panel that isn't from Adobe's store.
+  - Then open **Window › Extensions › Import Styled Captions**. Its update button opens the next zip in your browser.
+- **Text colour,** directly under Style: Style default, Sky Blue or Soft Coral.
+  - The sample, a colour dot and the white style's glow follow it.
+  - It's remembered, and it's part of each import's code, so another colour goes on its own track.
+  - The panel sets it through the template's colour control. **The two current templates have none**, so for now a colour other than Style default stops at the first caption with a plain message, and nothing comes out in the wrong colour.
+  - Re-exporting each template with its text **Fill** ticked in Essential Graphics makes the colours work with no other change.
+  - The UXP plugin can't set colours and says so before adding anything.
+- The UXP `.ccx` is also 2.0.0 and still offered, but it can't fill in these templates.
+- The panel's main and update buttons and its "done" box have the same soft glow.
+
+### What was checked, and where
+
+**Mock tests** (browser on the Windows development PC, not Premiere):
+
+- `panel.test.html`: 49 of 49 pass. The new checks drive the real `host.jsx` through a pretend ExtendScript Premiere. They cover:
+  - one cue, a full file, and adding again;
+  - a colour through a Fill Color control;
+  - a template with no colour control;
+  - test graphics;
+  - the CEP update;
+  - the colour menu, and the UXP plugin refusing a colour.
+- `core.test.html`: 41 of 41 pass, adding the colours.
+- Media Tools' Python tests: 141. The only failure is the usual one, FFmpeg not being on this PC. A new test checks that every swatch is an allowed accent with its colours, and that Accent colour comes first.
+
+**Real Premiere:** none for 2.0.0 yet. Loading the panel in Premiere 2026 on the Windows PC needs `PlayerDebugMode` on there first.
+
+**Fully automatic?** Not claimed until a real run. After the one-time install, Add is designed to need no by-hand steps for words, times and names. The white style's glow is still dragged on by hand, and colours wait on re-exported templates.
+
 ## 1.16.1: The Premiere panel names why text can't be set, and keeps its test report
 
 From the latest notes on [issue #3](https://github.com/media954/church-media-tools/issues/3).
