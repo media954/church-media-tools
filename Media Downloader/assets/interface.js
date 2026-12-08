@@ -119,13 +119,45 @@ reduceMotion.addEventListener('change', () => placeGlider(false));
 new ResizeObserver(() => placeGlider(false)).observe(document.querySelector('.topbar'));
 new ResizeObserver(() => placeGlider(false)).observe(document.querySelector('.tabs'));
 
+// A new page arrives in beats: its heading rises and settles, the main control follows a beat later,
+// then the supporting section. Each group moves as one block (text stays readable), only transform and
+// opacity change (layout and scroll stay put), and everything stays clickable while it settles.
+const ENTRANCE = {
+  download: () => $('mediaWorkspace').classList.contains('hidden')
+    ? [['#emptyState'], ['#linkForm', '#clipOffer'], ['#batchPanel', '#downloadRecent', '#exportOptions', '#jobFooter']]
+    : [['#linkForm', '#clipOffer', '#mediaWorkspace .source-line'], ['#screen'],
+       ['#trimTools', '#batchPanel', '#exportOptions', '#jobFooter']],
+  lyrics: () => [['#lyricsTab .page-head'], ['.lyric-workflow > .field', '#lyricRecentOptions'],
+                 ['.lyric-timing', '#lyricsTab .job-footer']],
+  history: () => [['#historyTab .page-head'], ['#historyList']],
+  updates: () => {
+    const [head, ...rest] = $('updatesTab').children;
+    return [[head], rest.slice(0, 2), rest.slice(2)];  // heading; Updates label and card; the rest
+  },
+};
+let entrance = [];
+function enterPage(name) {
+  for (const animation of entrance) animation.cancel();
+  entrance = [];
+  if (reduceMotion.matches) return;
+  const shown = element => element && element.getClientRects().length > 0;
+  const groups = ENTRANCE[name]().map(group => group
+    .map(item => typeof item === 'string' ? document.querySelector(item) : item).filter(shown))
+    .filter(group => group.length);
+  groups.forEach((group, beat) => {
+    for (const element of group) {
+      entrance.push(element.animate([
+        {opacity: .85, transform: 'translateY(5px)'},
+        {opacity: 1, transform: 'translateY(0)'},
+      ], {duration: 190, delay: beat * 25, easing: 'cubic-bezier(.2, .7, .3, 1)', fill: 'backwards'}));
+    }
+  });
+}
+
 function tab(name) {
   const changed = page !== name;
   page = name;
-  for (const id of TABS) {
-    if (changed) for (const animation of $(id + 'Tab').getAnimations()) animation.cancel();
-    show(id + 'Tab', id === name);
-  }
+  for (const id of TABS) show(id + 'Tab', id === name);
   for (const button of document.querySelectorAll('[data-tab]')) {
     const selected = button.dataset.tab === name;
     button.classList.toggle('active', selected);
@@ -135,9 +167,7 @@ function tab(name) {
   placeGlider();
   if (changed) {
     $('workspace').scrollTop = 0;
-    if (!reduceMotion.matches) {
-      $(name + 'Tab').animate([{opacity: .86}, {opacity: 1}], {duration: 150, easing: 'ease-out'});
-    }
+    enterPage(name);
   }
   renderBackgroundJob();
   pagers[name]?.render();

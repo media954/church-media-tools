@@ -1,5 +1,12 @@
 # Media Tools release notes
 
+## Pages arrive in beats
+
+- **Each tab has a short entrance.** On a tab change the page shows straight away: its heading rises a few pixels and settles, the main control follows a beat later, then the rest of the page. The whole entrance takes under a quarter of a second, and everything can be clicked while it settles.
+- Download uses the title, preview and export options as its beats once a video is loaded. Captions: heading, recording picker, then timing and the Make captions bar. History: heading and search, then the results as one block. Settings: heading, Updates, then the other groups together.
+- It plays only when you change tabs. Re-selecting the current tab, searching History and job progress leave the page still. Rapid switching settles on the last tab picked, and Reduce Motion shows the page directly.
+- The title icon now moves with its heading instead of having its own rise, so it doesn't bounce twice. The tab icons, the highlight glide and the Settings dip are unchanged.
+
 ## Livelier buttons and a working grey slider (after build 8ee1b70)
 
 - **The grey tone slider now visibly works.** Its warm end was only a couple of RGB steps from cool, so moving it changed almost nothing. It now blends to the warm grey from the brief (tuned to the same lightness as cool, so text contrast holds). The track shows cool-to-warm, and the knob grows while held and springs back.

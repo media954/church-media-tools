@@ -551,7 +551,6 @@ dialog .row { display: flex; align-items: center; justify-content: space-between
 @keyframes icon-pop { 0% { transform: scale(1); } 40% { transform: scale(1.2); } 70% { transform: scale(.94); } 100% { transform: scale(1); } }
 @keyframes icon-rewind { from { transform: rotate(0); } to { transform: rotate(-360deg); } }
 @keyframes gear-turn { from { transform: rotate(0); } to { transform: rotate(180deg); } }
-@keyframes rise-in { from { opacity: 0; transform: translateY(4px) scale(.9); } to { opacity: 1; transform: none; } }
 #downloadNav.active .tab-icon { animation: icon-drop .55s ease-out; }
 #lyricsNav.active .tab-icon { animation: icon-pop .5s ease-out; }
 #historyNav.active .tab-icon { animation: icon-rewind .65s cubic-bezier(.3, .8, .3, 1); }
@@ -560,8 +559,7 @@ dialog .row { display: flex; align-items: center; justify-content: space-between
 #lyricsNav:hover .tab-icon { transform: scale(1.1); }
 #historyNav:hover .tab-icon { transform: rotate(-35deg); }
 #updatesNav:hover .gear-icon { transform: rotate(60deg); }
-/* The page's own icon rises in each time the page opens. */
-.page-icon { animation: rise-in .45s cubic-bezier(.2, .8, .3, 1.2); }
+/* The page's title icon rides along with its heading's entrance (interface.js), so it has no motion of its own. */
 /* The chosen accent's dot pops; play and link icons nudge. */
 .swatch[aria-checked=true] .swatch-dot { animation: icon-pop .45s ease-out; }
 .swatch:hover .swatch-dot { transform: scale(1.15); }
