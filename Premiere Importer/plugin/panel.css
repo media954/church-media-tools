@@ -1,6 +1,8 @@
 /* Media Tools' colours. One scroll area: main is pinned to the panel's own edges (whatever size Premiere
    gives the dock or the floating window) and scrolls inside them; the page itself never scrolls, so
-   nothing jumps when sections appear or disappear. Laid out as one column for a narrow dock. */
+   nothing jumps when sections appear or disappear. One column for a narrow dock: small labels, one
+   settings list with hairline rows, one bold action, and the troubleshooting tucked in the footer.
+   UXP has no flex gap, so spacing is margins. */
 html, body { height: 100%; margin: 0; overflow: hidden; }
 body { color: #eeeef1; background: #171719; font: 13px/1.4 system-ui, sans-serif; }
 main { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow-x: hidden; overflow-y: auto;
@@ -10,54 +12,71 @@ p { margin: 0; }
 /* Doubled so it outranks every display rule below (flex rows, block buttons). */
 .is-hidden.is-hidden { display: none; }
 
-.head { margin-bottom: 16px; }
-h1 { font-size: 18px; font-weight: 600; margin: 0; color: #eeeef1; }
+/* Header: title, version (or the update button) on one line; the timeline under it. */
+.head { margin-bottom: 18px; }
+.title-row { display: flex; align-items: center; }
+h1 { flex: 1; font-size: 18px; font-weight: 600; margin: 0; color: #eeeef1; }
+.version { font-size: 11.5px; color: #6d6d76; }
 .timeline { font-size: 12.5px; color: #a5a5ae; margin-top: 2px; }
 .timeline.missing { color: #ef8a7d; }
 
 .group { margin-bottom: 16px; }
-h2 { font-size: 14px; font-weight: 600; margin: 0 0 6px; color: #eeeef1; }
+h2 { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; margin: 0 0 6px; color: #8d8d96; }
 h2 label { font: inherit; }
-.label { font-weight: 600; margin: 10px 0 6px; }
+.label { font-weight: 600; margin: 12px 0 6px; }
 .hint { color: #a5a5ae; font-size: 12px; margin-top: 6px; }
 .error-text { color: #ef8a7d; font-size: 12.5px; margin-top: 6px; }
 
-button { color: #eeeef1; background: #29292e; border: 1px solid #38383f; border-radius: 4px; padding: 4px 10px; font-size: 13px; }
-button:hover { background: #323238; }
+button { color: #eeeef1; background: #29292e; border: 1px solid #38383f; border-radius: 6px; padding: 4px 10px; font-size: 13px; }
+button:hover { background: #323238; border-color: #45454d; }
 button:focus, select:focus, input:focus { outline: 2px solid #aebcf7; outline-offset: 1px; }
 button.primary { font-weight: 600; color: #171719; background: #aebcf7; border-color: #aebcf7; }
-button.primary:hover { background: #c3cdf9; }
+button.primary:hover { background: #c3cdf9; border-color: #c3cdf9; }
 button:disabled, button.primary:disabled { color: #6d6d76; background: #222225; border-color: #38383f; }
 button.quiet { background: transparent; border-color: transparent; color: #aebcf7; padding: 2px 4px; }
 button.quiet:hover { background: #29292e; }
 button.wide, select.wide { display: block; width: 100%; box-sizing: border-box; }
 button.tall { height: 36px; }
 .action button.tall { height: 40px; }
-select { color: #eeeef1; background: #29292e; border: 1px solid #38383f; border-radius: 4px; height: 28px; }
+select { color: #eeeef1; background: #29292e; border: 1px solid #38383f; border-radius: 6px; height: 28px; }
 select:disabled { color: #6d6d76; }
 
+/* The update offer: a small accent pill in place of the version. */
+button.pill { font-size: 11.5px; font-weight: 600; padding: 2px 10px; border-radius: 11px; color: #171719;
+              background: #aebcf7; border-color: #aebcf7; }
+button.pill:hover { background: #c3cdf9; }
+button.pill:disabled { color: #a5a5ae; background: #29292e; border-color: #38383f; }
+
 .file-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; background: #222225;
-            border: 1px solid #38383f; border-radius: 4px; }
+            border: 1px solid #38383f; border-radius: 6px; }
 .file-name { flex: 1; min-width: 0; margin-right: 8px; }
 
-.sample { position: relative; height: 52px; margin-top: 6px; background: #222225; border: 1px solid #38383f;
-          border-radius: 4px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.sample { position: relative; height: 52px; margin-top: 8px; background: #222225; border: 1px solid #38383f;
+          border-radius: 6px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
 #sampleText { max-width: 92%; text-align: center; line-height: 1.15; padding: 1px 6px; overflow: hidden; }
 
-.row { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
+/* One list of settings: label left, control right, hairlines between rows. */
+.settings { background: #222225; border: 1px solid #38383f; border-radius: 6px; padding: 0 10px; }
+.row { display: flex; justify-content: space-between; align-items: center; min-height: 36px; }
+.settings .row { border-top: 1px solid #2f2f35; }
+.settings .row:first-child { border-top: 0; }
 .row select { width: 150px; }
-.check { display: flex; align-items: center; margin-top: 6px; color: #eeeef1; }
+.row-note { color: #a5a5ae; font-size: 12px; margin-top: -4px; padding-bottom: 8px; }
+.check { display: flex; align-items: center; color: #eeeef1; }
+.settings .check { justify-content: flex-start; padding: 8px 0; }
 .check input { margin-right: 6px; }
 
-.warning { color: #eeeef1; background: #30364c; border-left: 3px solid #aebcf7; padding: 6px 8px; margin-bottom: 16px; }
-.feedback { margin-top: 6px; padding: 6px 8px; border-radius: 4px; background: #222225; border: 1px solid #38383f; }
+.warning { color: #eeeef1; background: #30364c; border-left: 3px solid #aebcf7; border-radius: 4px; padding: 6px 8px; margin-bottom: 16px; }
+.feedback { margin-top: 8px; padding: 8px 10px; border-radius: 6px; background: #222225; border: 1px solid #38383f; }
 .feedback.done { border-color: #aebcf7; }
 .feedback.error { border-color: #ef8a7d; }
 .feedback.error #feedbackText { color: #ef8a7d; }
 .feedback-actions { margin-top: 4px; }
 .feedback-actions button { margin-right: 6px; }
 
-.disclosure { padding-left: 0; }
+.foot { border-top: 1px solid #2f2f35; padding-top: 8px; }
+button.quiet.disclosure { padding-left: 0; color: #8d8d96; }
+button.quiet.disclosure:hover { background: transparent; color: #eeeef1; }
 #testConfirm button { margin-right: 6px; margin-top: 6px; }
 #testInsert { margin-top: 6px; }
 pre { white-space: pre-wrap; font-size: 11px; color: #a5a5ae; margin: 6px 0; }

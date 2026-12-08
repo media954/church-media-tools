@@ -349,6 +349,7 @@ function staged(e, stage, ctx) {
   err.staged = true;
   err.code = info.code;
   err.stage = (e && e.stage) || stage;
+  if (e && Array.isArray(e.params)) err.params = e.params;
   if (ctx) { err.index = ctx.index; err.frames = ctx.frames; }
   return err;
 }
@@ -366,6 +367,10 @@ function reportText(attempt) {
     lines.push(`Result: ${where}. Added and verified: ${attempt.committed}.`);
     lines.push(`Error: ${e.message}${e.code ? ` [${e.code}]` : ''}`);
     if (e.cleanup) lines.push(`Cleanup: ${e.cleanup}`);
+    if (e.params) {
+      lines.push(`Template controls (${e.params.length}):`);
+      for (const p of e.params.slice(0, 40)) lines.push('  ' + p);
+    }
   } else if (attempt.stopped) {
     lines.push(`Result: Stopped. Added and verified: ${attempt.committed} of ${attempt.total}.`);
   } else {
@@ -521,28 +526,54 @@ async function snapshot(info, skipTrack) {
    parameter for the test report, and whether a glow effect came with the graphic. */
 async function templateParams(item) {
   const chain = await item.getComponentChain();
-  const found = {text: null, list: [], components: [], glow: false};
+  const found = {text: null, list: [], params: [], components: [], glow: false};
+  const TextClass = ppro && typeof ppro.MogrtText === 'function' ? ppro.MogrtText : null;
+  let inPoint = null;
   for (let c = 0; c < chain.getComponentCount(); c++) {
     const component = chain.getComponentAtIndex(c);
-    const componentName = await component.getDisplayName();
+    const componentName = await nameOf(component, 'getDisplayName', 'displayName');
+    const componentMatch = await nameOf(component, 'getMatchName', 'matchName');
     found.components.push(componentName);
     if (/glow/i.test(componentName)) found.glow = true;
     for (let p = 0; p < component.getParamCount(); p++) {
       const param = component.getParam(p);
-      let start = null;
-      try { start = await param.getStartValue(); } catch (e) { /* some parameters have no readable value */ }
-      const value = start && start.value !== undefined ? start.value : start;
-      const kind = value && typeof value.setText === 'function' ? 'text'
-        : typeof value === 'string' && /textEditValue/.test(value) ? 'text-json' : typeof value;
-      found.list.push(`${componentName} › ${param.displayName} (${kind})`);
+      const entry = {component: componentName, componentMatch, name: param.displayName,
+                     matchName: await nameOf(param, 'getMatchName', 'matchName'), error: '', type: '', kind: null};
+      let raw, readError = null;
+      try { raw = await param.getStartValue(); } catch (e) { readError = e; }
+      // A value that wouldn't come as a start value may still come at the clip's own start.
+      if ((readError || raw === null || raw === undefined) && typeof param.getValueAtTime === 'function') {
+        try {
+          if (!inPoint) inPoint = await item.getInPoint();
+          const at = await param.getValueAtTime(inPoint);
+          if (at !== null && at !== undefined) { raw = at; readError = null; }
+        } catch (e) { /* the start value's error is the one reported */ }
+      }
+      const value = C.unwrapValue(raw, TextClass);
+      entry.kind = C.textKind(value, TextClass);
+      if (readError) entry.error = scrubbed(C.errorInfo(readError));
+      else entry.type = C.describeValue(value);
+      found.params.push(entry);
+      found.list.push(C.paramLine(entry));
       if (/glow/i.test(param.displayName)) found.glow = true;
-      const isText = kind === 'text' || kind === 'text-json';
-      if (isText && (!found.text || (param.displayName === C.TEXT_CONTROL && found.text.param.displayName !== C.TEXT_CONTROL)))
-        found.text = {param, kind, value};
+      if (entry.kind && (!found.text || (param.displayName === C.TEXT_CONTROL && found.text.param.displayName !== C.TEXT_CONTROL)))
+        found.text = {param, kind: entry.kind, value};
     }
   }
+  if (!found.text) found.problem = C.textProblem(found.params);
   return found;
 }
+
+// A component's or parameter's name, by method or property, or '' if neither is there.
+async function nameOf(obj, method, prop) {
+  try {
+    if (typeof obj[method] === 'function') return String(await obj[method]() || '');
+    if (obj[prop] !== undefined) return String(obj[prop] || '');
+  } catch (e) { /* not available in this version */ }
+  return '';
+}
+
+const scrubbed = info => `${info.message}${info.code ? ` [${info.code}]` : ''}`;
 
 function textKeyframe(found, text) {
   const {param, kind, value} = found.text;
@@ -646,7 +677,12 @@ async function insertCaption(run, index, frames, name) {
   try {
     const found = await step(attempt, 'text', async () => {
       const f = await templateParams(item);
-      if (!f.text) throw new Error(`The template has no editable text (${C.TEXT_CONTROL}).`);
+      if (!f.text) {
+        const e = new Error(f.problem.message);
+        e.code = f.problem.code;
+        e.params = f.list;
+        throw e;
+      }
       f.frame = textKeyframe(f, frames.text);
       return f;
     }, ctx);
@@ -668,7 +704,7 @@ async function insertCaption(run, index, frames, name) {
       if (await item.getName() !== name) throw new Error('The caption’s name didn’t stick.');
       let value = null;
       try { value = await found.text.param.getStartValue(); } catch (e) { value = null; }
-      const text = C.readTemplateText(value);
+      const text = C.readTemplateText(value, typeof ppro.MogrtText === 'function' ? ppro.MogrtText : null);
       if (text === null) { if (ctx.first) noteStep(attempt, 'readback', true, 'text couldn’t be read back; times and name checked'); }
       else if (text !== frames.text) throw new Error('The caption’s text read back differently from what was written.');
     }, ctx);
@@ -846,6 +882,7 @@ async function testGraphics() {
       } catch (e) {
         const err = staged(e, 'insert');
         say(`${style.label}: FAILED at ${err.stage} ✗ ${err.message}${err.code ? ` [${err.code}]` : ''}${err.cleanup ? ` (${err.cleanup})` : ''}`);
+        if (err.params) say('Template controls:\n  ' + err.params.join('\n  '));
       }
       at += 3 * fps;
     }
@@ -857,6 +894,76 @@ async function testGraphics() {
   } finally {
     busy = '';
     render();
+  }
+}
+
+// ---- Updates ---------------------------------------------------------------------------------------
+
+/* The latest version is the plugin manifest on the repository's main branch; its package is in the
+   release folder. An update is downloaded to the plugin's temporary folder and opened, which hands it
+   to Creative Cloud's installer; if that can't happen, the download link opens in the browser. */
+const REPO = 'https://raw.githubusercontent.com/media954/church-media-tools/main/Premiere%20Importer/';
+const UPDATE = {
+  manifest: REPO + 'plugin/manifest.json',
+  ccx: v => `${REPO}release/Import%20Styled%20Captions%20${v}.ccx`,
+};
+let latest = null;          // a newer version, once one is found
+let updating = false;
+
+function showVersion() {
+  $('version').textContent = `v${C.PLUGIN_VERSION}`;
+  setHidden($('version'), !!latest);
+  setHidden($('update'), !latest);
+  if (latest && !updating) $('update').textContent = `Update to ${latest}`;
+}
+
+async function checkUpdate(manual) {
+  if (typeof fetch !== 'function') { if (manual) show('updateNote', 'Checking for updates isn’t available here.'); return; }
+  if (manual) { $('checkUpdate').disabled = true; show('updateNote', 'Checking for updates…'); }
+  try {
+    const response = await fetch(`${UPDATE.manifest}?t=${Date.now()}`, {cache: 'no-store'});
+    if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+    const version = String((await response.json()).version || '');
+    latest = C.newerVersion(version, C.PLUGIN_VERSION) ? version : null;
+    showVersion();
+    if (manual) show('updateNote', latest ? `Version ${latest} is available.` : `You have the latest version (${C.PLUGIN_VERSION}).`);
+  } catch (e) {
+    if (manual) show('updateNote', `Couldn’t check for updates: ${C.errorInfo(e).message}`);
+  } finally {
+    $('checkUpdate').disabled = false;
+  }
+}
+
+async function installUpdate() {
+  if (!latest || updating) return;
+  const url = UPDATE.ccx(latest);
+  updating = true;
+  $('update').disabled = true;
+  $('update').textContent = 'Downloading…';
+  show('updateNote', '');
+  try {
+    const response = await fetch(url, {cache: 'no-store'});
+    if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+    const bytes = await response.arrayBuffer();
+    const head = new Uint8Array(bytes, 0, Math.min(2, bytes.byteLength));
+    if (bytes.byteLength < 1000 || head[0] !== 0x50 || head[1] !== 0x4b) throw new Error('the download wasn’t a plugin package');
+    const fs = uxp.storage.localFileSystem;
+    const folder = await fs.getTemporaryFolder();
+    const file = await folder.createFile(`Import Styled Captions ${latest}.ccx`, {overwrite: true});
+    await file.write(bytes, {format: uxp.storage.formats.binary});
+    const failed = await uxp.shell.openPath(file.nativePath, 'Installs the Import Styled Captions update.');
+    if (failed) throw new Error(failed);
+    show('updateNote', `Creative Cloud is installing ${latest}. When it’s done, close and reopen this panel (or restart Premiere).`);
+    $('update').textContent = 'Installing…';
+  } catch (e) {
+    let opened = false;
+    try { opened = !(await uxp.shell.openExternal(url, 'Downloads the Import Styled Captions update.')); } catch (x) { opened = false; }
+    show('updateNote', opened
+      ? `The update couldn’t install from here (${C.errorInfo(e).message}), so its download opened in your browser. Double-click the downloaded file to install it.`
+      : `The update couldn’t be downloaded (${C.errorInfo(e).message}). Get “Import Styled Captions ${latest}.ccx” from the project’s release folder.`);
+    $('update').disabled = false;
+    updating = false;
+    showVersion();
   }
 }
 
@@ -884,6 +991,9 @@ function start() {
   on('maxWords', 'change', () => { chosenWords = Number($('maxWords').value) || chosenWords; rememberLook(); render(); });
   on('split', 'change', () => { rememberLook(); render(); });
   on('placement', 'change', () => { rememberLook(); render(); });
+  on('update', 'click', installUpdate);
+  on('checkUpdate', 'click', () => checkUpdate(true));
+  showVersion();
   // 2. The menus and saved choices.
   try { buildMenus(savedLook()); } catch (e) { show('startup', `The style menus couldn’t be set up: ${e.message}`); }
   lastReport = storedReport();
@@ -902,6 +1012,7 @@ function start() {
     document.addEventListener('visibilitychange', () => refreshSequence());
     const poll = () => { refreshSequence().then(() => setTimeout(poll, POLL_MS), () => setTimeout(poll, POLL_MS)); };
     setTimeout(poll, POLL_MS);
+    setTimeout(() => checkUpdate(false), 1500);   // quietly, once the panel has settled
   }
 }
 

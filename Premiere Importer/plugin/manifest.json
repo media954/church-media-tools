@@ -1,7 +1,7 @@
 {
   "id": "com.mediatools.styledcaptions",
   "name": "Import Styled Captions",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "main": "index.html",
   "manifestVersion": 5,
   "host": {
@@ -10,7 +10,9 @@
   },
   "requiredPermissions": {
     "localFileSystem": "request",
-    "clipboard": "readAndWrite"
+    "clipboard": "readAndWrite",
+    "network": { "domains": ["https://raw.githubusercontent.com"] },
+    "launchProcess": { "schemes": ["https"], "extensions": [".ccx"] }
   },
   "entrypoints": [
     {

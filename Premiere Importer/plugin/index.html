@@ -7,8 +7,13 @@
 <body>
 <main>
   <header class="head">
-    <h1>Styled captions</h1>
+    <div class="title-row">
+      <h1>Styled captions</h1>
+      <span id="version" class="version"></span>
+      <button id="update" class="pill is-hidden"></button>
+    </div>
     <p id="timeline" class="timeline">Timeline · looking…</p>
+    <p id="updateNote" class="hint is-hidden" role="status"></p>
   </header>
   <!-- Start-up problems: always visible, even if the rest of the panel can't start. -->
   <p id="startup" class="error-text is-hidden" role="alert"></p>
@@ -29,17 +34,20 @@
     <h2><label for="preset">Style</label></h2>
     <select id="preset" class="wide"></select>
     <div id="sample" class="sample"><span id="sampleText"></span></div>
-    <div id="wordsRow" class="row"><label for="maxWords">Words per caption</label><select id="maxWords"></select></div>
-    <p id="oneWord" class="hint is-hidden">One word at a time.</p>
-    <p id="cueNote" class="hint is-hidden">This file has whole-caption timing; each caption keeps its original time.</p>
-    <label id="splitRow" class="check is-hidden"><input type="checkbox" id="split"> Split long captions (times are estimated)</label>
   </section>
 
   <section class="group">
-    <div class="row"><label for="placement">Start at</label>
-      <select id="placement"><option value="start">Timeline start</option><option value="playhead">Playhead</option></select>
+    <h2>Placement</h2>
+    <div class="settings">
+      <div class="row"><label for="placement">Start at</label>
+        <select id="placement"><option value="start">Timeline start</option><option value="playhead">Playhead</option></select>
+      </div>
+      <p id="startTime" class="row-note is-hidden"></p>
+      <div id="wordsRow" class="row"><label for="maxWords">Words per caption</label><select id="maxWords"></select></div>
+      <p id="oneWord" class="row-note is-hidden">One word at a time.</p>
+      <p id="cueNote" class="row-note is-hidden">This file has whole-caption timing; each caption keeps its original time.</p>
+      <label id="splitRow" class="row check is-hidden"><input type="checkbox" id="split"> Split long captions (times are estimated)</label>
     </div>
-    <p id="startTime" class="hint is-hidden"></p>
   </section>
 
   <p id="warning" class="warning is-hidden"></p>
@@ -56,7 +64,7 @@
     </div>
   </section>
 
-  <section class="group">
+  <footer class="foot">
     <button id="troubleToggle" class="quiet disclosure">Troubleshooting ▸</button>
     <div id="trouble" class="is-hidden">
       <p class="label">Last import</p>
@@ -73,8 +81,10 @@
         <button id="testCancel" class="quiet">Cancel</button>
       </div>
       <pre id="checkReport"></pre>
+      <p class="label">Updates</p>
+      <button id="checkUpdate">Check for updates</button>
     </div>
-  </section>
+  </footer>
 </main>
 <script src="captions-core.js"></script>
 <script src="main.js"></script>

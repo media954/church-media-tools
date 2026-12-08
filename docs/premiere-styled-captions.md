@@ -54,9 +54,9 @@ to the captions the way the glow is added.
 
 ## Install
 
-1. Download [`Import Styled Captions 1.0.3.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.3.ccx)
+1. Download [`Import Styled Captions 1.0.4.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.4.ccx)
    (it's kept in the repository at `Premiere Importer/release/`). From a terminal on the Mac:
-   `curl -L -o "$HOME/Downloads/Import Styled Captions 1.0.3.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.3.ccx"`
+   `curl -L -o "$HOME/Downloads/Import Styled Captions 1.0.4.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.4.ccx"`
 2. Quit Premiere, then double-click the `.ccx` file. Creative Cloud installs it (it may say the plugin isn't from the
    Adobe marketplace; that's expected for a plugin made for this church).
 3. Open Premiere. The panel is under **Window › UXP Plugins › Import Styled Captions** (in some versions the menu is
@@ -64,6 +64,12 @@ to the captions the way the glow is added.
 
 If double-clicking doesn't install it, use Adobe's **UXP Developer Tool**: **Add Plugin**, choose `manifest.json`
 inside the unzipped `.ccx` (it's a zip file), then **Load**.
+
+**Updates (from 1.0.4).** When the panel opens it checks this repository for a newer plugin. If there is one, the
+version in the header becomes **Update to X**. Click it: the panel downloads the `.ccx` and opens it, and Creative
+Cloud installs it; then close and reopen the panel (or restart Premiere). If it can't open the installer, it opens
+the download in the browser instead; double-click the downloaded file. **Troubleshooting › Check for updates** checks
+by hand. Nothing installs without that click.
 
 ## Use
 
@@ -142,7 +148,7 @@ At the bottom of the panel, closed until you open it:
 
 1. Copy the two exported templates into `Premiere Importer/plugin/templates/`, named exactly
    `White single-word.mogrt` and `Gold with black box.mogrt`.
-2. Run `python3 "Premiere Importer/build.py"`. It makes `Premiere Importer/dist/Import Styled Captions 1.0.3.ccx`, and
+2. Run `python3 "Premiere Importer/build.py"`. It makes `Premiere Importer/dist/Import Styled Captions 1.0.4.ccx`, and
    refuses if a template is missing.
 3. Raise `version` in `Premiere Importer/plugin/manifest.json` first, so Premiere sees an update, and copy the new
    `.ccx` into `Premiere Importer/release/` (replacing the old one) so the download link above serves it. It can also be
@@ -162,7 +168,9 @@ On Windows, without Premiere (there's no Premiere on the development PC):
   run them.
   Since 1.0.3 it also checks writing older (JSON) template text structurally, with quotes, backslashes and `$`
   patterns kept exactly; reading text back; turning any thrown value into a message and code; and taking names and
-  paths out of shared details. 36 checks.
+  paths out of shared details. Since 1.0.4 it also checks finding text in a value wrapped more than once (MogrtText
+  by class or `setText`, or JSON), describing values for the report, telling a read failure, an unsupported format
+  and a missing control apart, and comparing versions for updates. 40 checks.
 - `Premiere Importer/test/panel.test.html`: the real panel in a 360 px frame, started the way Premiere's plugin
   engine starts it (no `Option`, no `replaceChildren`, no demo mode), with a pretend `premierepro` and `uxp` that
   have tracks with clips, locked tracks, a selection, transactions and a clipboard. These are browser mocks, not
@@ -174,7 +182,16 @@ On Windows, without Premiere (there's no Premiere on the development PC):
   an honest count and a retry that adds only the rest with no doubles and the editor's selection kept; Copy details
   without names, paths or caption text; the report surviving the panel closing; no clipboard; Insert test graphics
   asking first and never running by itself; and the 360 × 520 layout (spacing, sizes, Add within one short scroll,
-  keyboard order, no sideways scrolling, a refresh not moving what's on screen).
+  keyboard order, no sideways scrolling, a refresh not moving what's on screen). Since 1.0.4: 40 checks, adding the
+  three text problems (each with the host's own error and every control in Copy details, nothing left behind), text
+  wrapped twice, and updates (current: quiet; newer: download, written as binary, opened for Creative Cloud; no
+  installer: the browser; a bad download refused; offline: silent).
+
+**Real Premiere results** are kept apart from these. On 27.0.0 (the Mac, issue #3), 1.0.3 inserted the Gold graphic
+on V3 but stopped at text on caption 1 ("no editable text (TextLayer)"). 1.0.4 now reports which of the three it is,
+with every control's names, value type and any read error; that report is the next thing needed. Premiere 2026
+(26.2.2) is now on the Windows PC, but without Creative Cloud or the UXP Developer Tool there is no supported way to
+load the plugin there yet, so nothing has been run in it.
 - The panel in a browser with `?demo` on a pretend 1080 × 1350 sequence, for the look.
 
 **Not yet checked in Premiere** (no Premiere on the development PC, on Windows or Mac): installing the `.ccx`;
@@ -184,7 +201,8 @@ it); restoring the selection after a removal; the automatic timeline refresh; Co
 the glow and fonts; saving and reopening; and the real dock at 360 × 520 with a mouse wheel, a trackpad and the
 keyboard.
 
-On the Mac, to check 1.0.3: install it; with a spare timeline, run **Insert test graphics…** and keep its report;
+On the Mac, to check 1.0.4: install it; with a spare timeline, run **Insert test graphics…** and keep its report
+(it lists every control of both templates, and on a text failure says read failure, unsupported format or missing);
 add one cue, then a full file; open another timeline with the panel open and watch the header follow; try Playhead;
 click Stop part way and carry on; lock the top empty track and add; resize the dock to its smallest; save, close and
 reopen the project. After any failure, use **Copy details** and paste the report in the issue.

@@ -2,6 +2,40 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.16.0: A livelier Download tab, a bluer grey, and a Premiere panel that updates itself
+
+From the latest note on [issue #3](https://github.com/media954/church-media-tools/issues/3) and the requests that came with it.
+
+**Media Tools**
+
+- **The link bar's focus is quieter.** Clicking **Paste a video link** no longer draws a heavy ring. The bar takes a faint accent border and glow, and a thin accent line grows from the centre under it.
+- **Loading a link is a proper loading screen.** While a link is read, the page centres on a large progress ring. It shows the percent in the middle, with two orbiting dashes and a slow breathing glow, plus what's happening and a **Cancel** under it.
+- **Export options are cards, like Recent downloads.** Format, Quality, Subtitles, the folder, **Precise cuts** and **Even out loudness** are tiles that lift on hover and press in on click. Each shows its current value, and the folder tile has **Change…** in its corner.
+- **Full video / A section is a sliding pill.** The highlight springs between the two, and each has a small icon that animates when picked.
+- **A cleaner trimming timeline.** A thin rounded track, a soft accent band for the section, slim handles that grow on hover, and a playhead line with a dot. **At playhead** sets either end.
+- **Tabs.** History now slides in like the other tabs. Heading letters now trail in the direction you move, and fade toward the far end, so the motion reads properly. Going to Settings, the tab highlight and underline squish and fade out instead of sliding; leaving Settings, they grow back in place.
+- **Grey tone goes further toward blue.** The slider now runs Blue, Cool, Warm, and the old bluest setting is now the middle (the default). Saved settings move to the matching point on the new scale.
+
+**Import Styled Captions 1.0.4** ([download](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%201.0.4.ccx); install over 1.0.3)
+
+- **An update button.** On opening, the panel checks the repository for a newer version. If there is one, the version in the header becomes **Update to X**; one click downloads the `.ccx` and hands it to Creative Cloud's installer, or opens the download in the browser if that can't happen. **Troubleshooting › Check for updates** checks by hand.
+- **Text problems are told apart** (1.0.3 on Premiere 27.0.0 stopped with "no editable text (TextLayer)"). The text control is searched more thoroughly: values wrapped more than once, Premiere's `MogrtText` class, and the value at the clip's start when the start value won't read. If it still can't be set, the message says which problem it is:
+  - Premiere couldn't read the control, with Premiere's own error;
+  - the control came back in a form the plugin can't set, with what it was;
+  - there is no text control.
+  Copy details and Insert test graphics now list every control, with component and parameter names, match names, value types and any read error.
+- **A calmer panel.** Small labels instead of headings. **Start at** and **Words per caption** sit in one list with hairline rows. The version sits in the header, and Troubleshooting is a quiet footer.
+
+### What was checked, and where
+
+Automatic, on the Windows development PC. The Premiere checks are browser mocks, not Premiere:
+
+- `Premiere Importer/test/panel.test.html`: 40 checks, all pass. New ones cover the three text problems (each keeps the host's error and the control list in Copy details, and leaves nothing behind), text wrapped twice, and updates. For updates: when current, nothing is shown; when newer, the package is downloaded, written as binary and opened for the installer; with no installer, the browser opens; a bad download is refused; offline stays silent.
+- `Premiere Importer/test/core.test.html`: 40 checks, all pass.
+- Media Downloader: 140 Python tests; the only error is the known one needing FFmpeg, which isn't on this PC. New checks cover the grey-tone scale and moving saved settings to it. The Windows preview was checked by eye: the link-bar focus, loader, export cards, toggle, timeline, Settings squish and blue tone.
+
+**Not tested in Premiere.** Premiere 2026 (26.2.2) is now on the Windows PC. But with no Creative Cloud app or UXP Developer Tool there, the plugin couldn't be loaded into it, so nothing ran in a real Premiere. The update button's download and install, and the new text search on 27.0, still need the Mac. Run **Insert test graphics…** and share its report.
+
 ## 1.15.0: The Premiere panel checks every caption it adds, and gets simpler
 
 From the latest note on [issue #3](https://github.com/media954/church-media-tools/issues/3) ("get a caption onto the timeline and simplify the panel").

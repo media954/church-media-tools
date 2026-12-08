@@ -57,11 +57,20 @@ def preferences():
     try: return json.loads(PREFERENCES.read_text())
     except (OSError, ValueError): return {}
 
+# Grey tone, 0 to 100. Since 1.16.0 the slider runs blue, cool, warm: the old coolest grey sits at 50
+# and the blue end is new. A value saved on the old cool-to-warm scale is moved so it looks the same.
+TONE_SCALE = 2
+
+def old_tone(value):
+    return 5 * int((50 + value / 2) / 5 + 0.5)   # halves round up, onto the slider's steps of 5
+
 def client_preferences():
     saved = preferences()
     warmth = saved.get('warmth')
     if not valid_warmth(warmth):
-        warmth = 100 if saved.get('greys') == 'warm' else 0
+        warmth = 100 if saved.get('greys') == 'warm' else 50
+    elif saved.get('tone_scale') != TONE_SCALE:
+        warmth = old_tone(warmth)
     lightness = saved.get('lightness')
     if not valid_lightness(lightness): lightness = 0
     return dict(saved, destination=saved.get('destination',str(default_library())), warmth=warmth, lightness=lightness)
@@ -109,6 +118,7 @@ def save_preferences(req):
             if not valid_warmth(req['warmth']):
                 raise ValueError('Choose a grey tone between 0 and 100 in steps of 5.')
             data['warmth'] = req['warmth']
+            data['tone_scale'] = TONE_SCALE
             data.pop('greys', None)  # the old Cool/Warm choice, now carried by the slider
         data.pop('appearance',None)  # left over from the old appearance settings
         data.pop('premiere_style',None)  # the retired Premiere style reminder (1.9.0)

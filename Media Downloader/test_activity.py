@@ -1,4 +1,4 @@
-import os, sys, unittest
+import json, os, sys, unittest
 sys.path.insert(0, os.path.dirname(__file__))
 import server, progress
 
@@ -78,7 +78,11 @@ class AccentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = pathlib.Path(folder) / 'preferences.json'
             with mock.patch.object(server, 'PREFERENCES', path):
-                self.assertEqual(server.client_preferences()['warmth'], 0)
+                self.assertEqual(server.client_preferences()['warmth'], 50)   # the cool grey, now mid-scale
+                # Saved on the old cool-to-warm scale (before 1.16.0): moved so it looks the same.
+                for old, new in ((0, 50), (40, 70), (100, 100), (5, 55)):
+                    path.write_text(json.dumps({'warmth': old}))
+                    self.assertEqual(server.client_preferences()['warmth'], new, old)
                 path.write_text('{"greys":"warm","accent":"mint"}')
                 self.assertEqual(server.client_preferences()['warmth'], 100)
                 server.save_preferences({'warmth': 35})

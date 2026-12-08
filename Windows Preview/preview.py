@@ -64,7 +64,7 @@ VIDEO = {'site': 'Youtube', 'thumbnail': None, 'id': 'preview', 'title': 'Goodne
          'duration': 365, 'heights': [2160, 1080, 720, 480, 360],
          'subtitles': [{'value': 'Uploaded|en', 'label': 'English — Uploaded'},
                        {'value': 'YouTube auto-captions|en', 'label': 'English — YouTube auto-captions'}]}
-PREFERENCES = {'destination': DOWNLOADS, 'kind': 'mp4', 'cookies': '', 'level': False, 'accent': 'blue', 'warmth': 0,
+PREFERENCES = {'destination': DOWNLOADS, 'kind': 'mp4', 'cookies': '', 'level': False, 'accent': 'blue', 'warmth': 50,
                'caption_words': 4}
 JOBS = {}
 LOCK = threading.Lock()
@@ -295,7 +295,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/frame':
             return self.reply({'image': frame(float(req.get('time', 0))), 'time': req.get('time', 0)})
         if path == '/inspect':
-            return self.reply(plan([('Reading video information', 1.2, False)], result=dict(VIDEO, url=req.get('url', ''))))
+            return self.reply(plan([('Reading video information', 2.6, False)], result=dict(VIDEO, url=req.get('url', ''))))
         if path == '/engine/check':
             return self.reply(dict(ENGINE, available=ENGINE['source'] == 'bundled'))
         if path == '/download':

@@ -9,7 +9,7 @@
   'use strict';
 
   const TICKS_PER_SECOND = 254016000000;   // Premiere's tick, the same at every frame rate
-  const PLUGIN_VERSION = '1.0.3';   // keep in step with manifest.json
+  const PLUGIN_VERSION = '1.0.4';   // keep in step with manifest.json
   const MAX_WORDS = 12;
   /* The two looks the editor designed in Premiere and exported as Motion Graphics templates (issue #3).
      Each template is 1080 × 1350 (4:5) and has one editable text control, TextLayer. The look (font,
@@ -335,8 +335,8 @@
   }
 
   // The text in a value read back from a template parameter, or null if it can't be read.
-  function readTemplateText(value) {
-    const v = value && value.value !== undefined ? value.value : value;
+  function readTemplateText(value, TextClass) {
+    const v = unwrapValue(value, TextClass);
     if (v && typeof v.getText === 'function') { try { return String(v.getText()); } catch (e) { return null; } }
     if (typeof v === 'string') {
       try {
@@ -352,6 +352,95 @@
       } catch (e) { return null; }
     }
     return null;
+  }
+
+  // ---- Finding the template's text control ---------------------------------------------------------
+
+  // A text-capable value: Premiere 27's MogrtText (or anything with setText), or an older JSON string.
+  function textKind(v, TextClass) {
+    if (v === null || v === undefined) return null;
+    try { if (TextClass && v instanceof TextClass) return 'text'; } catch (e) { /* not a class here */ }
+    if (typeof v === 'object' && typeof v.setText === 'function') return 'text';
+    if (typeof v === 'string' && /textEditValue/.test(v)) return 'text-json';
+    return null;
+  }
+
+  /* A parameter's start value can arrive bare, or wrapped once or more in {value: …} (a keyframe).
+     Unwraps until it reaches text or something that isn't wrapped. */
+  function unwrapValue(value, TextClass) {
+    let v = value;
+    for (let i = 0; i < 4; i++) {
+      if (!v || typeof v !== 'object' || textKind(v, TextClass)) break;
+      let inner;
+      try { inner = v.value; } catch (e) { break; }
+      if (inner === undefined || inner === v) break;
+      v = inner;
+    }
+    return v;
+  }
+
+  // What a value is, for the report: its type, its class, and a few of its keys and methods.
+  function describeValue(v) {
+    if (v === null) return 'null';
+    if (v === undefined) return 'nothing';
+    if (typeof v === 'string') return `string(${v.length})${/textEditValue/.test(v) ? ' with textEditValue' : ''}`;
+    if (typeof v !== 'object' && typeof v !== 'function') return `${typeof v} ${String(v).slice(0, 24)}`;
+    const parts = [];
+    try { const ctor = v.constructor && v.constructor.name; parts.push(ctor && ctor !== 'Object' ? ctor : 'object'); } catch (e) { parts.push('object'); }
+    try { const keys = Object.keys(v).slice(0, 8); if (keys.length) parts.push(`keys ${keys.join(',')}`); } catch (e) { /* unlistable */ }
+    try {
+      const proto = Object.getPrototypeOf(v);
+      const methods = proto && proto !== Object.prototype
+        ? Object.getOwnPropertyNames(proto).filter(n => n !== 'constructor' && (() => { try { return typeof v[n] === 'function'; } catch (e) { return false; } })()).slice(0, 10)
+        : [];
+      if (methods.length) parts.push(`methods ${methods.join(',')}`);
+    } catch (e) { /* unlistable */ }
+    return parts.join('; ');
+  }
+
+  // Names a template's text control goes by: our templates' layer name, or After Effects' Source Text.
+  const isTextName = name => typeof name === 'string' && (name === TEXT_CONTROL || /^source text$/i.test(name.trim()));
+
+  /* Why no text control was found, from every parameter seen ({component, name, matchName, error, type}):
+     read — Premiere threw when the text control (or, with none named, any control) was read;
+     format — the control is there and readable, but its value isn't text this plugin can set;
+     missing — nothing in the template is a text control. The host's own error is kept. */
+  function textProblem(params) {
+    const list = params || [];
+    const named = list.filter(p => isTextName(p.name) || /text ?document|source ?text/i.test(p.matchName || ''));
+    const pool = named.length ? named : list;
+    const failed = pool.find(p => p.error) || named.find(p => p.type === 'null' || p.type === 'nothing');
+    if (failed) {
+      return {code: 'text-read',
+        message: `Premiere couldn’t read the template’s text control (${failed.name || 'unnamed'} in ${failed.component || 'the graphic'}): `
+          + (failed.error || `it returned ${failed.type === 'null' ? 'null' : 'no value'}.`)};
+    }
+    if (named.length) {
+      return {code: 'text-format',
+        message: `The template’s text control (${named[0].name}) came back as ${named[0].type}, which this plugin can’t set yet.`};
+    }
+    return {code: 'text-missing',
+      message: `The template has no editable text control (${TEXT_CONTROL}); ${list.length} other control${list.length === 1 ? '' : 's'} checked.`};
+  }
+
+  // One parameter as a report line.
+  function paramLine(p) {
+    return `${p.component || '?'}${p.componentMatch ? ` [${p.componentMatch}]` : ''} › ${p.name || '?'}`
+      + `${p.matchName ? ` [${p.matchName}]` : ''}: ${p.error ? `read failed: ${p.error}` : p.type}${p.kind ? ` → ${p.kind}` : ''}`;
+  }
+
+  // ---- Updates -------------------------------------------------------------------------------------
+
+  // True when version a (like 1.0.10) is newer than b; anything that isn't a version never is.
+  function newerVersion(a, b) {
+    const parse = v => /^\d+(\.\d+){0,2}$/.test(String(v || '').trim()) ? String(v).trim().split('.').map(Number) : null;
+    const x = parse(a), y = parse(b);
+    if (!x || !y) return false;
+    for (let i = 0; i < 3; i++) {
+      const d = (x[i] || 0) - (y[i] || 0);
+      if (d) return d > 0;
+    }
+    return false;
   }
 
   // ---- Diagnostics ---------------------------------------------------------------------------------
@@ -382,5 +471,6 @@
 
   return {PLUGIN_VERSION, TICKS_PER_SECOND, DEFAULTS, MAX_WORDS, PRESETS, DESIGN, TEXT_CONTROL, readFile, parseSrt, groupWords, splitCue,
           buildCaptions, overLimit, frameAt, toFrames, ticks, framesPerSecond, timecode, validate, fit, importId, itemName,
-          pending, preset, wordsFor, designFit, setLegacyText, readTemplateText, errorInfo, scrub};
+          pending, preset, wordsFor, designFit, setLegacyText, readTemplateText, errorInfo, scrub,
+          textKind, unwrapValue, describeValue, textProblem, paramLine, newerVersion};
 }));

@@ -271,6 +271,49 @@ test('Reading text back: MogrtText, JSON, or null when it can’t be read', () =
   eq([C.readTemplateText(null), C.readTemplateText('not json'), C.readTemplateText({value: 3})], [null, null, null]);
 });
 
+test('Finding text: MogrtText by class or setText, JSON strings, values wrapped more than once', () => {
+  class MogrtText { setText() {} }
+  const mt = new MogrtText();
+  class Bare {}
+  const bare = new Bare();
+  eq([C.textKind(mt, MogrtText), C.textKind(bare, Bare), C.textKind({setText() {}}), C.textKind('{"textEditValue":"x"}')],
+     ['text', 'text', 'text', 'text-json']);
+  eq([C.textKind(null), C.textKind(5), C.textKind({}), C.textKind('plain')], [null, null, null, null]);
+  ok(C.unwrapValue({value: {value: mt}}, MogrtText) === mt, 'two wrappers');
+  ok(C.unwrapValue(mt, MogrtText) === mt, 'no wrapper');
+  eq(C.unwrapValue({value: 7}), 7);
+  eq(C.readTemplateText({value: {value: {getText: () => 'Deep'}}}), 'Deep');
+});
+
+test('Describing values for the report', () => {
+  eq([C.describeValue(null), C.describeValue(undefined), C.describeValue('abc'), C.describeValue('{"textEditValue":""}')],
+     ['null', 'nothing', 'string(3)', 'string(20) with textEditValue']);
+  eq(C.describeValue({a: 1, b: 2}), 'object; keys a,b');
+  class Thing { getText() {} setFont() {} }
+  eq(C.describeValue(new Thing()), 'Thing; methods getText,setFont');
+});
+
+test('Text problems: read failure, unsupported format, missing control', () => {
+  const p = (name, extra) => Object.assign({component: 'Graphic Parameters', name, matchName: '', error: '', type: 'number 1'}, extra);
+  eq(C.textProblem([p('Opacity'), p('TextLayer', {error: 'Unable to get value [7]'})]),
+     {code: 'text-read', message: 'Premiere couldn’t read the template’s text control (TextLayer in Graphic Parameters): Unable to get value [7]'});
+  eq(C.textProblem([p('Source Text', {type: 'null'})]).code, 'text-read');
+  eq(C.textProblem([p('TextLayer', {type: 'TextDocument; keys text'})]),
+     {code: 'text-format', message: 'The template’s text control (TextLayer) came back as TextDocument; keys text, which this plugin can’t set yet.'});
+  eq(C.textProblem([p('Position'), p('Scale')]),
+     {code: 'text-missing', message: 'The template has no editable text control (TextLayer); 2 other controls checked.'});
+  eq(C.textProblem([p('Position', {error: 'boom'})]).code, 'text-read', 'with no named control, any unreadable one may be it');
+  eq(C.paramLine(Object.assign(p('TextLayer', {componentMatch: 'AE.ADBE Capsule', matchName: 'M1'}), {kind: 'text'})),
+     'Graphic Parameters [AE.ADBE Capsule] › TextLayer [M1]: number 1 → text');
+});
+
+test('Versions: only a real, newer version counts', () => {
+  eq([C.newerVersion('1.0.4', '1.0.3'), C.newerVersion('1.0.10', '1.0.9'), C.newerVersion('2', '1.9.9'), C.newerVersion('1.1.0', '1.0.99')],
+     [true, true, true, true]);
+  eq([C.newerVersion('1.0.3', '1.0.3'), C.newerVersion('1.0.2', '1.0.3'), C.newerVersion('', '1.0.3'), C.newerVersion('1.0.4-beta', '1.0.3'),
+      C.newerVersion(undefined, '1.0.3'), C.newerVersion('<html>', '1.0.3')], [false, false, false, false, false, false]);
+});
+
 test('Errors of every shape become a message and a code', () => {
   eq(C.errorInfo(new Error('boom')), {message: 'boom'});
   eq(C.errorInfo('plain'), {message: 'plain'});

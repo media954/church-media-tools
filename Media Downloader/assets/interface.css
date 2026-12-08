@@ -7,7 +7,7 @@
 
 :root {
   color-scheme: dark;
-  --warmth: 0%;
+  --warmth: 50%;
   --lightness: 0;
   --bg: #171719;
   --panel: #1c1c1f;
@@ -34,35 +34,38 @@
   --accent-surface: #30364c;
   --accent-hover: #3a4260;
 }
-/* Grey tone (Settings › Appearance): the slider blends every surface from the cool default to the
-   warm grey from the brief (#191816 canvas, #272421 card…), tuned to the same lightness as cool so
-   contrast holds all the way along. The warm end has to be warm enough to see: a few RGB steps
+/* Grey tone (Settings › Appearance): the slider blends every surface from a blue grey (0), through the
+   cool default (50), to the warm grey from the brief (100, #191816 canvas, #272421 card…), all tuned to
+   about the same lightness so contrast holds all the way along. The warm end has to be warm enough to see: a few RGB steps
    (as in the previous version) made the slider look broken. */
 @supports (color: color-mix(in srgb, black, white)) {
   :root {
-    --bg-tone: color-mix(in srgb, #171719, #181715 var(--warmth));
+    /* 0 blue, 50 the cool default, 100 warm: blue to cool over the first half, cool to warm over the second. */
+    --to-cool: clamp(0%, var(--warmth) * 2, 100%);
+    --to-warm: clamp(0%, (var(--warmth) - 50%) * 2, 100%);
+    --bg-tone: color-mix(in srgb, color-mix(in srgb, #111621, #171719 var(--to-cool)), #181715 var(--to-warm));
     --bg: var(--bg-tone);
-    --panel-tone: color-mix(in srgb, #1c1c1f, #1e1c1a var(--warmth));
+    --panel-tone: color-mix(in srgb, color-mix(in srgb, #151b27, #1c1c1f var(--to-cool)), #1e1c1a var(--to-warm));
     --panel: var(--panel-tone);
-    --card-tone: color-mix(in srgb, #222225, #25221f var(--warmth));
+    --card-tone: color-mix(in srgb, color-mix(in srgb, #1a212f, #222225 var(--to-cool)), #25221f var(--to-warm));
     --card: var(--card-tone);
-    --control-tone: color-mix(in srgb, #29292e, #2c2925 var(--warmth));
+    --control-tone: color-mix(in srgb, color-mix(in srgb, #212a3b, #29292e var(--to-cool)), #2c2925 var(--to-warm));
     --control: var(--control-tone);
-    --control-hover-tone: color-mix(in srgb, #323238, #35322e var(--warmth));
+    --control-hover-tone: color-mix(in srgb, color-mix(in srgb, #293346, #323238 var(--to-cool)), #35322e var(--to-warm));
     --control-hover: var(--control-hover-tone);
-    --line-tone: color-mix(in srgb, #38383f, #3b3834 var(--warmth));
+    --line-tone: color-mix(in srgb, color-mix(in srgb, #2e3950, #38383f var(--to-cool)), #3b3834 var(--to-warm));
     --line: var(--line-tone);
-    --line-strong-tone: color-mix(in srgb, #45454d, #494541 var(--warmth));
+    --line-strong-tone: color-mix(in srgb, color-mix(in srgb, #39465f, #45454d var(--to-cool)), #494541 var(--to-warm));
     --line-strong: var(--line-strong-tone);
-    --hover-border-tone: color-mix(in srgb, #50505a, #54514c var(--warmth));
+    --hover-border-tone: color-mix(in srgb, color-mix(in srgb, #45536f, #50505a var(--to-cool)), #54514c var(--to-warm));
     --hover-border: var(--hover-border-tone);
-    --focus-border-tone: color-mix(in srgb, #6e6e78, #726f6a var(--warmth));
+    --focus-border-tone: color-mix(in srgb, color-mix(in srgb, #5e6b8a, #6e6e78 var(--to-cool)), #726f6a var(--to-warm));
     --focus-border: var(--focus-border-tone);
-    --screen-tone: color-mix(in srgb, #111113, #13110d var(--warmth));
+    --screen-tone: color-mix(in srgb, color-mix(in srgb, #0b1019, #111113 var(--to-cool)), #13110d var(--to-warm));
     --screen: var(--screen-tone);
-    --ink-tone: color-mix(in srgb, #eeeef1, #f1eeea var(--warmth));
+    --ink-tone: color-mix(in srgb, color-mix(in srgb, #edf1f8, #eeeef1 var(--to-cool)), #f1eeea var(--to-warm));
     --ink: var(--ink-tone);
-    --muted-tone: color-mix(in srgb, #a5a5ae, #aba59e var(--warmth));
+    --muted-tone: color-mix(in srgb, color-mix(in srgb, #a0a9bd, #a5a5ae var(--to-cool)), #aba59e var(--to-warm));
     --muted: var(--muted-tone);
   }
 }
@@ -136,7 +139,7 @@ button:active:not(:disabled) {
   transition-duration: .06s, .06s, .06s, .06s, .08s; transition-timing-function: ease-out;
 }
 button:disabled { opacity: .5; cursor: default; transform: none; }
-.rail button, .rail button:hover:not(:disabled), .rail button:active:not(:disabled) { transition: none; transform: translateX(-50%); }
+.rail button, .rail button:hover:not(:disabled), .rail button:active:not(:disabled) { transition: none; }
 /* Inside grouped controls a lift would open a gap; they only squeeze. */
 .toggle button:hover:not(:disabled), .stepper .step-button:hover:not(:disabled) { transform: none; }
 button.primary { background: var(--primary); color: var(--primary-ink); font-weight: 600; }
@@ -277,14 +280,30 @@ button.icon-button.active, button.icon-button.active:hover:not(:disabled) { back
 .empty-state { text-align: center; display: grid; gap: 8px; margin-bottom: 10px; }
 .empty-state h1 { font-size: 26px; }
 .link-form {
-  display: flex; align-items: center; gap: 6px;
+  position: relative; display: flex; align-items: center; gap: 6px;
   padding: 5px 5px 5px 14px;
   background: var(--card); border: 1px solid var(--line-strong); border-radius: 12px;
+  transition: border-color .25s ease, background-color .25s ease, box-shadow .35s ease;
 }
-/* One accented outline at a time: the field when typing, the button when it has keyboard focus.
-   The bar around them keeps its resting border. */
+/* Typing in the link bar: no hard outline. The whole bar warms slightly toward the accent, lifts on a
+   soft shadow, a thin accent line grows from the middle along its foot, and the link icon tilts and
+   takes the accent. The Load button keeps its own ring for the keyboard. */
+.link-form::after {
+  content: ""; position: absolute; left: 16px; right: 16px; bottom: -1px; height: 1.5px; border-radius: 2px;
+  background: var(--accent); transform: scaleX(0); opacity: 0; pointer-events: none;
+  transition: transform .45s cubic-bezier(.22, 1, .36, 1), opacity .25s ease;
+}
+.link-form:focus-within:has(#url:focus) {
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line-strong));
+  background: color-mix(in srgb, var(--accent) 3%, var(--card));
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 7%, transparent), 0 14px 32px -22px #000;
+}
+.link-form:has(#url:focus)::after { transform: scaleX(1); opacity: .7; }
+.link-form:has(#url:focus) img { filter: drop-shadow(0 0 0 var(--accent)); opacity: 1; }
 .link-form #url { flex: 1; min-width: 0; margin-left: -8px; padding-inline: 10px; border: 1px solid transparent; background: transparent; }
-.link-form #url:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.link-form #url:focus, .link-form #url:focus-visible { border-color: transparent; box-shadow: none; }
+.link-form #url::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.link-form:has(#url:disabled) { opacity: .6; }
 .link-form button { min-height: 34px; }
 .link-form #load { padding-inline: 16px; }
 #emptyState:not(.hidden) ~ .link-form #newDownload { display: none; }
@@ -319,13 +338,31 @@ button.icon-button.active, button.icon-button.active:hover:not(:disabled) { back
 .source-text { min-width: 0; display: grid; }
 .source-text h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .source-text > span { font-size: 13px; }
+/* Full video / A section: a pill slides under the choice with a little spring, and the chosen icon acts
+   out its meaning (the film strip settles in, the scissors snip). */
 .toggle {
-  flex: none; display: flex; gap: 2px;
-  padding: 3px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px;
+  position: relative; flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 0;
+  padding: 3px; background: var(--bg); border: 1px solid var(--line); border-radius: 11px;
 }
-.toggle button { min-height: 28px; min-width: 104px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); }
-.toggle button:hover:not(:disabled) { color: var(--ink); background: var(--control); }
-.toggle button.active { background: var(--control-hover); color: var(--ink); }
+.toggle-glider {
+  position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); border-radius: 8px;
+  background: var(--accent-surface); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent), 0 6px 14px -10px #000;
+  transition: transform .42s cubic-bezier(.34, 1.45, .64, 1);
+}
+.toggle:has(#section.active) .toggle-glider { transform: translateX(100%); }
+.toggle button {
+  position: relative; z-index: 1; min-height: 30px; min-width: 118px; padding-inline: 12px;
+  border: 0; border-radius: 8px; background: transparent; color: var(--muted);
+}
+.toggle button:hover:not(:disabled) { color: var(--ink); background: color-mix(in srgb, var(--control) 60%, transparent); }
+.toggle button.active, .toggle button.active:hover:not(:disabled) { color: var(--accent); background: transparent; }
+.toggle-icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
+  transform-box: fill-box; transform-origin: center; transition: transform .4s cubic-bezier(.34, 1.56, .64, 1); }
+.toggle button:hover:not(:disabled) .toggle-icon { transform: scale(1.12); }
+@keyframes film-in { 0% { transform: translateY(-3px) scale(.9); } 60% { transform: translateY(1px) scale(1.06); } 100% { transform: none; } }
+@keyframes snip { 0%, 100% { transform: rotate(0); } 30% { transform: rotate(-16deg) scale(1.1); } 60% { transform: rotate(8deg); } }
+#full.active .toggle-icon { animation: film-in .45s ease-out; }
+#section.active .toggle-icon { animation: snip .5s ease-out; }
 
 .preview-card { flex: 1 1 auto; display: flex; flex-direction: column; padding: 10px; }
 .screen {
@@ -341,29 +378,45 @@ button.icon-button.active, button.icon-button.active:hover:not(:disabled) { back
 }
 #frameStatus:empty { display: none; }
 
-.trim { flex: none; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+/* Trimming: a quiet, minimal timeline. One slim rounded track; the chosen part is a soft accent band
+   with rounded ends; the handles are slim pills that grow under the pointer; the playhead is a hairline
+   with a dot on top. Times sit small and faint below; tools are quiet chips. */
+.trim { flex: none; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .trim-header, .trim-meta, .trim-actions { display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; }
 .trim-header { justify-content: space-between; }
+.trim-meta b { font-weight: 600; }
 .trim-meta span { font-size: 12px; font-variant-numeric: tabular-nums; }
 .trim-actions { gap: 2px; }
 .trim-actions .loop { font-size: 12px; color: var(--muted); padding: 0 8px 0 4px; }
-.trim-actions button, .trim-fields button { min-height: 28px; padding-inline: 8px; font-size: 12px; }
-.rail {
-  height: 34px; position: relative; margin: 6px 8px 0; cursor: crosshair; touch-action: none;
-  background: repeating-linear-gradient(to right, var(--line-strong) 0 1px, transparent 1px 3.5714%) center / 100% 9px no-repeat,
-              linear-gradient(var(--line-strong), var(--line-strong)) center / 100% 1px no-repeat;
+.trim-actions button, .trim-fields button { min-height: 26px; padding-inline: 9px; font-size: 12px; border-radius: 13px; }
+.rail { height: 36px; position: relative; margin: 10px 8px 0; cursor: pointer; touch-action: none; }
+.rail::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 6px; transform: translateY(-50%);
+  border-radius: 3px; background: var(--control-hover); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line-strong) 60%, transparent);
 }
-.selection { position: absolute; top: 9px; height: 16px; background: rgba(214, 214, 218, .28); border-block: 1px solid var(--timeline); }
-.rail button { position: absolute; top: 4px; height: 26px; min-height: 0; padding: 0; transform: translateX(-50%); touch-action: none; cursor: ew-resize; }
-.rail .handle { width: 12px; border: 2px solid var(--timeline); border-radius: 5px; background: var(--control); z-index: 2; }
-.rail .playhead { width: 3px; height: 34px; top: 0; border: 0; border-radius: 1px; background: var(--timeline); z-index: 3; }
-.rail .handle:hover:not(:disabled) { border-color: var(--timeline); }
-.rail .playhead:hover { background: #fff; }
-.rail .playhead::before { content: ""; position: absolute; inset: 0 -4px; }
-.ticks { display: flex; justify-content: space-between; margin: 2px 2px 8px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.selection {
+  position: absolute; top: 50%; height: 12px; transform: translateY(-50%); border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.rail button { position: absolute; top: 50%; min-height: 0; padding: 0; transform: translate(-50%, -50%); touch-action: none; cursor: ew-resize; }
+.rail .handle {
+  width: 8px; height: 24px; border: 0; border-radius: 4px; background: var(--ink); z-index: 2;
+  box-shadow: 0 2px 6px #0008; transition: height .2s ease, width .2s ease !important;
+}
+.rail .handle:hover:not(:disabled), .rail .handle:focus-visible { width: 10px; height: 28px; background: #fff; }
+.rail .playhead { width: 2px; height: 36px; border: 0; border-radius: 1px; background: var(--accent); z-index: 3; }
+.rail .playhead::after {
+  content: ""; position: absolute; left: 50%; top: -3px; width: 8px; height: 8px; border-radius: 50%;
+  transform: translateX(-50%); background: var(--accent); box-shadow: 0 0 0 2px var(--card);
+}
+.rail .playhead:hover { background: var(--accent); }
+.rail .playhead::before { content: ""; position: absolute; inset: 0 -5px; }
+.rail button, .rail button:hover:not(:disabled), .rail button:active:not(:disabled) { transform: translate(-50%, -50%); }
+.ticks { display: flex; justify-content: space-between; margin: 4px 2px 10px; color: var(--muted); opacity: .7; font-size: 10.5px; font-variant-numeric: tabular-nums; }
 .trim-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }
-.trim-fields > div { display: grid; grid-template-columns: 34px minmax(80px, 1fr) auto; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
-.trim-fields input { min-height: 30px; min-width: 0; color: var(--ink); font-variant-numeric: tabular-nums; }
+.trim-fields > div { display: grid; grid-template-columns: 34px minmax(80px, 1fr) auto; gap: 6px; align-items: center; font-size: 12.5px; color: var(--muted); }
+.trim-fields input { min-height: 30px; min-width: 0; color: var(--ink); font-variant-numeric: tabular-nums; background: var(--bg); border-color: var(--line); }
 
 /* Job bar: the status and the next step, always at the foot of the page. */
 .job-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
@@ -429,9 +482,9 @@ summary:hover { color: var(--ink); }
 }
 #warmth::-webkit-slider-runnable-track {
   height: 8px; border-radius: 4px;
-  background: linear-gradient(to right, #4a4a55, #5a4c3c); box-shadow: inset 0 0 0 1px #ffffff14;
+  background: linear-gradient(to right, #34456f, #4a4a55, #5a4c3c); box-shadow: inset 0 0 0 1px #ffffff14;
 }
-#warmth::-moz-range-track { height: 8px; border-radius: 4px; background: linear-gradient(to right, #4a4a55, #5a4c3c); }
+#warmth::-moz-range-track { height: 8px; border-radius: 4px; background: linear-gradient(to right, #34456f, #4a4a55, #5a4c3c); }
 #lightness::-webkit-slider-runnable-track {
   height: 8px; border-radius: 4px;
   background: linear-gradient(to right, #0c0c0d, #3d3d42); box-shadow: inset 0 0 0 1px #ffffff1f;
@@ -485,13 +538,104 @@ summary:hover { color: var(--ink); }
 .pager button[data-step="1"]:hover:not(:disabled) { transform: translateX(2px); }
 .pager button[data-step="-1"]:hover:not(:disabled) { transform: translateX(-2px); }
 
-.export-options { padding-block: 8px; }
-.export-options summary {
-  width: 100%; min-height: 30px; padding-block: 5px; color: var(--ink);
+/* Export: a row of cards like Recent downloads. Each card is its own control: the menu fills the whole
+   card (click anywhere to open it), a folder card opens the folder picker, a switch card toggles. They
+   lift on hover and squeeze when pressed, like the other cards. */
+.export-options:not(.hidden) { display: grid; gap: 6px; }
+#optionsSummary { font-size: 12px; overflow-wrap: anywhere; text-align: right; }
+.option-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(136px, 1fr)); gap: 8px; }
+.option-tile {
+  position: relative; min-width: 0; min-height: 58px; display: grid; align-content: center; gap: 1px;
+  padding: 9px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; cursor: pointer;
+  transition: background-color .16s ease, border-color .16s ease, box-shadow .2s ease, transform .32s cubic-bezier(.34, 1.56, .64, 1);
 }
-.export-options summary strong { margin-left: 4px; font-weight: 600; }
-#optionsSummary { color: var(--muted); margin-left: 12px; overflow-wrap: anywhere; }
-.export-options[open] .settings-grid { padding-block: 10px 4px; }
+.option-tile:hover:not(:has(:disabled)) {
+  background: var(--control); border-color: var(--line-strong); transform: translateY(-2px); box-shadow: 0 10px 18px -14px #000;
+}
+.option-tile:active:not(:has(:disabled)) { transform: scale(.97); box-shadow: none; transition-duration: .08s; }
+.option-tile:focus-within { border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong)); }
+.option-tile:has(:disabled) { opacity: .55; cursor: default; }
+.tile-label {
+  position: relative; z-index: 2; display: flex; align-items: center; gap: 6px; pointer-events: none;
+  font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted);
+}
+.tile-label .note-dot { pointer-events: auto; width: 15px; height: 15px; font-size: 10px; text-transform: none; letter-spacing: 0; }
+/* The menu covers the card, invisible; the chosen value is drawn in .tile-value (kept in step by
+   interface.js), because browsers centre a menu's own text and ignore its padding. */
+.option-tile select {
+  position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0;
+  border: 0; border-radius: 10px; background: transparent; cursor: pointer; opacity: 0;
+  -webkit-appearance: none; appearance: none;
+}
+.tile-value {
+  position: relative; z-index: 2; pointer-events: none; padding-right: 18px; font-weight: 600; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.option-tile select:focus, .option-tile select:focus-visible { border: 0; box-shadow: none; outline: none; }
+.option-tile:has(select)::after {   /* the chevron */
+  content: ""; position: absolute; right: 13px; bottom: 15px; width: 6px; height: 6px; pointer-events: none; z-index: 2;
+  border-right: 1.75px solid var(--muted); border-bottom: 1.75px solid var(--muted); transform: rotate(45deg);
+  transition: transform .3s cubic-bezier(.34, 1.56, .64, 1);
+}
+.option-tile:has(select):hover::after { transform: translateY(2px) rotate(45deg); border-color: var(--ink); }
+.option-tile select, .option-tile option { font-size: 14px; }
+.option-tile option { background: var(--card); color: var(--ink); }
+/* Save to: the folder's name, the whole card opens the picker. */
+.folder-tile #destination {
+  min-height: 0; padding: 0; border: 0; background: transparent; font-weight: 600; pointer-events: none;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink);
+}
+.folder-tile .tile-cover {
+  position: absolute; inset: 0; z-index: 1; min-height: 0; border-radius: 10px; background: transparent;
+  justify-content: flex-end; align-items: flex-start; padding: 8px 12px 0; font-size: 11.5px; color: var(--muted);
+}
+.folder-tile .tile-cover:hover:not(:disabled), .folder-tile .tile-cover:active:not(:disabled) { background: transparent; transform: none; color: var(--accent); }
+/* Switch cards: the checkbox drawn as a small switch. */
+.switch-row { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.switch-tile input {
+  -webkit-appearance: none; appearance: none; position: relative; flex: none; width: 30px; height: 18px; margin: 0;
+  border-radius: 9px; background: var(--line-strong); cursor: pointer; transition: background-color .2s ease;
+}
+.switch-tile input::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--ink);
+  box-shadow: 0 1px 3px #0008; transition: transform .35s cubic-bezier(.34, 1.56, .64, 1);
+}
+.switch-tile input:checked { background: var(--accent); }
+.switch-tile input:checked::after { transform: translateX(12px); background: var(--primary-ink); }
+
+/* Reading a link: the ring takes the middle of the page. */
+#downloadTab.is-loading { justify-content: center; }
+#downloadTab.is-loading .link-form { opacity: .55; }
+.loading-stage:not(.hidden) {
+  display: grid; justify-items: center; gap: 6px; padding-block: 24px 12vh; text-align: center;
+  animation: loader-in .5s cubic-bezier(.22, 1, .36, 1);
+}
+@keyframes loader-in { from { opacity: 0; transform: scale(.9); } to { opacity: 1; transform: none; } }
+.loader { position: relative; width: min(220px, 46vw, 34vh); aspect-ratio: 1; margin-bottom: 14px; display: grid; place-items: center;
+  animation: loader-breathe 2.4s ease-in-out infinite; }
+@keyframes loader-breathe { 50% { transform: scale(1.025); } }
+.loader::before {   /* a soft glow behind the ring */
+  content: ""; position: absolute; inset: 14%; border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%);
+  filter: blur(6px);
+}
+.loader svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.loader circle { fill: none; stroke-linecap: round; }
+.loader-track { stroke: var(--control-hover); stroke-width: 7; }
+.loader-progress { stroke: var(--accent); stroke-width: 7; stroke-dasharray: 100; stroke-dashoffset: 100;
+  transition: stroke-dashoffset .5s cubic-bezier(.22, 1, .36, 1); filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 50%, transparent)); }
+.loader-orbit { stroke: color-mix(in srgb, var(--accent) 55%, transparent); stroke-width: 3; stroke-dasharray: 18 82;
+  transform-origin: 80px 80px; animation: orbit 1.6s linear infinite; }
+.loader-orbit.second { stroke: color-mix(in srgb, var(--ink) 30%, transparent); stroke-width: 2; stroke-dasharray: 6 94;
+  animation-duration: 2.3s; animation-direction: reverse; }
+@keyframes orbit { to { transform: rotate(360deg); } }
+.loader-percent { position: relative; font-size: clamp(24px, 4.5vh, 34px); font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.loader-percent:empty::before { content: ""; display: block; width: 10px; height: 10px; border-radius: 50%; background: var(--accent);
+  animation: loader-dot 1s ease-in-out infinite; }
+@keyframes loader-dot { 50% { transform: scale(1.6); opacity: .5; } }
+#loaderTitle { font-size: 17px; font-weight: 600; }
+#loaderDetail { font-size: 13px; min-height: 1.4em; }
+#loaderCancel { margin-top: 8px; }
 
 .lyric-workflow { display: grid; gap: 14px; }
 .recording-options summary { color: var(--ink); min-height: 30px; padding-block: 5px; }
@@ -651,5 +795,7 @@ dialog .row { display: flex; align-items: center; justify-content: space-between
   .tabs button:active:not(:disabled) .tab-label, .tab-icon, .gear-icon, .swatch-dot, #play img, .link-form img {
     transform: none !important;
   }
-  .rail button, .rail button:hover:not(:disabled), .rail button:active:not(:disabled) { transform: translateX(-50%) !important; }
+  .rail button, .rail button:hover:not(:disabled), .rail button:active:not(:disabled) { transform: translate(-50%, -50%) !important; }
+  .toggle-glider, .link-form, .link-form::after, .option-tile { transition: none !important; }
+  .loader svg, .loader-orbit, .loader { animation: none !important; }
 }

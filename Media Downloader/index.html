@@ -15,6 +15,8 @@
   <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 3.5v10.5"/><path d="M7.5 9.5 12 14l4.5-4.5"/><path d="M4 14.5v3A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5v-3"/></symbol>
   <symbol id="icon-captions" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M7.5 13.5h9"/><path d="M9.5 16.5h5"/></symbol>
   <symbol id="icon-history" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9"/><path d="M4.5 4.5V9H9"/><path d="M12 8v4.25l3 1.75"/></symbol>
+  <symbol id="icon-film" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M3.5 9.5h17"/><path d="M3.5 14.5h17"/><path d="M8 5v14"/><path d="M16 5v14"/></symbol>
+  <symbol id="icon-scissors" viewBox="0 0 24 24"><circle cx="6.5" cy="7" r="2.5"/><circle cx="6.5" cy="17" r="2.5"/><path d="M8.6 8.4 19.5 17"/><path d="M8.6 15.6 19.5 7"/></symbol>
   <symbol id="icon-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
 </svg>
 <div id="appShell">
@@ -50,6 +52,21 @@
         <button id="clipUse" type="button" class="ghost"></button>
         <button id="clipDismiss" type="button" class="ghost" aria-label="Don’t use the copied link">×</button>
       </div>
+      <!-- While a link is read: one big, lively ring in the middle of the page. -->
+      <div id="loadingStage" class="loading-stage hidden" role="status" aria-live="polite">
+        <div class="loader" aria-hidden="true">
+          <svg viewBox="0 0 160 160">
+            <circle class="loader-track" cx="80" cy="80" r="68"/>
+            <circle class="loader-progress" id="loaderArc" cx="80" cy="80" r="68" pathLength="100"/>
+            <circle class="loader-orbit" cx="80" cy="80" r="54" pathLength="100"/>
+            <circle class="loader-orbit second" cx="80" cy="80" r="54" pathLength="100"/>
+          </svg>
+          <b id="loaderPercent" class="loader-percent"></b>
+        </div>
+        <b id="loaderTitle">Reading video information</b>
+        <span id="loaderDetail" class="muted"></span>
+        <button id="loaderCancel" type="button" class="ghost">Cancel</button>
+      </div>
       <section id="batchPanel" class="card batch-panel hidden" aria-labelledby="batchHeading">
         <div class="section-head">
           <h2 id="batchHeading">Several links</h2>
@@ -78,8 +95,9 @@
             <span class="muted"><span id="sourceMeta"></span> · <a id="external" target="_blank" rel="noreferrer">Open original</a></span>
           </div>
           <div class="toggle" aria-label="What to download">
-            <button id="full" class="active" aria-pressed="true">Full video</button>
-            <button id="section" aria-pressed="false">A section</button>
+            <span class="toggle-glider" aria-hidden="true"></span>
+            <button id="full" class="active" aria-pressed="true"><svg class="toggle-icon" aria-hidden="true" focusable="false"><use href="#icon-film"/></svg>Full video</button>
+            <button id="section" aria-pressed="false"><svg class="toggle-icon" aria-hidden="true" focusable="false"><use href="#icon-scissors"/></svg>A section</button>
           </div>
         </div>
         <div class="card preview-card">
@@ -106,33 +124,38 @@
             </div>
             <div id="ticks" class="ticks" aria-hidden="true"></div>
             <div class="trim-fields">
-              <div><label for="start">Start</label><input id="start" inputmode="decimal"><button id="setStart" class="ghost" aria-label="Set start at playhead">Set at playhead</button></div>
-              <div><label for="end">End</label><input id="end" inputmode="decimal"><button id="setEnd" class="ghost" aria-label="Set end at playhead">Set at playhead</button></div>
+              <div><label for="start">Start</label><input id="start" inputmode="decimal"><button id="setStart" class="ghost" aria-label="Set start at playhead" title="Set start at playhead">At playhead</button></div>
+              <div><label for="end">End</label><input id="end" inputmode="decimal"><button id="setEnd" class="ghost" aria-label="Set end at playhead" title="Set end at playhead">At playhead</button></div>
             </div>
           </section>
         </div>
       </div>
-      <details id="exportOptions" class="card export-options hidden" open>
-        <summary><strong>Export options</strong><span id="optionsSummary"></span></summary>
-        <div id="exportPane" class="settings-grid">
-          <label for="kind">Format</label>
-          <select id="kind">
-            <option value="mp4">MP4 video</option><option value="mov">MOV · ProRes editing</option>
-            <option value="mkv">MKV · original video codecs</option><option value="mp3">MP3 audio</option>
-            <option value="original">Original audio</option><option value="m4a">M4A audio</option><option value="wav">WAV audio</option>
-          </select>
-          <label for="quality">Quality</label>
-          <div class="with-note"><select id="quality"></select><span id="qualityNote" class="note-dot" role="note"></span></div>
-          <div class="checks">
-            <label id="preciseOption" class="check"><input type="checkbox" id="precise" checked> Precise cut</label>
-            <label id="levelOption" class="check" title="Levels the sound to a standard loudness (−16 LUFS) so clips from different channels play at a similar volume. Only the audio is re-encoded."><input type="checkbox" id="level"> Even out volume</label>
-          </div>
-          <label for="destination">Save to</label>
-          <div class="destination"><input id="destination" readonly value="Downloads"><button id="chooseFolder">Change…</button></div>
-          <label for="subtitle">Subtitles</label>
-          <select id="subtitle"><option value="">Off</option></select>
+      <!-- Export: one card per setting, like the Recent downloads cards. Each card is its control. -->
+      <section id="exportOptions" class="export-options hidden" aria-labelledby="exportHeading">
+        <div class="section-head">
+          <h2 id="exportHeading">Export</h2>
+          <span id="optionsSummary" class="muted"></span>
         </div>
-      </details>
+        <div id="exportPane" class="option-grid">
+          <label class="option-tile"><span class="tile-label">Format</span>
+            <select id="kind">
+              <option value="mp4">MP4 video</option><option value="mov">MOV · ProRes editing</option>
+              <option value="mkv">MKV · original video codecs</option><option value="mp3">MP3 audio</option>
+              <option value="original">Original audio</option><option value="m4a">M4A audio</option><option value="wav">WAV audio</option>
+            </select></label>
+          <label class="option-tile"><span class="tile-label">Quality <span id="qualityNote" class="note-dot" role="note"></span></span>
+            <select id="quality"></select></label>
+          <label class="option-tile"><span class="tile-label">Subtitles</span>
+            <select id="subtitle"><option value="">Off</option></select></label>
+          <div class="option-tile folder-tile"><span class="tile-label">Save to</span>
+            <input id="destination" readonly value="Downloads" tabindex="-1" aria-label="Save to folder">
+            <button id="chooseFolder" type="button" class="tile-cover">Change…</button></div>
+          <label id="preciseOption" class="option-tile switch-tile"><span class="tile-label">Cut</span>
+            <span class="switch-row"><input type="checkbox" id="precise" checked><span>Precise cut</span></span></label>
+          <label id="levelOption" class="option-tile switch-tile" title="Levels the sound to a standard loudness (−16 LUFS) so clips from different channels play at a similar volume. Only the audio is re-encoded."><span class="tile-label">Volume</span>
+            <span class="switch-row"><input type="checkbox" id="level"><span>Even out</span></span></label>
+        </div>
+      </section>
       <footer id="jobFooter" class="job-footer card hidden">
         <div class="job-controls">
           <div class="job-status">
@@ -316,7 +339,7 @@
           <label for="warmth">Grey tone</label>
           <div class="tone-control">
             <input id="warmth" type="range" min="0" max="100" step="5" value="__WARMTH__" aria-describedby="toneEnds">
-            <div class="tone-ends" id="toneEnds"><span>Cool</span><span>Warm</span></div>
+            <div class="tone-ends" id="toneEnds"><span>Blue</span><span>Cool</span><span>Warm</span></div>
           </div>
         </div>
         <div class="appearance-row">

@@ -73,14 +73,21 @@ const MOCK = String.raw`
     const text = {_t: 'Template text', _p: null, setText(s) { this._p = s; }, getText() { return this._t; },
                   isUniformStyling: () => true, getFontName: () => 'Coolvetica-Regular', getFontSize: () => 65};
     let legacy = '{"mTextParam":{"mStyleSheet":{"mFontName":"Coolvetica"},"textEditValue":"Template text"},"other":"$1"}';
-    const param = {displayName: 'TextLayer',
-      getStartValue: async () => (T.failText ? null : T.legacyText ? {value: legacy} : {value: text}),
+    const param = {displayName: T.noTextControl ? 'Opacity' : 'TextLayer', getMatchName: async () => 'ADBE Capsule Param 1',
+      getStartValue: async () => {
+        if (T.textThrows) throw new Error('Unable to get the parameter value');
+        if (T.noTextControl) return {value: 100};
+        if (T.textObject) return {value: {fontRef: 3, styleRuns: []}};
+        if (T.nestedText) return {value: {value: text}};
+        return T.failText ? null : T.legacyText ? {value: legacy} : {value: text};
+      },
       createKeyframe: v => ({v}),
       createSetValueAction: kf => ({run() {
         if (typeof kf.v === 'string') legacy = T.garbleText ? legacy : kf.v;
         else text._t = T.garbleText ? 'garbled' : kf.v._p;
       }})};
-    const component = {getDisplayName: async () => 'Graphic Parameters', getParamCount: () => 1, getParam: () => param};
+    const component = {getDisplayName: async () => 'Graphic Parameters', getMatchName: async () => 'AE.ADBE Capsule',
+                       getParamCount: () => 1, getParam: () => param};
     return {
       track,
       getName: async () => name,
@@ -160,11 +167,34 @@ const MOCK = String.raw`
     TickTime: {createWithTicks: s => ({ticks: String(s)})},
     Constants: {TrackItemType: {CLIP: 1}, MediaType: {ANY: 0}},
   };
+  // The repository: the latest manifest's version (remoteVersion, default this one) and its package.
+  T.fetched = [];
+  window.fetch = async url => {
+    T.fetched.push(url);
+    await later();
+    if (T.offline) throw new TypeError('Network request failed');
+    if (/manifest\.json/.test(url)) return {ok: true, status: 200, json: async () => ({version: T.remoteVersion || window.MTCaptions.PLUGIN_VERSION})};
+    if (/\.ccx$/.test(url)) {
+      const bytes = new Uint8Array(T.badPackage ? 10 : 4096);
+      if (!T.badPackage) { bytes[0] = 0x50; bytes[1] = 0x4b; }
+      return {ok: true, status: 200, arrayBuffer: async () => bytes.buffer};
+    }
+    return {ok: false, status: 404};
+  };
+  T.opened = [];
+  T.written = [];
   const uxp = {
     host: {version: '27.0.0', name: 'Premiere Pro'},
+    shell: {
+      openPath: async p => { T.opened.push(['path', p]); return T.openFails ? 'No handler for .ccx' : ''; },
+      openExternal: async u => { T.opened.push(['url', u]); return ''; },
+    },
     storage: {
-      formats: {utf8: 'utf8'},
+      formats: {utf8: 'utf8', binary: 'binary'},
       localFileSystem: {
+        async getTemporaryFolder() {
+          return {createFile: async name => ({nativePath: 'C:\\Temp\\' + name, write: async (data, o) => { T.written.push([name, data.byteLength, o.format]); }})};
+        },
         async getFileForOpening() {
           T.picker++;
           await later();
@@ -503,8 +533,34 @@ test('No editable TextLayer: the graphic is removed, nothing left, stage named',
   const P = await panel({sequence: {name: 'Short 4x5'}, failText: true});
   await P.choose(file(SERMON));
   const said = await P.add();
-  ok(/^Stopped at text on caption 1 of \d+: The template has no editable text \(TextLayer\)\./.test(said), said);
+  ok(/^Stopped at text on caption 1 of \d+: Premiere couldn’t read the template’s text control \(TextLayer in Graphic Parameters\): it returned null\./.test(said), said);
   eq([P.T.inserts, P.T.removed, P.T._seq._video[1].length], [1, 1, 0], 'inserted, removed, none left');
+});
+
+test('Text problems are told apart, and Copy details keeps the host’s own error and every control', async () => {
+  const cases = [
+    [{textThrows: true}, /couldn’t read the template’s text control \(TextLayer in Graphic Parameters\): Unable to get the parameter value/, 'text-read'],
+    [{textObject: true}, /text control \(TextLayer\) came back as object; keys fontRef,styleRuns, which this plugin can’t set yet/, 'text-format'],
+    [{noTextControl: true}, /has no editable text control \(TextLayer\); 1 other control checked/, 'text-missing'],
+  ];
+  for (const [config, message, code] of cases) {
+    const P = await panel(Object.assign({sequence: {name: 'Short 4x5'}}, config));
+    await P.choose(ONE_CUE);
+    const said = await P.add();
+    ok(message.test(said), said);
+    eq(P.T._seq._video[1].length, 0, 'nothing left behind');
+    P.click('copy');
+    await until(() => P.T.clipboard, 'the clipboard');
+    const report = P.T.clipboard;
+    ok(report.includes(`[${code}]`), report);
+    ok(/Template controls \(1\):\n  Graphic Parameters \[AE\.ADBE Capsule\] › (TextLayer|Opacity) \[ADBE Capsule Param 1\]: /.test(report), report);
+  }
+});
+
+test('A text value wrapped twice is still found and set', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, nestedText: true});
+  await P.choose(ONE_CUE);
+  eq(await P.add(), 'Added 1 caption on V2.');
 });
 
 test('Text that reads back wrong is caught at readback and taken out', async () => {
@@ -554,7 +610,7 @@ test('Copy details: stage, counts, settings and steps, with no file, timeline or
   P.click('copy');
   await until(() => P.T.clipboard, 'the clipboard');
   const t = P.T.clipboard;
-  ok(/^Import Styled Captions 1\.0\.3 · Premiere Pro 27\.0\.0/.test(t), t.split('\n')[0]);
+  ok(t.startsWith(`Import Styled Captions ${P.w.MTCaptions.PLUGIN_VERSION} · Premiere Pro 27.0.0`), t.split('\n')[0]);
   ok(/Result: Failed at transaction on caption 2 of \d+ \(frames \d+–\d+\)\. Added and verified: 1\./.test(t), t);
   ok(/Settings: Gold with black box, 4 words, word timing, start at timeline start/.test(t), 'settings');
   ok(/Target: V2 \(new track\)/.test(t) && /Steps:\n  ok sequence/.test(t) && /FAIL transaction \(caption 2\)/.test(t), t);
@@ -638,7 +694,7 @@ test('At 360×520: one column, exact spacing, and Add is on screen or one short 
     const cs = el => P.w.getComputedStyle(el);
     eq(cs(P.main).paddingLeft, '16px', 'outer padding');
     eq([cs(P.d.querySelector('h1')).fontSize, cs(P.d.querySelector('h1')).fontWeight], ['18px', '600'], 'title');
-    eq(cs(P.d.querySelector('h2')).fontSize, '14px', 'group heading');
+    eq([cs(P.d.querySelector('h2')).fontSize, cs(P.d.querySelector('h2')).textTransform], ['11px', 'uppercase'], 'small group label');
     eq(cs(P.d.querySelector('.group')).marginBottom, '16px', 'group gap');
     eq(Math.round(P.$('import').getBoundingClientRect().height), 40, 'Add height');
     const scrollbar = P.main.offsetWidth - P.main.clientWidth;
@@ -664,7 +720,53 @@ test('Keyboard order follows the page: file, style, placement, Add, Troubleshoot
   await P.choose(file(SERMON));
   const order = Array.from(P.d.querySelectorAll('button, select, input'))
     .filter(el => !/\bis-hidden\b/.test(el.className) && el.offsetParent !== null).map(el => el.id);
-  eq(order, ['change', 'preset', 'maxWords', 'placement', 'import', 'troubleToggle'], 'tab order');
+  eq(order, ['change', 'preset', 'placement', 'maxWords', 'import', 'troubleToggle'], 'tab order');
+});
+
+// ---- Updates ---------------------------------------------------------------------------------------
+
+test('Up to date: the version shows, no update button, and a manual check says so', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}});
+  await until(() => P.T.fetched.length === 1, 'the quiet check on opening', 4000);
+  await wait(20);
+  eq([P.text('version'), P.hidden('version'), P.hidden('update'), P.hidden('updateNote')],
+     ['v' + P.w.MTCaptions.PLUGIN_VERSION, false, true, true], 'quiet when current');
+  ok(/raw\.githubusercontent\.com\/media954\/church-media-tools\/main\/Premiere%20Importer\/plugin\/manifest\.json/.test(P.T.fetched[0]), P.T.fetched[0]);
+  P.click('troubleToggle');
+  P.click('checkUpdate');
+  await until(() => /latest version/.test(P.text('updateNote')), 'the answer');
+});
+
+test('A newer version: Update downloads the package and hands it to the installer', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, remoteVersion: '9.1.0'});
+  await until(() => !P.hidden('update'), 'the update button', 4000);
+  eq([P.text('update'), P.hidden('version')], ['Update to 9.1.0', true]);
+  P.click('update');
+  await until(() => P.T.opened.length, 'the installer');
+  ok(/release\/Import%20Styled%20Captions%209\.1\.0\.ccx$/.test(P.T.fetched[1]), P.T.fetched[1]);
+  eq(P.T.written, [['Import Styled Captions 9.1.0.ccx', 4096, 'binary']], 'written as binary');
+  eq(P.T.opened, [['path', 'C:\\Temp\\Import Styled Captions 9.1.0.ccx']], 'opened for Creative Cloud');
+  ok(/Creative Cloud is installing 9\.1\.0/.test(P.text('updateNote')), P.text('updateNote'));
+});
+
+test('Update fallbacks: no installer opens the browser; a bad download is refused; offline is silent', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, remoteVersion: '9.1.0', openFails: true});
+  await until(() => !P.hidden('update'), 'the update button', 4000);
+  P.click('update');
+  await until(() => P.T.opened.length === 2, 'the browser');
+  eq(P.T.opened[1][0], 'url');
+  ok(/No handler for \.ccx\), so its download opened in your browser/.test(P.text('updateNote')), P.text('updateNote'));
+  eq([P.text('update'), P.$('update').disabled], ['Update to 9.1.0', false], 'can try again');
+  const B = await panel({sequence: {name: 'Short 4x5'}, remoteVersion: '9.1.0', badPackage: true});
+  await until(() => !B.hidden('update'), 'the update button', 4000);
+  B.click('update');
+  await until(() => B.T.opened.length, 'the fallback');
+  ok(/wasn’t a plugin package/.test(B.text('updateNote')), B.text('updateNote'));
+  eq(B.T.written, [], 'nothing written');
+  const O = await panel({sequence: {name: 'Short 4x5'}, offline: true});
+  await until(() => O.T.fetched.length === 1, 'the quiet check', 4000);
+  await wait(20);
+  eq([O.hidden('updateNote'), O.hidden('update')], [true, true], 'nothing said when offline');
 });
 
 test('Long names, a long report and a warning: nothing widens the panel, a refresh doesn’t jump', async () => {

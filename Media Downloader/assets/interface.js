@@ -67,7 +67,8 @@ $('backgroundCancel').onclick = async () => {
   }
 };
 
-// The highlight glides from tab to tab, Settings included; the longer trip to the gear takes a little longer.
+/* The highlight and underline glide from tab to tab. Settings is apart, by the gear: going there they
+   squish where they are and vanish; coming back they grow out of the tab that was picked. */
 const glider = document.querySelector('.tab-glider');
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let gliderOn = null;
@@ -77,29 +78,34 @@ function gliderBox(button) {
   const box = button.getBoundingClientRect();
   return {left: (box.left - bar.left) + 'px', right: (bar.right - box.right) + 'px'};
 }
+const SQUISHED = {opacity: 0, transform: 'scale(.25, .55)'};
+const WHOLE = {opacity: 1, transform: 'none'};
 function placeGlider(animate = true) {
   const active = document.querySelector('.topbar [data-tab].active');
   if (!active) return;
-  const to = gliderBox(active);
+  const settings = active.dataset.tab === 'updates';
   const moved = active !== gliderOn;
-  const resized = to.left !== glider.style.left || to.right !== glider.style.right;
-  if (!moved && !resized && !reduceMotion.matches) return;
-
-  const current = getComputedStyle(glider);
-  const from = {left: current.left, right: current.right, opacity: current.opacity, transform: current.transform};
   const shouldAnimate = animate && moved && gliderOn && !reduceMotion.matches;
-  const longTrip = active.dataset.tab === 'updates' || gliderOn?.dataset.tab === 'updates';
+  const fromSettings = gliderOn?.dataset.tab === 'updates';
   gliderMotion?.cancel();
+  gliderOn = active;
+  if (settings) {   // stays where it was, squished away
+    glider.style.opacity = '0';
+    if (shouldAnimate) gliderMotion = glider.animate([WHOLE, SQUISHED], {duration: 220, easing: 'cubic-bezier(.5, 0, .75, 0)'});
+    return;
+  }
+  const to = gliderBox(active);
+  const resized = to.left !== glider.style.left || to.right !== glider.style.right;
+  if (!moved && !resized && !reduceMotion.matches && glider.style.opacity !== '0') return;
+  const current = getComputedStyle(glider);
+  const from = {left: current.left, right: current.right};
   glider.style.left = to.left;
   glider.style.right = to.right;
-  gliderOn = active;
+  glider.style.opacity = '1';
   if (!shouldAnimate) return;
-
-  const settled = {...to, opacity: 1, transform: 'translateY(0)'};
-  gliderMotion = glider.animate([from, settled], {
-    duration: longTrip ? 320 : 240,
-    easing: 'cubic-bezier(.25, .7, .25, 1)',
-  });
+  gliderMotion = fromSettings
+    ? glider.animate([{...to, ...SQUISHED}, {...to, ...WHOLE}], {duration: 340, easing: 'cubic-bezier(.34, 1.4, .64, 1)'})
+    : glider.animate([{...from, ...WHOLE}, {...to, ...WHOLE}], {duration: 260, easing: 'cubic-bezier(.25, .7, .25, 1)'});
 }
 placeGlider(false);
 document.fonts?.ready.then(() => placeGlider(false));
@@ -120,17 +126,19 @@ const ENTRANCE = {
        '#batchPanel', '#exportOptions', '#jobFooter'],
   lyrics: () => ['#lyricsTab .page-head h1', '#lyricsTab .page-head p', '.lyric-workflow > .field',
                  '#lyricRecentOptions', '.lyric-timing', '#lyricsTab .job-footer'],
-  history: () => ['#historyTab .page-head h1', '#historySearch', '#historyList > *'],
+  // The list card itself moves (its rows are redrawn when History refreshes, which would cut their motion short).
+  history: () => ['#historyTab .page-head h1', '#historySearch', '#historyList'],
   updates: () => ['#updatesTab .page-head', '#updatesTab > :not(.page-head)'],
 };
 // The page's main heading also closes up its letter spacing as it arrives, like an After Effects
-// tracking animation. One end letter stays put: the first when the page comes from a tab on the left,
-// the last when it comes from the right. The others start spread out, the farthest one most, and each
-// slides into its own place, so the words stay readable the whole time. Only during the animation are
-// the letters separate (hidden from screen readers, which read the heading as one name); afterwards
-// the plain text is back, with its natural kerning.
+// tracking animation, moving the same way as the page: the letters trail behind the direction of travel
+// and catch up. The leading letter (the first when the page moves left, the last when it moves right)
+// stays with the heading; the others start spread out behind it, the farthest most, and each slides into
+// its own place, so the words stay readable the whole time. It lasts as long as the page's own entrance.
+// Only during the animation are the letters separate (hidden from screen readers, which read the heading
+// as one name); afterwards the plain text is back, with its natural kerning.
 const HEADINGS = {download: 'downloadHeading', lyrics: 'lyricsHeading', history: 'historyHeading', updates: 'settingsHeading'};
-const TRACKING = {duration: 220, spread: .11, easing: 'cubic-bezier(.22, 1, .36, 1)'};   // spread: em per letter
+const TRACKING = {duration: 360, spread: .09, easing: 'cubic-bezier(.22, 1, .36, 1)'};   // spread: em per letter
 let tracking = null;
 function settleHeading() {
   if (!tracking) return;
@@ -145,7 +153,8 @@ function trackHeading(name, direction) {
   if (!text || !heading.getClientRects().length) return;
   const original = [...heading.childNodes];
   const letters = [...text.textContent];
-  const anchor = direction === 1 ? letters.length - 1 : 0;   // from the right: the last letter stays still
+  // Moving left (direction 1): the first letter leads, the rest start to its right. Moving right: the last leads.
+  const anchor = direction === 1 ? 0 : letters.length - 1;
   const visual = document.createElement('span');
   visual.className = 'tracking-word';
   visual.setAttribute('aria-hidden', 'true');
@@ -159,9 +168,10 @@ function trackHeading(name, direction) {
     return span;
   });
   heading.replaceChildren(...original.filter(node => node !== text), visual, spoken);
+  const far = Math.max(1, letters.length - 1);
   const animations = spans.map((span, index) => span.animate([
-    {transform: `translateX(${(index - anchor) * TRACKING.spread}em)`},
-    {transform: 'translateX(0)'},
+    {transform: `translateX(${(index - anchor) * TRACKING.spread}em)`, opacity: 1 - .5 * Math.abs(index - anchor) / far},
+    {transform: 'translateX(0)', opacity: 1},
   ], {duration: TRACKING.duration, easing: TRACKING.easing}));
   tracking = {heading, original, animations};
   Promise.all(animations.map(animation => animation.finished)).then(() => {
@@ -385,7 +395,21 @@ function sourceName(site) {
   const names = { youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook' };
   return names[(site || '').toLowerCase()] || site || 'Video';
 }
+// Export cards: each shows its menu's chosen value in its own line (the menu itself is invisible over the card).
+function syncTiles() {
+  for (const select of document.querySelectorAll('.option-tile select')) {
+    let value = select.parentElement.querySelector('.tile-value');
+    if (!value) {
+      value = document.createElement('span');
+      value.className = 'tile-value';
+      select.before(value);
+    }
+    value.textContent = select.selectedOptions[0]?.textContent || '';
+  }
+}
+document.addEventListener('change', event => { if (event.target.closest?.('.option-tile')) syncTiles(); });
 function printSummary() {
+  syncTiles();
   $('download').textContent = section ? 'Download section' : 'Download video';
   const format = {mp4:'MP4',mov:'MOV',mkv:'MKV',mp3:'MP3',m4a:'M4A',wav:'WAV',original:'Original audio'};
   const quality = $('quality').selectedOptions[0]?.textContent;
@@ -672,12 +696,16 @@ async function watch(id, operation) {
     if (state.state === 'running') showStage($('message'), state);
     else $('message').textContent = state.message;
     jobMeter.update(state);
+    if (operation === 'inspect') showLoader(state);
     $('log').textContent = state.log || '';
     if (Array.isArray(state.items)) renderBatch(state.items);
     if (Number.isFinite(state.transfer_ms)) metrics.transferMs = state.transfer_ms + (metrics.downloadRequestMs || 0);
     if (Number.isFinite(state.inspection_ms)) metrics.inspectionMs = state.inspection_ms;
     updateTiming();
-  }, ms => { $('message').textContent = reconnecting(ms); }, operation === 'inspect' ? 220 : 350);
+  }, ms => {
+    $('message').textContent = reconnecting(ms);
+    if (operation === 'inspect') $('loaderDetail').textContent = reconnecting(ms);
+  }, operation === 'inspect' ? 220 : 350);
   if (state.file) {
     lastFile = state.file;
     show('finder',true);
@@ -686,6 +714,26 @@ async function watch(id, operation) {
   if (state.state === 'error') throw new Error(state.message);
   return state.state === 'cancelled' ? null : state.result;
 }
+/* Reading a link: the page gives way to one big ring. Its arc fills with the job's progress, two
+   orbits keep turning while it works, and the stage reads underneath. */
+function loading(on) {
+  show('loadingStage', on);
+  $('downloadTab').classList.toggle('is-loading', on);
+  if (on) {
+    $('loaderArc').style.strokeDashoffset = '100';
+    $('loaderPercent').textContent = '';
+    $('loaderTitle').textContent = 'Reading video information';
+    $('loaderDetail').textContent = '';
+  }
+}
+function showLoader(state) {
+  const percent = Number.isFinite(state.percent) ? Math.max(0, Math.min(100, state.percent)) : null;
+  $('loaderArc').style.strokeDashoffset = String(100 - (percent ?? 0));
+  $('loaderPercent').textContent = percent === null ? '' : Math.round(percent) + '%';
+  if (state.state === 'running' && state.stage) $('loaderTitle').textContent = state.stage;
+  $('loaderDetail').textContent = state.detail || '';
+}
+$('loaderCancel').onclick = () => $('cancel').onclick();
 function finishJob() {
   job = null;
   busy = false;
@@ -701,13 +749,14 @@ async function loadVideo(url, saved) {
   lock(true);
   $('message').textContent = 'Reading video information…';
   showDownloadStart(false);
-  show('jobFooter',true);
-  show('jobMetrics',true);
+  loading(true);
   jobMeter.reset();
   try {
     const response = await api('/inspect',{url});
     const result = await watch(response.job,'inspect');
+    loading(false);
     if (!result) { showDownloadStart(true); return; }
+    show('jobFooter',true);
     info = result;
     a = 0; b = info.duration; v0 = 0; v1 = b; current = 0;
     $('title').textContent = info.title;
@@ -741,6 +790,7 @@ async function loadVideo(url, saved) {
     updateTiming();
     seek(section ? a : 0);
   } catch (error) {
+    loading(false);
     showDownloadStart(true);
     fail(error);
   } finally {
@@ -1154,7 +1204,9 @@ for (const [index, option] of accentOptions.entries()) {
 const warmth = $('warmth');
 function previewWarmth() {
   document.documentElement.style.setProperty('--warmth', warmth.value + '%');
-  warmth.setAttribute('aria-valuetext', warmth.value + '% toward warm grey');
+  const value = warmth.valueAsNumber;
+  warmth.setAttribute('aria-valuetext', value === 50 ? 'Cool grey (default)'
+    : value < 50 ? `${(50 - value) * 2}% toward blue grey` : `${(value - 50) * 2}% toward warm grey`);
 }
 warmth.oninput = previewWarmth;
 warmth.onchange = () => {
@@ -1189,7 +1241,7 @@ $('level').checked = saved.level === true;
 if (Array.from($('cookies').options).some(option => option.value === saved.cookies)) $('cookies').value = saved.cookies;
 noteCookies();
 setAccent(saved.accent);
-warmth.value = saved.warmth ?? 0;
+warmth.value = saved.warmth ?? 50;
 previewWarmth();
 lightness.value = saved.lightness ?? 0;
 previewLightness();
