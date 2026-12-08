@@ -145,7 +145,7 @@
           </div>
           <div class="job-actions">
             <button id="finder" class="hidden">Show in Finder</button>
-            <button id="toLyrics" class="hidden">Make captions</button>
+            <button id="toLyrics" class="hidden">Use this download for captions</button>
             <button id="cancel" class="danger hidden">Cancel download</button>
             <button id="download" class="primary hidden" disabled>Download video</button>
           </div>
@@ -160,14 +160,18 @@
     <section id="lyricsTab" class="page hidden" aria-labelledby="lyricsHeading">
       <div class="page-head">
         <h1 id="lyricsHeading"><svg class="page-icon" aria-hidden="true" focusable="false"><use href="#icon-captions"/></svg>Make captions</h1>
-        <p class="muted">Turn any recording (songs, sermons, announcements) into timed captions for After Effects. Everything runs on this Mac.</p>
+        <p class="muted">Turn a recording into a transcript to share for picking short clips, and captions to import into your editor.</p>
       </div>
       <section class="card lyric-workflow" aria-label="Recording and timing">
-        <div class="field">
+        <div id="lyricDrop" class="field drop-zone">
           <label for="lyricSource">Recording</label>
           <div class="destination">
-            <input id="lyricSource" readonly placeholder="No recording chosen">
+            <input id="lyricSource" readonly placeholder="Choose a file, or drop one here">
             <button id="chooseRecording">Choose file…</button>
+          </div>
+          <div class="source-line-actions">
+            <button id="useLatest" type="button" class="ghost hidden"></button>
+            <span id="sourceNote" class="source-note" role="status"></span>
           </div>
         </div>
         <details id="lyricRecentOptions" class="recording-options">
@@ -182,8 +186,13 @@
           </div>
         </details>
         <div class="lyric-timing">
-          <h2>Timing</h2>
+          <h2>Transcript and timing</h2>
           <div class="settings-grid lyrics-grid">
+      <label for="transcriptFrom">Make it from</label>
+      <div class="transcript-choice">
+        <select id="transcriptFrom" disabled><option value="whisper">Transcribe on this Mac (Whisper)</option></select>
+        <small id="transcriptNote" class="muted"></small>
+      </div>
       <label for="lyricLead">Show early by</label>
       <div class="stepper" role="group" aria-label="Show early by">
         <button type="button" id="leadDown" class="step-button" aria-label="Show 0.1 seconds less early">−</button>
@@ -199,11 +208,13 @@
             <b id="lyricHeadline"></b>
             <div id="lyricMessage" role="status"></div>
             <small id="lyricSetupNote" class="muted"></small>
+            <ul id="lyricFiles" class="result-files hidden"></ul>
             <div id="lyricMetrics" class="meter hidden"><progress id="lyricProgress" max="100" aria-label="Captions progress"></progress><div class="metrics"><b id="lyricPercent"></b><span id="lyricElapsed"></span><span id="lyricEta"></span></div></div>
           </div>
           <div class="job-actions">
-            <button id="lyricFinder" class="hidden">Reveal grouped SRT</button>
-            <button id="lyricFolder" class="hidden">Show output folder</button>
+            <button id="lyricFolder" class="hidden">Open recording folder</button>
+            <button id="lyricFinder" class="hidden">Reveal Captions SRT</button>
+            <button id="lyricShare" class="primary hidden">Reveal transcript for shorts</button>
             <button id="lyricCancel" class="danger hidden">Cancel captions</button>
             <button id="lyricStart" class="primary" disabled>Make captions</button>
           </div>

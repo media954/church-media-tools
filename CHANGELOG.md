@@ -1,5 +1,36 @@
 # Media Tools release notes
 
+## Captions from YouTube, one folder per recording, and a transcript to share
+
+From the rewritten [issue #2](https://github.com/media954/church-media-tools/issues/2).
+
+- **From download to captions in one step.** When a download finishes, **Use this download for captions** opens Captions with that file chosen. Each saved item in a multi-link download has its own **Use for captions**. Captions also offers **Use latest download** with the file's name; after a relaunch that is the newest download that still exists. **Choose file…**, Recent and dropping a file on the Captions page all go through the same check, and choosing never starts a run by itself.
+- **Drop a recording on the Captions page.** The app reads the dropped file's real location. One file at a time; a missing drive, a moved file or a file that isn't audio or video says so in red under the picker and keeps the recording you had. Drops are refused while captions are being made.
+- **YouTube's own subtitles are the fast path.** **Make it from** lists, in this order: the subtitles saved with the download, each uploaded or automatic YouTube track (with its language), and **Transcribe on this Mac (Whisper)**. It picks saved subtitles first, then an uploaded track, then an automatic one. YouTube tracks need no setup and no speech model.
+  - Automatic captions keep YouTube's per-word times. Their rolling repeats are removed without dropping lines that are really said twice. Uploaded and SRT tracks are timed by whole captions, and no word times are made up.
+  - The original track is kept as YouTube sent it, beside the recording. If YouTube's subtitles fail during a download, the recording is still saved, and the track can be fetched again from Captions.
+- **Whisper is the only transcriber.** The Original/Timing-trial choice is gone, along with its extra model and packages. Setup is about 3.5 GB.
+- **Everything for one recording lives in one folder.** Downloads go to `<title> [video id]/Media/` inside the chosen destination (by default **Media Tools Outputs** in Downloads). Each caption run adds `Captions/Run 001`, `Run 002`, and so on. A run that fails or is cancelled leaves nothing behind. Names are made safe for every drive.
+- **Two files per run, each labelled.** The finished screen lists:
+  - **Transcript for shorts**: `<title> - SEND FOR SHORTS.json`. It stands on its own: title, source link and video ID, language, where the transcript came from, cue or word timing, and each caption's time. For an excerpt it also gives each time in the original video (12.5 s into an excerpt that starts at 30:00 is 30:12.5), and says when the excerpt's start is approximate. **Show early by** is recorded separately and never shifts these times.
+  - **Captions SRT**: `<title> - Captions.srt`, with **Show early by** applied, ready to import.
+  - **Reveal transcript for shorts**, **Reveal Captions SRT** and **Open recording folder** go straight to them. Review files sit in `Source and Review`.
+
+### What was checked, and where
+
+Checked on Windows (the app itself only runs on a Mac):
+
+- Unit and end-to-end tests (`Media Downloader/test_captions_workflow.py`, 23 tests) with sample tracks: rolling YouTube VTT (including YouTube's one-space lines), JSON3 word times, uploaded SRT, multi-line cues and HTML entities, a run from an uploaded track with no speech model installed, a 30:00 excerpt mapping 12.5 s to 1,812.5 s, two runs numbering 001 and 002, a failed run leaving nothing, a subtitle failure keeping the recording, a Unicode file name, a missing drive, an unsupported file, and an older history item.
+- The whole downloader suite (114 tests), apart from the FFmpeg export tests, which need FFmpeg.
+- The Captions page in the Windows preview: Use latest, Recent, the track menu and its defaults, a YouTube run and the finished screen, a drop of several files, a missing drive, an unsupported file, a Unicode path, and a drop while a run is going.
+
+Still to check on a Mac:
+
+- Dropping a file from Finder onto the window (the new native drop handling in `App.swift`).
+- Fetching real YouTube subtitle tracks with yt-dlp, uploaded and automatic, during a download and from Captions.
+- A full Whisper run and its setup on Apple silicon.
+- Building the bundle, and importing the Captions SRT into After Effects.
+
 ## Pages slide in from the side you came from
 
 - **The page entrance now slides and flows.** Content slides in the same direction as the highlight: going to a tab on the left, it moves right to left; going right, left to right. It cascades from the top down, each block a beat behind the one above (cards in a row go left to right), so the page flows in instead of moving as one piece. Long pages stay quick: anything below the first few rows arrives together, and only what's on screen moves.

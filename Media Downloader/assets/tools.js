@@ -35,10 +35,19 @@
   // ---------- Captions ----------
   const lyricUI = {owner: 'lyrics', message: 'lyricMessage', metrics: 'lyricMetrics', meter: new vf.Meter('lyric'),
     details: 'lyricDetails', log: 'lyricLog'};
-  let lyricState = null, lyricSource = '', lyricJob = null, lyricFile = null, lyricFolder = null, lastOutcome = null;
+  let lyricState = null, lyricSource = '', sourceInfo = null, lyricJob = null, lastOutcome = null, lastResult = null;
+  let tracks = [], tracksFor = '', tracksState = '', currentTab = 'download', pickedTrack = '';
+  const fileName = path => String(path).split(/[\\/]/).filter(Boolean).pop() || String(path);
+  const languageName = code => {
+    if (!code) return '';
+    try { return new Intl.DisplayNames([navigator.language || 'en'], {type: 'language'}).of(code.replace(/-orig$/, '')) || code; }
+    catch { return code; }
+  };
+  const KIND_LABEL = {'youtube-uploaded': 'Uploaded', 'youtube-auto': 'Auto-generated', subtitles: 'Subtitles'};
 
   function lyricControls(disabled) {
-    for (const id of ['chooseRecording', 'lyricLead', 'leadDown', 'leadUp']) $(id).disabled = disabled;
+    for (const id of ['chooseRecording', 'lyricLead', 'leadDown', 'leadUp', 'useLatest']) $(id).disabled = disabled;
+    $('transcriptFrom').disabled = disabled || !lyricSource;
     for (const button of $('lyricRecent').querySelectorAll('button')) button.disabled = disabled;
     if (!disabled) renderLead();
   }
@@ -81,30 +90,204 @@
   });
   renderLead();
 
-  function renderLyricButton() {
-    const state = lyricState?.state;
-    const label = {ready: 'Make captions', 'needs-setup': 'Set up captions',
-      'needs-update': 'Update captions setup', 'needs-repair': 'Repair captions setup'}[state] || 'Make captions';
-    $('lyricStart').textContent = label;
-    $('lyricStart').disabled = !!lyricJob || !state || state === 'unsupported' ||
-      (state === 'ready' && !lyricSource);
+  // ----- Where the transcript comes from: YouTube's own subtitles (quick, no setup) or Whisper -----
+  const usesWhisper = () => $('transcriptFrom').value === 'whisper';
+
+  function renderTranscriptChoice() {
+    const select = $('transcriptFrom');
+    const options = [];
+    const add = (value, label, extra = {}) => {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      Object.assign(option, extra);
+      options.push(option);
+    };
+    const saved = sourceInfo?.saved;
+    if (saved) {
+      add('saved', ['Saved subtitles', languageName(saved.language), KIND_LABEL[saved.kind]].filter(Boolean).join(' · '));
+    }
+    if (sourceInfo?.youtube) {
+      if (tracksState === 'loading') add('', 'Looking for YouTube subtitles…', {disabled: true});
+      for (const track of tracks) {
+        const option = ['YouTube', track.name || languageName(track.language), track.source === 'uploaded' ? 'Uploaded' : 'Auto-generated'].join(' · ');
+        add(track.value, option);
+        options.at(-1).dataset.name = track.name || '';
+        options.at(-1).dataset.source = track.source;
+      }
+    }
+    add('whisper', 'Transcribe on this Mac (Whisper)');
+    select.replaceChildren(...options);
+    // Keep the editor's choice; otherwise saved subtitles, then an uploaded track, then automatic, then Whisper.
+    const usable = options.filter(o => !o.disabled).map(o => o.value);
+    const preferred = [pickedTrack,
+      saved ? 'saved' : null,
+      tracks.find(t => t.source === 'uploaded')?.value,
+      tracks[0]?.value, 'whisper'].find(v => v && usable.includes(v));
+    select.value = preferred;
+    select.disabled = !!lyricJob || !lyricSource;
+    renderTranscriptNote();
+    renderLyricButton();
+    renderHeadline();
   }
 
-  function setSource(path) {
-    if (!path || lyricJob) return;
-    lyricSource = path;
-    $('lyricSource').value = path.split('/').filter(Boolean).pop() || path;
-    $('lyricSource').title = path;
-    lastOutcome = null;
-    show('lyricFinder', false);
-    show('lyricFolder', false);
-    if (lyricState?.state === 'ready') {
-      $('lyricHeadline').textContent = 'Ready to make captions';
-      $('lyricMessage').textContent = '';
+  function renderTranscriptNote() {
+    const select = $('transcriptFrom');
+    let note = '';
+    if (!lyricSource) note = '';
+    else if (select.value === 'saved') {
+      note = sourceInfo.saved.kind === 'youtube-auto'
+        ? 'Uses the subtitles saved with this download. Quick, no setup. YouTube’s automatic subtitles include word timings.'
+        : 'Uses the subtitles saved with this download. Quick, no setup. Timed by whole captions.';
+    } else if (select.value === 'whisper') {
+      note = lyricState?.state === 'ready' ? 'Transcribes the whole recording on this Mac. Slower, with word timings.'
+        : lyricState?.state === 'unsupported' ? 'Transcribing needs an Apple silicon Mac. Use YouTube subtitles instead.'
+        : 'Transcribing on this Mac needs a one-time setup first.';
+      if (sourceInfo?.youtube && tracksState === 'failed') note = 'Couldn’t check YouTube for subtitles. ' + note;
+      else if (sourceInfo?.youtube && tracksState === 'done' && !tracks.length) note = 'YouTube has no subtitles for this video. ' + note;
+    } else {
+      const source = select.selectedOptions[0]?.dataset.source;
+      note = 'Downloads YouTube’s subtitles. Quick, no setup. ' + (source === 'auto'
+        ? 'Automatic subtitles include word timings.' : 'Uploaded subtitles are timed by whole captions.');
     }
-    renderLyricButton();
+    $('transcriptNote').textContent = note;
   }
-  window.fileChosen = setSource;
+  $('transcriptFrom').addEventListener('change', () => {
+    pickedTrack = $('transcriptFrom').value;
+    renderTranscriptNote();
+    renderLyricButton();
+    renderHeadline();
+  });
+
+  async function lookupTracks() {
+    if (!sourceInfo?.youtube || tracksFor === lyricSource) return;
+    const asked = lyricSource;
+    tracksFor = asked;
+    tracks = [];
+    tracksState = 'loading';
+    renderTranscriptChoice();
+    try {
+      const answer = await vf.api('/lyrics/tracks', {file: asked});
+      if (asked !== lyricSource) return;
+      tracks = answer.tracks || [];
+      tracksState = 'done';
+    } catch {
+      if (asked !== lyricSource) return;
+      tracksState = 'failed';
+      tracksFor = '';   // try again next time this recording is chosen
+    }
+    renderTranscriptChoice();
+  }
+
+  function renderLyricButton() {
+    const state = lyricState?.state;
+    const whisper = usesWhisper();
+    const label = !whisper ? 'Make captions' : ({ready: 'Make captions', 'needs-setup': 'Set up transcribing',
+      'needs-update': 'Update transcribing setup', 'needs-repair': 'Repair transcribing setup'}[state] || 'Make captions');
+    $('lyricStart').textContent = label;
+    $('lyricStart').disabled = !!lyricJob || (whisper
+      ? (!state || state === 'unsupported' || (state === 'ready' && !lyricSource))
+      : !lyricSource || !$('transcriptFrom').value);
+  }
+
+  function describeSource(info) {
+    const parts = [info.kind === 'audio' ? 'Audio' : 'Video'];
+    if (info.youtube) parts.push('from YouTube');
+    else if (info.site) parts.push('from ' + info.site);
+    if (info.section) parts.push(`excerpt ${vf.time(info.section.start, false)}–${vf.time(info.section.end, false)}`);
+    if (info.saved) parts.push('subtitles saved');
+    return parts.join(' · ');
+  }
+
+  function sourceProblem(text) {
+    $('sourceNote').textContent = text;
+    $('sourceNote').classList.toggle('problem', !!text);
+    renderLatest();
+  }
+
+  // Every way in (Choose file, a drop, Recent, Use latest, a finished download) comes through here,
+  // and the server checks the file the same way each time. A problem keeps the current choice.
+  async function chooseSource(path, resuming = false) {
+    if (!path) return;
+    if (lyricJob && !resuming) { sourceProblem('Wait for the current captions to finish, then choose another recording.'); return; }
+    let info;
+    try {
+      info = await vf.api('/lyrics/source', {file: path});
+    } catch (error) {
+      sourceProblem(error.message);
+      return;
+    }
+    if (lyricJob && !resuming) return;
+    lyricSource = info.file;
+    sourceInfo = info;
+    tracks = [];
+    tracksState = '';
+    tracksFor = '';
+    pickedTrack = '';
+    $('lyricSource').value = info.name;
+    $('lyricSource').title = info.file;
+    $('sourceNote').classList.remove('problem');
+    $('sourceNote').textContent = describeSource(info);
+    if (resuming) { renderTranscriptChoice(); return; }
+    lastOutcome = null;
+    lastResult = null;
+    showResult(null);
+    renderTranscriptChoice();
+    renderLatest();
+    lookupTracks();
+  }
+  window.fileChosen = chooseSource;
+  vf.useForCaptions = path => { vf.tab('lyrics'); chooseSource(path); };
+
+  function renderLatest() {
+    const latest = lyricState?.latest;
+    const offer = !!latest && latest.file !== lyricSource;
+    show('useLatest', offer);
+    if (offer) {
+      $('useLatest').textContent = 'Use latest download · ' + (latest.name || fileName(latest.file));
+      $('useLatest').title = latest.file;
+      $('useLatest').disabled = !!lyricJob;
+    }
+  }
+  $('useLatest').onclick = () => { if (lyricState?.latest) chooseSource(lyricState.latest.file); };
+
+  // ----- Dropping a file -----
+  // The Mac app reads the dropped file's location and calls these (App.swift); a drop anywhere on
+  // the Captions page picks the recording, and the picker is outlined while a file is held over it.
+  const dropZone = $('lyricDrop');
+  window.fileDragOver = () => {
+    const ready = currentTab === 'lyrics';
+    dropZone.classList.toggle('drop-ready', ready);
+    return ready;
+  };
+  window.fileDragEnd = () => dropZone.classList.remove('drop-ready');
+  window.filesDropped = paths => {
+    dropZone.classList.remove('drop-ready');
+    if (currentTab !== 'lyrics') return false;
+    const list = Array.isArray(paths) ? paths.filter(p => typeof p === 'string' && p) : [];
+    if (!list.length) return false;
+    if (list.length > 1) { sourceProblem('Drop one recording at a time.'); return false; }
+    chooseSource(list[0]);
+    return true;
+  };
+  // In a browser (the Windows preview) a dropped file's location isn't available: say how to choose it.
+  const holdsFiles = event => [...(event.dataTransfer?.types || [])].includes('Files');
+  for (const type of ['dragenter', 'dragover']) {
+    document.addEventListener(type, event => {
+      if (!holdsFiles(event)) return;
+      event.preventDefault();
+      window.fileDragOver();
+    });
+  }
+  document.addEventListener('dragleave', event => { if (!event.relatedTarget) window.fileDragEnd(); });
+  document.addEventListener('drop', event => {
+    if (!holdsFiles(event)) return;
+    event.preventDefault();
+    window.fileDragEnd();
+    if (currentTab !== 'lyrics') return;
+    if (event.dataTransfer.files.length > 1) sourceProblem('Drop one recording at a time.');
+    else sourceProblem('Dropping a file works in the Mac app. Here, use Choose file….');
+  });
 
   function renderRecent(recent) {
     const items = (recent || []).map(item => {
@@ -115,11 +298,11 @@
       const title = document.createElement('strong');
       title.textContent = item.title;
       const name = document.createElement('small');
-      name.textContent = item.file.split('/').pop();
+      name.textContent = fileName(item.file);
       label.append(title, name);
       button.append(label);
       button.onclick = () => {
-        setSource(item.file);
+        chooseSource(item.file);
         $('lyricRecentOptions').open = false;
         $('lyricSource').focus();
       };
@@ -128,7 +311,7 @@
     if (!items.length) {
       const empty = document.createElement('p');
       empty.className = 'muted recent-empty';
-      empty.textContent = 'Downloaded songs appear here.';
+      empty.textContent = 'Downloaded recordings appear here.';
       items.push(empty);
     }
     $('lyricRecent').replaceChildren(...items);
@@ -140,38 +323,53 @@
     try {
       lyricState = await vf.api('/lyrics/status');
       renderRecent(lyricState.recent);
-      $('lyricSetupNote').textContent = lyricState.details || '';
-      if (lastOutcome) {
-        $('lyricHeadline').textContent = lastOutcome.headline;
-        $('lyricMessage').textContent = lastOutcome.message;
-      } else if (lyricState.state === 'ready') {
-        $('lyricHeadline').textContent = lyricSource ? 'Ready to make captions' : 'Choose a recording to begin';
-        $('lyricMessage').textContent = '';
-      } else {
-        $('lyricHeadline').textContent = {unsupported: 'Not available on this Mac', 'needs-repair': 'The captions setup needs a repair',
-          'needs-update': 'The captions setup needs an update'}[lyricState.state] || 'One-time setup needed';
-        $('lyricMessage').textContent = lyricState.message +
-          (lyricState.state === 'unsupported' ? '' : ' Keep the app open until it finishes.');
-      }
+      renderLatest();
+      renderHeadline();
     } catch (error) {
       $('lyricHeadline').textContent = 'Could not check the captions setup';
       $('lyricMessage').textContent = error.message;
     }
+    renderTranscriptNote();
     renderLyricButton();
+  }
+
+  // The headline under the form: this run's outcome, or what happens next with the current choice.
+  function renderHeadline() {
+    if (lyricJob || !lyricState) return;
+    const ready = lyricState.state === 'ready';
+    $('lyricSetupNote').textContent = usesWhisper() ? (lyricState.details || '') : '';
+    if (lastOutcome) {
+      $('lyricHeadline').textContent = lastOutcome.headline;
+      $('lyricMessage').textContent = lastOutcome.message;
+    } else if (!lyricSource) {
+      $('lyricHeadline').textContent = 'Choose a recording to begin';
+      $('lyricMessage').textContent = ready ? '' :
+        'YouTube’s own subtitles work right away. Transcribing on this Mac needs a one-time setup first.';
+    } else if (!usesWhisper() || ready) {
+      $('lyricHeadline').textContent = 'Ready to make captions';
+      $('lyricMessage').textContent = '';
+    } else {
+      $('lyricHeadline').textContent = {unsupported: 'Transcribing isn’t available on this Mac',
+        'needs-repair': 'The transcribing setup needs a repair',
+        'needs-update': 'The transcribing setup needs an update'}[lyricState.state] || 'One-time setup needed';
+      $('lyricMessage').textContent = lyricState.message +
+        (lyricState.state === 'unsupported' ? '' : ' Keep the app open until it finishes.');
+    }
   }
 
   $('chooseRecording').onclick = () => {
     if (window.webkit?.messageHandlers?.chooseFile) window.webkit.messageHandlers.chooseFile.postMessage({});
     else {
       const path = prompt('Recording (full path):', lyricSource);
-      if (path) setSource(path.trim());
+      if (path) chooseSource(path.trim());
     }
   };
 
   $('lyricStart').onclick = async () => {
     if (lyricJob || !lyricState) return;
-    const setup = lyricState.state !== 'ready';
-    let request = {};
+    const whisper = usesWhisper();
+    const setup = whisper && lyricState.state !== 'ready';
+    let request = {}, path = '/lyrics';
     if (!setup) {
       const lead = Number($('lyricLead').value);
       if (!Number.isFinite(lead) || lead < 0 || lead > 5) {
@@ -181,10 +379,17 @@
       }
       $('lyricLead').removeAttribute('aria-invalid');
       request = {source: lyricSource, lead};
+      if (!whisper) {
+        path = '/lyrics/captions';
+        const option = $('transcriptFrom').selectedOptions[0];
+        request.track = option.value;
+        if (option.dataset.name) request.track_name = option.dataset.name;
+        else if (option.value === 'saved' && sourceInfo?.saved?.language) request.track_name = languageName(sourceInfo.saved.language);
+      }
     }
     let response;
     try {
-      response = await vf.api(setup ? '/lyrics/setup' : '/lyrics', request);
+      response = await vf.api(setup ? '/lyrics/setup' : path, request);
     } catch (error) {
       $('lyricMessage').textContent = error.message;
       return;
@@ -192,46 +397,70 @@
     await runLyrics(response.job, setup);
   };
 
-  // Follows a lyrics or setup job to the end; also used to pick one up again after a reload.
+  // The finished run: the two files the editor needs, each by what it is for, with its real path.
+  function showResult(result) {
+    const files = result?.files || {};
+    show('lyricShare', !!files.share);
+    show('lyricFinder', !!files.srt);
+    show('lyricFolder', !!result?.recording_folder);
+    const list = $('lyricFiles');
+    list.replaceChildren(...[['Transcript for shorts', files.share], ['Captions SRT', files.srt]].filter(([, p]) => p).map(([label, p]) => {
+      const row = document.createElement('li');
+      const name = document.createElement('b');
+      name.textContent = label + ': ';
+      const where = document.createElement('span');
+      where.textContent = p;
+      row.append(name, where);
+      return row;
+    }));
+    show('lyricFiles', !!files.share);
+  }
+
+  // Follows a captions, transcription or setup job to the end; also used to pick one up again after a reload.
   async function runLyrics(id, setup) {
-    show('lyricFinder', false);
-    show('lyricFolder', false);
+    showResult(null);
     $('lyricLog').textContent = '';
-    $('lyricHeadline').textContent = setup ? 'Setting up captions' : 'Making captions';
+    $('lyricHeadline').textContent = setup ? 'Setting up transcribing' : 'Making captions';
     $('lyricMessage').textContent = 'Starting…';
     lyricControls(true);
     setActive(true);
     try {
       lyricJob = id;
       renderLyricButton();
+      renderLatest();
       show('lyricCancel', true);
       const result = await follow(lyricJob, lyricUI);
       if (!result) {
         $('lyricHeadline').textContent = 'Cancelled';
+        $('lyricMessage').textContent = 'Nothing was added. Earlier caption runs are unchanged.';
       } else if (setup) {
-        $('lyricHeadline').textContent = 'Captions are set up';
+        $('lyricHeadline').textContent = 'Transcribing is set up';
         $('lyricMessage').textContent = lyricSource ? 'You can make captions now.' : 'Choose a recording to begin.';
       } else {
-        lyricFile = result.file;
-        $('lyricHeadline').textContent = `Ready: ${result.result?.screens ?? ''} caption screens`;
-        $('lyricMessage').textContent = 'Import “IMPORT - Grouped Lyrics.srt” into After Effects. Review wording and timing first.';
-        lyricFolder = result.result?.folder || null;
-        show('lyricFinder', !!lyricFile);
-        show('lyricFolder', !!lyricFolder);
+        lastResult = result.result || {};
+        const run = fileName(lastResult.folder || '');
+        $('lyricHeadline').textContent = `Ready: ${lastResult.screens ?? ''} captions`;
+        $('lyricMessage').textContent = `Saved in ${run}. Send the transcript to whoever picks the clips, and import the SRT into your editor. Review the wording first.`;
+        showResult(lastResult);
       }
     } catch (error) {
       $('lyricHeadline').textContent = setup ? 'Setup stopped' : 'Captions stopped';
-      $('lyricMessage').textContent = error.message;
+      $('lyricMessage').textContent = error.message + (setup ? '' : ' The recording is unchanged.');
       show('lyricDetails', true);
     } finally {
       lyricJob = null;
       show('lyricCancel', false);
+      if (sourceInfo) {
+        sourceProblem('');
+        $('sourceNote').textContent = describeSource(sourceInfo);
+      }
       lyricControls(false);
       setActive(false);
       // Refresh the setup state and recent list, but keep this run's outcome on screen.
       // It stays visible when you switch tabs and come back, until you choose another recording.
       lastOutcome = {headline: $('lyricHeadline').textContent, message: $('lyricMessage').textContent};
       await refreshLyrics();
+      if (lastResult) showResult(lastResult);
     }
   }
 
@@ -242,13 +471,15 @@
     catch (error) { $('lyricMessage').textContent = error.message; }
     finally { $('lyricCancel').disabled = false; }
   };
-  $('lyricFinder').onclick = () => vf.reveal(lyricFile).catch(error => { $('lyricMessage').textContent = error.message; });
-  $('lyricFolder').onclick = () => vf.api('/open-folder', {folder: lyricFolder}).catch(error => { $('lyricMessage').textContent = error.message; });
+  const say = error => { $('lyricMessage').textContent = error.message; };
+  $('lyricShare').onclick = () => vf.reveal(lastResult?.files?.share).catch(say);
+  $('lyricFinder').onclick = () => vf.reveal(lastResult?.files?.srt).catch(say);
+  $('lyricFolder').onclick = () => vf.api('/open-folder', {folder: lastResult?.recording_folder}).catch(say);
 
-  // A finished download can go straight into captions.
+  // A finished download can go straight into captions; it waits there for you to start.
   vf.onDownloaded = file => {
     show('toLyrics', MEDIA.test(file));
-    $('toLyrics').onclick = () => { vf.tab('lyrics'); setSource(file); };
+    $('toLyrics').onclick = () => vf.useForCaptions(file);
   };
 
   // ---------- Updates ----------
@@ -406,6 +637,8 @@
   $('lyricsNav').onclick = () => vf.tab('lyrics');
   $('updatesNav').onclick = () => vf.tab('updates');
   vf.onTab = name => {
+    currentTab = name;
+    window.fileDragEnd();
     if (name === 'lyrics') refreshLyrics();
     // Settings checks GitHub on the first visit, then only when asked or after 15 minutes.
     if (name === 'updates' && Date.now() - lastChecked > 15 * 60 * 1000) checkUpdates();
@@ -415,7 +648,7 @@
     if (active.kind === 'update') { vf.tab('updates'); lastChecked = Date.now(); runUpdate(active.job); }
     else if (active.kind === 'lyrics' || active.kind === 'lyrics-setup') {
       vf.tab('lyrics');
-      if (active.request?.source) setSource(active.request.source);
+      if (active.request?.source) chooseSource(active.request.source, true);
       runLyrics(active.job, active.kind === 'lyrics-setup');
     }
   };

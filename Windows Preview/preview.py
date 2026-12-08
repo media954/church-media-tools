@@ -18,23 +18,38 @@ APP = Path(__file__).resolve().parent.parent / 'Media Downloader'
 TYPES = {'.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
          '.png': 'image/png', '.svg': 'image/svg+xml', '.ttf': 'font/ttf'}
 DOWNLOADS = '/Users/media/Downloads'
+LIBRARY = '/Users/media/Downloads/Media Tools Outputs'
+
+
+def media(title, video_id, ext):
+    """Where the app saves a download: one folder per recording, the file in its Media folder."""
+    folder = f'{LIBRARY}/{title} [{video_id}]'
+    return folder, f'{folder}/Media/{title}{ext}'
+
+
+def entry(title, video_id, ext, date, request, **extra):
+    folder, file = media(title, video_id, ext)
+    return dict({'file': file, 'folder': folder, 'video_id': video_id, 'title': title, 'date': date,
+                 'request': request}, **extra)
+
 
 HISTORY = [
-    {'file': f'{DOWNLOADS}/VF - Way Maker (Live).mp3', 'title': 'Way Maker (Live)', 'date': '2026-12-06 10:42',
-     'request': {'url': 'https://www.youtube.com/watch?v=preview1', 'site': 'Youtube', 'start': 0, 'end': 318,
-                 'duration': 318, 'kind': 'mp3', 'quality': '320'}},
-    {'file': f'{DOWNLOADS}/VF - Sunday Service Highlights.mp4', 'title': 'Sunday Service Highlights',
-     'date': '2026-12-05 19:15',
-     'request': {'url': 'https://www.youtube.com/watch?v=preview2', 'site': 'Youtube', 'start': 60, 'end': 150,
-                 'duration': 3600, 'kind': 'mp4', 'quality': '1080'}},
-    {'file': f'{DOWNLOADS}/VF - Youth Night Recap.mp4', 'title': 'Youth Night Recap', 'date': '2026-12-01 21:03',
-     'request': {'url': 'https://www.instagram.com/reel/preview3', 'site': 'Instagram', 'start': 0, 'end': 47,
-                 'duration': 47, 'kind': 'mp4', 'quality': 'best'}},
+    entry('Way Maker (Live)', 'preview1', '.mp3', '2026-12-06 10:42',
+          {'url': 'https://www.youtube.com/watch?v=preview1', 'site': 'Youtube', 'start': 0, 'end': 318,
+           'duration': 318, 'kind': 'mp3', 'quality': '320', 'subtitle': 'YouTube auto-captions|en'},
+          captions={'language': 'en', 'source': 'auto', 'precision': 'word'}),
+    entry('Sunday Service Highlights', 'preview2', '.mp4', '2026-12-05 19:15',
+          {'url': 'https://www.youtube.com/watch?v=preview2', 'site': 'Youtube', 'start': 1800, 'end': 1890,
+           'duration': 3600, 'kind': 'mp4', 'quality': '1080'},
+          section={'start': 1800, 'end': 1890, 'exact': False}),
+    entry('Youth Night Recap', 'preview3', '.mp4', '2026-12-01 21:03',
+          {'url': 'https://www.instagram.com/reel/preview3', 'site': 'Instagram', 'start': 0, 'end': 47,
+           'duration': 47, 'kind': 'mp4', 'quality': 'best'}),
 ]
 # A few more pretend songs, so Recent has more than one page to turn through.
 for n, song in enumerate(['Goodness of God', 'Build My Life', 'Graves Into Gardens', 'King of Kings',
                           'Holy Forever', 'Firm Foundation', 'Gratitude'], start=4):
-    HISTORY.append({'file': f'{DOWNLOADS}/VF - {song}.mp3', 'title': song, 'date': f'2026-11-{30 - n:02d} 11:00',
+    HISTORY.append({'file': media(song, f'preview{n}', '.mp3')[1], 'title': song, 'date': f'2026-11-{30 - n:02d} 11:00',
                     'request': {'url': f'https://www.youtube.com/watch?v=preview{n}', 'site': 'Youtube',
                                 'start': 0, 'end': 300, 'duration': 300, 'kind': 'mp3', 'quality': '320'}})
 VIDEO = {'site': 'Youtube', 'thumbnail': None, 'id': 'preview', 'title': 'Goodness of God (Live) | Victory Faith Worship',
@@ -71,7 +86,7 @@ def pretend_items(job, elapsed, total):
                 item.update(state='failed', error='This video is private. Only people the uploader shared it with can open it. '
                                                   'Turn on Sign in with your browser in Settings, then try again.')
             else:
-                item.update(state='done', file=f'{DOWNLOADS}/VF - Pretend video {i + 1}.mp4', warnings=[])
+                item.update(state='done', file=media(f'Pretend video {i + 1}', f'batch{i}', '.mp4')[1], warnings=[])
         else:
             item['state'] = 'running' if i == current else 'waiting'
         items.append(item)
@@ -132,6 +147,33 @@ BADGE = ('<div style="position:fixed;right:12px;bottom:10px;z-index:99;padding:5
          'Windows preview · pretend data · nothing is downloaded</div>')
 
 
+MEDIA_SUFFIXES = ('.mp4', '.mov', '.mkv', '.mp3', '.m4a', '.wav', '.aac', '.flac', '.ogg', '.opus', '.webm')
+
+
+def source_info(value):
+    """Pretend version of the app's check of a chosen recording."""
+    text = str(value or '').strip()
+    if not text:
+        raise ValueError('Choose a recording first.')
+    if text.startswith('/Volumes/Offline'):
+        raise ValueError('The drive “Offline” isn’t connected. Connect it, then try again.')
+    name = text.replace('\\', '/').rsplit('/', 1)[-1]
+    if not name.lower().endswith(MEDIA_SUFFIXES):
+        raise ValueError(f'“{name}” isn’t a recording Media Tools can caption. Choose a video or audio file.')
+    record = next((r for r in HISTORY if r['file'] == text), None)
+    if record is HISTORY[-1]:
+        raise ValueError(f'“{name}” isn’t there any more. It may have been moved or deleted.')
+    request = (record or {}).get('request') or {}
+    title = (record or {}).get('title') or name.rsplit('.', 1)[0]
+    captions = (record or {}).get('captions')
+    saved = {'kind': 'youtube-' + captions['source'], 'language': captions['language'], 'basis': 'source'} if captions else None
+    return {'file': text, 'name': name, 'title': title,
+            'kind': 'audio' if name.lower().endswith(('.mp3', '.m4a', '.wav', '.aac', '.flac', '.ogg', '.opus')) else 'video',
+            'url': request.get('url'), 'site': request.get('site'), 'youtube': 'youtube.com' in str(request.get('url')),
+            'section': (record or {}).get('section'), 'saved': saved,
+            'folder': (record or {}).get('folder') or f'{LIBRARY}/{title}'}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -175,10 +217,11 @@ class Handler(BaseHTTPRequestHandler):
         if p.path == '/clipboard':
             return self.reply({'links': COPIED})
         if p.path == '/lyrics/status':
-            recent = [{'file': r['file'], 'title': r['title']} for r in HISTORY]
+            # The last pretend file was moved away, so it isn't offered (like the app).
+            recent = [{'file': r['file'], 'title': r['title'], 'name': Path(r['file']).name} for r in HISTORY[:-1]]
             if lyrics_ready:
-                return self.reply({'state': 'ready', 'message': 'Ready.', 'recent': recent})
-            return self.reply({'state': 'needs-setup', 'recent': recent,
+                return self.reply({'state': 'ready', 'message': 'Ready.', 'recent': recent, 'latest': recent[0]})
+            return self.reply({'state': 'needs-setup', 'recent': recent, 'latest': recent[0],
                                'message': 'Transcribing on this Mac needs a one-time setup (about 3.5 GB download).'})
         if p.path == '/job':
             return self.reply(job_state(parse_qs(p.query).get('id', [''])[0]))
@@ -216,23 +259,42 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(dict(ENGINE, available=ENGINE['source'] == 'bundled'))
         if path == '/download':
             ext = {'mov': '.mov', 'mkv': '.mkv', 'mp3': '.mp3', 'm4a': '.m4a', 'wav': '.wav', 'original': '.m4a'}.get(req.get('kind'), '.mp4')
-            target = f'{DOWNLOADS}/VF - {VIDEO["title"]}{ext}'
-            entry = {'file': target, 'title': VIDEO['title'], 'date': time.strftime('%Y-%m-%d %H:%M'), 'request': req}
-            HISTORY.insert(0, entry)
+            item = entry(VIDEO['title'], VIDEO['id'], ext, time.strftime('%Y-%m-%d %H:%M'), req)
+            target = item['file']
+            HISTORY.insert(0, item)
             return self.reply(plan([('Preparing download', 1, False), ('Downloading', 12, True), ('Processing', 2, False)],
-                                   result={'file': target, 'warnings': []}, file=target,
+                                   result={'file': target, 'warnings': [], 'folder': item['folder']}, file=target,
                                    log='[preview] No real download happens in the Windows preview.\n'))
         if path == '/lyrics/setup':
             lyrics_ready = True
             return self.reply(plan([('Creating Python environment', 1.5, False),
                                     ('Installing caption packages', 3, False),
                                     ('Downloading the speech model (about 3 GB)', 4, True)], result={'setup': True}))
-        if path == '/lyrics':
-            name = Path(str(req.get('source', 'Recording'))).stem
-            srt = f'{DOWNLOADS}/Lyrics/{name} - 2026-12-07/IMPORT - Grouped Lyrics.srt'
-            return self.reply(plan([('Reading recording', 1, False), ('Transcribing', 10, True),
-                                    ('Grouping captions', 1, False)],
-                                   result={'folder': str(Path(srt).parent), 'srt': srt, 'screens': 42}, file=srt,
+        if path == '/lyrics/source':
+            try:
+                return self.reply(source_info(req.get('file')))
+            except ValueError as error:
+                return self.reply({'error': str(error)}, 400)
+        if path == '/lyrics/tracks':
+            info = source_info(req.get('file'))
+            if not info['youtube']:
+                return self.reply({'error': 'This recording didn’t come from YouTube.'}, 400)
+            time.sleep(1.2)   # like asking YouTube
+            return self.reply({'tracks': [
+                {'value': 'Uploaded|en', 'label': 'English — Uploaded', 'language': 'en', 'name': 'English', 'source': 'uploaded'},
+                {'value': 'YouTube auto-captions|en', 'label': 'English — YouTube auto-captions', 'language': 'en',
+                 'name': 'English', 'source': 'auto'}]})
+        if path in ('/lyrics', '/lyrics/captions'):
+            whisper = path == '/lyrics'
+            info = source_info(req.get('source'))
+            run = f'{info["folder"]}/Captions/Run 001'
+            files = {'share': f'{run}/{info["title"]} - SEND FOR SHORTS.json', 'srt': f'{run}/{info["title"]} - Captions.srt'}
+            stages = ([('Reading recording', 1, False), ('Transcribing', 10, True), ('Grouping captions', 1, False)]
+                      if whisper else [('Getting YouTube subtitles', 2, False), ('Writing the transcript', 1, False)])
+            return self.reply(plan(stages, result={'folder': run, 'recording_folder': info['folder'], 'files': files,
+                                                   'srt': files['srt'], 'screens': 42,
+                                                   'precision': 'word' if whisper or 'auto' in str(req.get('track')) else 'cue'},
+                                   file=files['share'],
                                    log='Preparing locally. No assistant or cloud API is used.\n[preview] Pretend transcript.\n'))
         if path == '/update/check':
             return self.reply({'current': '15565de', 'available': True, 'can_update': True, 'reason': '', 'last_error': '',

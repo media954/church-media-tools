@@ -452,6 +452,20 @@ summary:hover { color: var(--ink); }
 .recent-recordings { display: grid; gap: 6px; padding-top: 4px; }
 .recent-recordings .pager { justify-self: end; }
 .lyric-timing { border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 8px; }
+/* Recording picker: also a drop target. A subtle outline shows while a file is held over the page. */
+.drop-zone { border-radius: 10px; outline: 1.5px dashed transparent; outline-offset: 6px;
+  transition: outline-color .15s ease, background-color .15s ease; }
+.drop-zone.drop-ready { outline-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.source-line-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 0; }
+.source-line-actions:has(#useLatest.hidden):has(.source-note:empty) { display: none; }
+#useLatest { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-note { color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.source-note.problem { color: var(--danger, #ff8a80); }
+.transcript-choice { display: grid; gap: 4px; min-width: 0; }
+.transcript-choice select { width: 100%; }
+.result-files { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 3px; font-size: 12.5px; color: var(--muted); }
+.result-files b { color: var(--ink); font-weight: 600; }
+.result-files span { overflow-wrap: anywhere; }
 .history-head input { width: min(275px, 55%); }
 .search-empty { padding-block: 12px; }
 .settings-grid {

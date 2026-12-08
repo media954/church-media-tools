@@ -41,11 +41,12 @@ Use an Apple silicon Mac. Captions need Apple silicon; downloading also works on
 
 See [release notes](CHANGELOG.md) for interface changes and setup findings.
 
-- **Download**: paste a YouTube, TikTok, Instagram or Facebook link, choose the format and an optional section, then download. The preview shows the video's thumbnail. **Export options** is open below it to change the format, quality, subtitles, destination or **Even out volume**. While downloading, the status line says what is happening (which track, how much, how fast). Paste several links together to download them one after another. When the file is audio or video, **Make captions** sends it straight to the Captions page.
+- **Download**: paste a YouTube, TikTok, Instagram or Facebook link, choose the format and an optional section, then download. The preview shows the video's thumbnail. **Export options** is open below it to change the format, quality, subtitles, destination or **Even out volume**. While downloading, the status line says what is happening (which track, how much, how fast). Paste several links together to download them one after another. When the file is audio or video, **Use this download for captions** sends it straight to the Captions page.
 - **Settings › Downloading**: **Update download engine** gets the newest yt-dlp without rebuilding the app (it also checks weekly). **Sign in with your browser** lets private or members-only videos download.
-- **Captions** (for songs, sermons or any recording): choose a recording or a recent download, set **Show early by** with the − and + buttons (0 s by default), then press **Make captions**.
-  - The first time, the button says **Set up captions**. It installs the speech-recognition packages and downloads the Whisper model, about 3.5 GB in all. Keep the app open until it finishes.
-  - Results go to a **Lyrics** folder inside your download folder. Import **IMPORT - Grouped Lyrics.srt** into After Effects with *Import Editable Lyrics.jsx* (in the app's `tool/lyrics` folder). Review wording and timing before use.
+- **Captions** (for songs, sermons or any recording): choose a recording with **Use latest download**, **Choose file…**, Recent, or by dropping it on the page. Pick what to **Make it from**, set **Show early by** with the − and + buttons (0 s by default), then press **Make captions**.
+  - **Make it from** offers the subtitles saved with the download, YouTube's uploaded or automatic tracks, or **Transcribe on this Mac (Whisper)**. YouTube tracks are quick and need no setup.
+  - Whisper needs a one-time setup the first time (the button says **Set up transcribing**). It installs the speech-recognition packages and downloads the Whisper model, about 3.5 GB in all. Keep the app open until it finishes.
+  - Each run is saved in the recording's folder under `Captions/Run 001`, `Run 002` and so on. Send **`<title> - SEND FOR SHORTS.json`** to whoever picks short clips: it has the transcript with times (and the times in the original video, for an excerpt). Import **`<title> - Captions.srt`** into your editor; in After Effects use *Import Editable Lyrics.jsx* (in the app's `tool/lyrics` folder). Review wording and timing before use.
 - **Check for updates** compares the app with the latest version on GitHub.
   - **Update now** downloads that version and builds a new copy of the app using this app's own Python, FFmpeg and Node, then checks it.
   - When the new copy is ready, the app restarts by itself: it quits, swaps in the new copy and reopens once. If a download or captions job is running, it waits for that to finish first and says so.
@@ -57,7 +58,7 @@ See [release notes](CHANGELOG.md) for interface changes and setup findings.
 
 - Preferences, history and the lyrics environment and models: `~/Library/Application Support/Victory Faith Media Downloader/`
 - App log: `~/Library/Logs/VF Media Downloader Redesign.log`
-- Downloads: the folder chosen in the app (Downloads by default), with lyric output in its `Lyrics` subfolder.
+- Downloads and captions: the folder chosen in the app (by default **Media Tools Outputs** in your Downloads folder). Each recording has its own folder, `<title> [video id]`, holding `Media/` (the file and its original subtitles) and `Captions/Run NNN/`.
 
 ## Development
 
@@ -67,9 +68,9 @@ The code is organised like this:
 - `lyrics.py`: lyric jobs and setup.
 - `updater.py`: update check, build and swap.
 - `index.html` and `assets/`: the interface. `tools.js` holds the Captions and Updates pages.
-- `App.swift`: the native window, file pickers and quit-for-update.
+- `App.swift`: the native window, file pickers, file drops and quit-for-update.
 - `build_app.py`: builds the bundle. Its flags are `--runtime-from`/`--runtime-dir`, `--deps-from APP` to reuse an installed app's `bin/` and `vendor/`, and `--commit SHA`.
-- `Lyric Tools/`: the lyric scripts. They read `VF_LYRICS_MODELS`, `VF_LYRICS_BIN` and `VF_LYRICS_OUTPUT`, and fall back to their own folder.
+- `Lyric Tools/`: the lyric scripts. `caption_tracks.py` reads subtitle tracks and `transcript_export.py` writes the run folder and the shareable transcript. They read `VF_LYRICS_MODELS`, `VF_LYRICS_BIN` and `VF_LYRICS_OUTPUT`, and fall back to their own folder.
 
 The development launchers still work from a clone:
 
@@ -85,4 +86,4 @@ The development launchers still work from a clone:
 for test in "Lyric Tools/Developer Tests/"*.cjs; do node "$test" || exit 1; done
 ```
 
-The downloader tests include offline media exports with FFmpeg. `test_lyrics.py` and `test_updater.py` cover lyric job settings, the update check, safe unpacking and the swap script. The lyrics tests cover timing, grouping and caption-script behaviour. Generated transcripts, model weights, download history and local environments stay on each laptop.
+The downloader tests include offline media exports with FFmpeg. `test_captions_workflow.py` covers subtitle tracks, run folders and the shareable transcript. `test_lyrics.py` and `test_updater.py` cover lyric job settings, the update check, safe unpacking and the swap script. The lyrics tests cover timing, grouping and caption-script behaviour. Generated transcripts, model weights, download history and local environments stay on each laptop.

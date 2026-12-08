@@ -682,6 +682,7 @@ function shortLink(url) {
     return text.length > 42 ? text.slice(0, 41) + '…' : text;
   } catch { return url; }
 }
+const MEDIA_FILE = /\.(mp4|mov|mkv|mp3|m4a|wav|aac|flac|ogg|opus|webm)$/i;
 const BATCH_STATES = {waiting: 'Waiting', running: 'Downloading…', done: 'Saved', failed: 'Couldn’t download', cancelled: 'Cancelled'};
 function renderBatch(items) {
   $('batchList').replaceChildren(...items.map(item => {
@@ -701,6 +702,14 @@ function renderBatch(items) {
       finder.textContent = 'Show in Finder';
       finder.onclick = () => reveal(item.file).catch(error => { state.textContent = error.message; });
       row.append(finder);
+      // Any saved item in a list can go to Captions, not only the last one.
+      if (window.vf.useForCaptions && MEDIA_FILE.test(item.file)) {
+        const captions = document.createElement('button');
+        captions.className = 'ghost';
+        captions.textContent = 'Use for captions';
+        captions.onclick = () => window.vf.useForCaptions(item.file);
+        row.append(captions);
+      }
     }
     return row;
   }));

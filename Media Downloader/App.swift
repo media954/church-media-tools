@@ -1,6 +1,45 @@
 import Cocoa
 import UniformTypeIdentifiers
 import WebKit
+// Files dropped on the window: the page gets each file's real location (WebKit alone would only give
+// it the file's contents, or open the file in place of the app). Other drags (text, links) work as usual.
+class DropWebView: WKWebView {
+ func droppedPaths(_ info:NSDraggingInfo)->[String]? {
+  guard let urls=info.draggingPasteboard.readObjects(forClasses:[NSURL.self],options:[.urlReadingFileURLsOnly:true]) as? [URL],!urls.isEmpty else{return nil}
+  return urls.map{$0.path}
+ }
+ func call(_ function:String,_ arguments:[Any]) {
+  guard let data=try? JSONSerialization.data(withJSONObject:arguments),let json=String(data:data,encoding:.utf8) else{return}
+  evaluateJavaScript("window."+function+" && window."+function+".apply(null,"+json+")",completionHandler:nil)
+ }
+ func spot(_ info:NSDraggingInfo)->[Double] {
+  let p=convert(info.draggingLocation,from:nil)
+  return [Double(p.x),Double(isFlipped ? p.y : bounds.height-p.y)]
+ }
+ override func draggingEntered(_ sender:NSDraggingInfo)->NSDragOperation {
+  guard droppedPaths(sender) != nil else{return super.draggingEntered(sender)}
+  call("fileDragOver",spot(sender));return .copy
+ }
+ override func draggingUpdated(_ sender:NSDraggingInfo)->NSDragOperation {
+  guard droppedPaths(sender) != nil else{return super.draggingUpdated(sender)}
+  return .copy
+ }
+ override func draggingExited(_ sender:NSDraggingInfo?) {
+  if let sender=sender,droppedPaths(sender) == nil{super.draggingExited(sender);return}
+  call("fileDragEnd",[])
+ }
+ override func prepareForDragOperation(_ sender:NSDraggingInfo)->Bool {
+  guard droppedPaths(sender) != nil else{return super.prepareForDragOperation(sender)}
+  return true
+ }
+ override func performDragOperation(_ sender:NSDraggingInfo)->Bool {
+  guard let paths=droppedPaths(sender) else{return super.performDragOperation(sender)}
+  let p=spot(sender);call("filesDropped",[paths,p[0],p[1]]);return true
+ }
+ override func concludeDragOperation(_ sender:NSDraggingInfo?) {
+  if let sender=sender,droppedPaths(sender) == nil{super.concludeDragOperation(sender)}
+ }
+}
 class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScriptMessageHandler {
  var window:NSWindow!; var web:WKWebView!; var process:Process?; var pipe:Pipe?; var initialPageLoaded=false
  func applicationDidFinishLaunching(_ notification:Notification) {
@@ -16,7 +55,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
   fullScreen.keyEquivalentModifierMask = [.command,.control]
   NSApp.mainMenu=menu
   let config=WKWebViewConfiguration();config.mediaTypesRequiringUserActionForPlayback=[];config.userContentController.add(self,name:"chooseFolder");config.userContentController.add(self,name:"chooseFile");config.userContentController.add(self,name:"quitForUpdate")
-  web=WKWebView(frame:.zero,configuration:config); web.navigationDelegate=self; web.underPageBackgroundColor=NSColor(white:0.13,alpha:1)
+  web=DropWebView(frame:.zero,configuration:config); web.navigationDelegate=self; web.underPageBackgroundColor=NSColor(white:0.13,alpha:1)
   window=NSWindow(contentRect:NSRect(x:0,y:0,width:1200,height:820),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
   window.appearance=NSAppearance(named:.darkAqua);window.title="Media Tools";window.minSize=NSSize(width:760,height:620);window.collectionBehavior.insert(.fullScreenPrimary);window.contentView=web;window.center();window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
   guard let root=Bundle.main.resourceURL else{return}
