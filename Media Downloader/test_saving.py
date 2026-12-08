@@ -20,27 +20,27 @@ class SavingTests(unittest.TestCase):
 
     def test_saves_under_title_and_leaves_no_temp_file(self):
         target = self.publish()
-        self.assertEqual(target.name, 'VF - Song.mp4')
+        self.assertEqual(target.name, 'Song.mp4')
         self.assertEqual(target.read_bytes(), self.final.read_bytes())
-        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ['VF - Song.mp4'])
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ['Song.mp4'])
 
     def test_never_replaces_an_existing_file(self):
-        (self.out / 'VF - Song.mp4').write_bytes(b'old')
+        (self.out / 'Song.mp4').write_bytes(b'old')
         target = self.publish()
-        self.assertEqual(target.name, 'VF - Song (2).mp4')
-        self.assertEqual((self.out / 'VF - Song.mp4').read_bytes(), b'old')
+        self.assertEqual(target.name, 'Song (2).mp4')
+        self.assertEqual((self.out / 'Song.mp4').read_bytes(), b'old')
 
     def test_skips_a_name_whose_captions_exist(self):
-        (self.out / 'VF - Song.srt').write_text('old captions')
-        self.assertEqual(self.publish(with_captions=True).name, 'VF - Song (2).mp4')
+        (self.out / 'Song.srt').write_text('old captions')
+        self.assertEqual(self.publish(with_captions=True).name, 'Song (2).mp4')
 
     def test_works_on_drives_without_hard_links(self):
-        (self.out / 'VF - Song.mp4').write_bytes(b'old')
+        (self.out / 'Song.mp4').write_bytes(b'old')
         with mock.patch('os.link', side_effect=OSError('not supported')):
             target = self.publish()
-        self.assertEqual(target.name, 'VF - Song (2).mp4')
+        self.assertEqual(target.name, 'Song (2).mp4')
         self.assertEqual(target.read_bytes(), self.final.read_bytes())
-        self.assertEqual((self.out / 'VF - Song.mp4').read_bytes(), b'old')
+        self.assertEqual((self.out / 'Song.mp4').read_bytes(), b'old')
         self.assertEqual(len(list(self.out.iterdir())), 2)
 
     def test_cancel_leaves_nothing_behind(self):

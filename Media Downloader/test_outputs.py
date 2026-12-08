@@ -63,7 +63,8 @@ class OutputTests(unittest.TestCase):
   self.assertEqual(server.destination(),self.dir.resolve())
   self.assertEqual(server.preferences()['kind'],'mov')
   result=self.download(self.request())
-  self.assertEqual(Path(result['file']).parent,self.dir.resolve())
+  # Your chosen folder is the library: the recording gets its own folder with Media/ inside.
+  self.assertEqual(Path(result['file']).parent,self.dir.resolve()/'Integration test'/'Media')
   with self.assertRaises(ValueError):server.save_preferences({'destination':str(self.dir/'missing')})
  def test_silent_frame(self):
   import time
@@ -76,6 +77,6 @@ class OutputTests(unittest.TestCase):
   with self.assertRaises(ValueError):server.preview_frame({'url':url,'time':float('nan')})
  def test_cancel_does_not_publish(self):
   with self.assertRaises(InterruptedError):self.download(self.request(),{'cancel':True})
-  self.assertEqual(list(server.OUTPUT.glob('VF*')),[])
+  self.assertEqual(list(server.OUTPUT.rglob('*.mp4')),[])
 
 if __name__=='__main__':unittest.main()

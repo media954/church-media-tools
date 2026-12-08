@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Local single-user media downloader. No remote UI access or shell interpolation."""
-import json, os, re, secrets, signal, subprocess, sys, threading, time, uuid, webbrowser, shutil, base64, math, platform
+import json, os, re, secrets, signal, subprocess, sys, threading, time, uuid, webbrowser, shutil, base64, math, platform, unicodedata
 from pathlib import Path
 import lyrics, updater, progress, engine
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -42,6 +42,16 @@ def refresh_engine():
 # Inside Media Tools.app the server lives at Contents/Resources/tool.
 BUNDLED = ROOT.name == 'tool' and ROOT.parent.name == 'Resources'
 MEDIA_SUFFIXES = ('.mp4','.mov','.mkv','.mp3','.m4a','.wav','.aac','.flac','.ogg','.opus','.webm')
+AUDIO_SUFFIXES = ('.mp3','.m4a','.wav','.aac','.flac','.ogg','.opus')
+# The caption scripts (standard library only) also read subtitle tracks and name output folders here.
+SCRIPTS = ROOT/'lyrics' if BUNDLED else ROOT.parent/'Lyric Tools'
+sys.path.insert(0, str(SCRIPTS))
+import caption_tracks, transcript_export
+# New recordings go into this folder inside Downloads, one folder each, unless you chose another folder.
+LIBRARY_NAME = 'Media Tools Outputs'
+
+def default_library():
+    return OUTPUT/LIBRARY_NAME
 
 def preferences():
     try: return json.loads(PREFERENCES.read_text())
@@ -52,7 +62,7 @@ def client_preferences():
     warmth = saved.get('warmth')
     if not valid_warmth(warmth):
         warmth = 100 if saved.get('greys') == 'warm' else 0
-    return dict(saved, destination=saved.get('destination',str(OUTPUT)), warmth=warmth)
+    return dict(saved, destination=saved.get('destination',str(default_library())), warmth=warmth)
 
 def history_records():
     try:
@@ -96,11 +106,22 @@ def save_preferences(req):
     return data
 
 def destination():
-    path=Path(preferences().get('destination',str(OUTPUT)))
+    """The output library: your chosen folder, or Downloads/Media Tools Outputs (made on first use)."""
+    saved=preferences().get('destination')
+    path=Path(saved) if saved else default_library()
     if not path.is_dir():
-        if path==OUTPUT: path.mkdir(parents=True,exist_ok=True)
+        if not saved or path==OUTPUT: path.mkdir(parents=True,exist_ok=True)
         else: raise ValueError('Your chosen download folder is unavailable. Choose another folder.')
     return path
+
+def recording_folder(root, title, video_id=None):
+    """A recording's own folder in the library: <title> [<video id>], with Media/ inside.
+    The same video downloaded again lands in the same folder (under a new file name)."""
+    name=transcript_export.safe_name(title,limit=100,fallback='Video')
+    if video_id: name+=f' [{transcript_export.safe_name(video_id,limit=40)}]'
+    folder=Path(root)/name
+    (folder/'Media').mkdir(parents=True,exist_ok=True)
+    return folder
 
 def preview_frame(req):
     url=validate_url(req['url']);t=float(req.get('time',0))
@@ -261,7 +282,9 @@ def run(job, args, env=None):
                     result=json.loads(line[len('VFRESULT '):])
                     if isinstance(result,dict):
                         job['result']=result
-                        if isinstance(result.get('srt'),str): job['file']=result['srt']
+                        files=result.get('files') if isinstance(result.get('files'),dict) else {}
+                        main=files.get('share') or result.get('srt')
+                        if isinstance(main,str): job['file']=main
                 except ValueError:
                     pass
             elif line.startswith('VFSOURCE '):
@@ -414,15 +437,59 @@ def metadata(job, request):
         with FRAME_LOCK:
             PREVIEW_SOURCES[url] = {'format':f,'duration':data['duration'],'loaded':time.time()}
             while len(PREVIEW_SOURCES)>10: PREVIEW_SOURCES.pop(next(iter(PREVIEW_SOURCES)))
+    langs=subtitle_choices(data)
+    job['result']={'site':data.get('extractor_key',''),'thumbnail':data.get('thumbnail'),'id':data['id'],'url':request['url'],'title':data.get('title','Video'),'duration':data['duration'], 'heights':sorted({f['height'] for f in data.get('formats',[]) if f.get('height') and f.get('vcodec','none')!='none'},reverse=True),'subtitles':langs}
+
+def subtitle_choices(data):
+    """The subtitle tracks a video has: uploaded ones and YouTube's automatic ones (not translations)."""
     langs=[]
     for source, kind in [('subtitles','Uploaded'),('automatic_captions','YouTube auto-captions')]:
-        for code, tracks in data.get(source,{}).items():
+        for code, tracks in (data.get(source) or {}).items():
             tracks=[t for t in tracks if 'tlang' not in parse_qs(urlparse(t.get('url','')).query)]
             if code=='live_chat' or not tracks: continue
             if source=='automatic_captions' and code+'-orig' in data.get(source,{}): continue
-            langs.append({'value':kind+'|'+code,'label':f'{tracks[0].get("name",code)} — {kind}'})
-    langs.sort(key=lambda x:(not x['value'].split('|')[1].startswith('en'),x['label']))
-    job['result']={'site':data.get('extractor_key',''),'thumbnail':data.get('thumbnail'),'id':data['id'],'url':request['url'],'title':data.get('title','Video'),'duration':data['duration'], 'heights':sorted({f['height'] for f in data.get('formats',[]) if f.get('height') and f.get('vcodec','none')!='none'},reverse=True),'subtitles':langs}
+            name=tracks[0].get('name',code)
+            langs.append({'value':kind+'|'+code,'label':f'{name} — {kind}','language':code,'name':name,
+                          'source':'uploaded' if kind=='Uploaded' else 'auto'})
+    # English first, then uploaded before automatic, then by name.
+    langs.sort(key=lambda x:(not x['language'].startswith('en'),x['source']!='uploaded',x['label']))
+    return langs
+
+def track_choice(value):
+    """('Uploaded'|'YouTube auto-captions', language) from a subtitle menu value."""
+    try: kind,code=str(value).split('|',1)
+    except ValueError: raise ValueError('Invalid caption selection') from None
+    if kind not in ('Uploaded','YouTube auto-captions') or not re.fullmatch(r'[\w.-]+',code): raise ValueError('Invalid caption selection')
+    return kind,code
+
+def fetch_track(job,url,choice,folder):
+    """Download one subtitle track as YouTube serves it (JSON3 keeps word times), without the video.
+
+    Exactly one language is asked for, and of the formats that arrive the first in
+    caption_tracks.TRACK_FORMATS is used, so the same choice always gives the same file."""
+    kind,code=track_choice(choice)
+    folder.mkdir(parents=True,exist_ok=True)
+    try:
+        run_with_retry(job,base()+['--skip-download','--write-subs' if kind=='Uploaded' else '--write-auto-subs',
+                                   '--sub-langs','^'+re.escape(code)+'$','--sub-format','json3/vtt/srt/best',
+                                   '-o',str(folder/'track.%(ext)s'),validate_url(url)],waits=(3,8))
+    except RuntimeError as error:
+        raise ValueError(explain(error)) from None
+    return caption_tracks.pick_track(folder,code),kind,code
+
+def save_subtitles(job,req,target,folder,section):
+    """Fetch the requested track and put it beside the saved recording: the original track (full
+    length, for later caption runs) and an SRT for this file (trimmed to the section, starting at 0)."""
+    raw,kind,code=fetch_track(job,req['url'],req['subtitle'],folder/'YouTube subtitles')
+    cues,precision=caption_tracks.read_track(raw)
+    if section: cues=caption_tracks.clip(cues,section['start'],section['end'])
+    if not cues: raise ValueError('The subtitles have no captions inside the part you saved.')
+    label='uploaded' if kind=='Uploaded' else 'auto'
+    original=target.with_name(f'{target.stem}.youtube-{label}.{code}{raw.suffix}')
+    srt=target.with_suffix('.srt')
+    shutil.copyfile(raw,original)
+    srt.write_text(caption_tracks.to_srt(cues),encoding='utf-8')
+    return {'srt':str(srt),'raw':str(original),'language':code,'source':label,'precision':precision}
 
 def selection(req):
     start=float(req.get('start',0)); end=float(req['end']); duration=float(req['duration'])
@@ -582,7 +649,7 @@ def download(job,req):
         # yt-dlp refreshes the validated webpage URL if cached metadata fails to download.
         command = media_args(req,folder)[:-1]
         # Limit the emitted metadata to the selected format's codec, title and size.
-        report = 'before_dl:VFSOURCE %(.{title,acodec,format_id,filesize,filesize_approx})j'
+        report = 'before_dl:VFSOURCE %(.{title,id,acodec,format_id,filesize,filesize_approx})j'
         parts = 'before_dl:VFPARTS %(requested_formats.:.{format_id,filesize,filesize_approx,tbr})j'
         job.update(process_duration=end-start)
         # The transfer is measured. What follows (joining video and audio, converting) is not, so it
@@ -623,43 +690,44 @@ def download(job,req):
     if kind in ('mp4','mov','mkv') and not any(x.get('codec_type')=='video' for x in probe['streams']): raise RuntimeError('The output has no video stream.')
     if (audio_only or expect_audio) and not any(x.get('codec_type')=='audio' for x in probe['streams']):
         raise RuntimeError('The output is missing its audio stream. Try loading the source again.')
-    title=re.sub(r'[/\x00-\x1f:]','_',str(req.get('title','Video'))).strip().strip('.') or 'Video'
-    while len(title.encode())>210: title=title[:-1]
-    output.mkdir(exist_ok=True)
+    title=transcript_export.safe_name(req.get('title') or 'Video',limit=150,fallback='Video')
+    video_id=source.get('id') or youtube_id(url)
     progress.phase(job,96,98,'Saving')
-    target=publish_file(job,final,output,title,with_captions=bool(req.get('subtitle')))
+    home=recording_folder(output,req.get('title') or 'Video',video_id)
+    target=publish_file(job,final,home/'Media',title,with_captions=bool(req.get('subtitle')))
     job['file']=str(target)
+    actual=float(probe['format']['duration'])
+    # Where this file starts in the original: exact for audio and Precise cut, otherwise at a keyframe.
+    section=None
+    if is_section:
+        section={'start':round(start,3),'end':round(end,3),
+                 'exact':bool(audio_only or req.get('precise')) and abs(actual-(end-start))<=0.5}
     # The file is in your folder now: record it straight away, so cancelling captions or a
     # problem with History can't leave a real file unlisted or reported as a failure.
     warnings=[]
+    record={'file':str(target),'title':req.get('title'),'date':time.strftime('%Y-%m-%d %H:%M'),'request':req,
+            'folder':str(home),'video_id':video_id,'duration':round(actual,3)}
+    if section: record['section']=section
     try:
-        add_history({'file':str(target),'title':req.get('title'),'date':time.strftime('%Y-%m-%d %H:%M'),'request':req})
+        add_history(record)
     except OSError as error:
         warnings.append(f'Saved, but it could not be added to History: {error}')
     progress.phase(job,98,99.9,'Finishing',expected=4 if req.get('subtitle') else 1)
 
-    actual=float(probe['format']['duration'])
-    if (start>0 or end<duration-.01) and abs(actual-(end-start))>0.5:
+    if is_section and abs(actual-(end-start))>0.5:
         warnings.append(f'Fast cut is {actual:.1f}s instead of {end-start:.1f}s due to keyframes. Choose Precise cut for exact boundaries.')
-    sub=req.get('subtitle','')
-    if sub:
+    captions=None
+    if req.get('subtitle'):
         try:
-            kind,code=sub.split('|',1)
-            if kind not in ('Uploaded','YouTube auto-captions') or not re.fullmatch(r'[\w.-]+',code): raise ValueError('Invalid caption selection')
-            subdir=folder/'YouTube subtitles'; subdir.mkdir()
-            run(job,base()+['--skip-download','--write-subs' if kind=='Uploaded' else '--write-auto-subs','--sub-langs','^'+re.escape(code)+'$','--sub-format','srt/vtt/best','--convert-subs','srt','-o',str(subdir/'%(title).150B.%(ext)s'),req['url']])
-            files=list(subdir.glob('*.srt'))
-            if not files: warnings.append('YouTube did not return subtitles. The media download succeeded.')
-            start,end,duration,_,_=selection(req)
-            if start>0 or end<duration-.01:
-                for file in files:
-                    target.with_suffix('.srt').write_text(trim_srt(file.read_text(),start,end))
-            else:
-                for file in files: shutil.copyfile(file,target.with_suffix('.srt'))
+            captions=save_subtitles(job,req,target,folder,section)
+            try: update_history(str(target),{'captions':captions})
+            except (OSError,ValueError): pass
         except InterruptedError: raise
-        except Exception as e: warnings.append('Media saved, but subtitles failed: '+str(e))
+        except Exception as e:
+            warnings.append(f'The recording is saved, but its subtitles couldn’t be fetched ({e}). '
+                            'You can get them later from Captions.')
     (folder/'Download details.json').write_text(json.dumps({**req,'warnings':warnings},indent=2))
-    job['result']={'file':str(target),'warnings':warnings}
+    job['result']={'file':str(target),'warnings':warnings,'folder':str(home),'captions':captions}
     shutil.rmtree(folder)
     job.update(percent=100,stage='Complete')
 
@@ -736,6 +804,7 @@ def check_destination(output):
         probe.unlink(missing_ok=True)
 
 def publish_file(job,final,output,title,with_captions=False):
+    # output: the recording's Media folder. title: an already safe file name (see transcript_export.safe_name).
     """Copy the finished file into the folder under a name that is never already taken.
 
     The copy goes to a hidden temporary name first and is measured and cancellable; only a
@@ -753,7 +822,7 @@ def publish_file(job,final,output,title,with_captions=False):
         if job.get('cancel'): raise InterruptedError('Cancelled')
         n=1
         while True:
-            name=f'VF - {title}'+(f' ({n})' if n>1 else '')
+            name=title+(f' ({n})' if n>1 else '')
             target=output/(name+final.suffix); n+=1
             if with_captions and target.with_suffix('.srt').exists(): continue
             try:
@@ -783,6 +852,147 @@ def add_history(record):
         records=[]
     records.insert(0,record)
     temp=HISTORY.with_suffix('.tmp'); temp.write_text(json.dumps(records[:200])); temp.replace(HISTORY)
+
+def update_history(path, fields):
+    """Add details to the History row for a saved file (for example its subtitles, once fetched)."""
+    with LOCK:
+        records=history_records()
+        if not isinstance(records,list): raise ValueError('History is not a list')
+        for record in records:
+            if isinstance(record,dict) and record.get('file')==path:
+                record.update(fields); break
+        else: return
+        temp=HISTORY.with_suffix('.tmp'); temp.write_text(json.dumps(records[:200])); temp.replace(HISTORY)
+
+def youtube_id(url):
+    p=urlparse(str(url or '')); host=(p.hostname or '').lower()
+    if host=='youtu.be' or host.endswith('.youtu.be'): return p.path.strip('/').split('/')[0] or None
+    if host=='youtube.com' or host.endswith('.youtube.com'):
+        if p.path.startswith(('/shorts/','/live/','/embed/')): return p.path.split('/')[2] or None
+        return (parse_qs(p.query).get('v') or [None])[0]
+    return None
+
+# ---------- Choosing a recording for captions ----------
+
+def same_file(a,b):
+    norm=lambda p: unicodedata.normalize('NFC',os.path.normcase(os.path.abspath(str(p))))
+    return norm(a)==norm(b)
+
+def record_for(path):
+    """The History row for a saved file, if this recording was downloaded here."""
+    try: records=history_records()
+    except (OSError,ValueError): return None
+    for record in records if isinstance(records,list) else []:
+        if isinstance(record,dict) and isinstance(record.get('file'),str) and same_file(record['file'],path):
+            return record
+    return None
+
+def missing_drive(path):
+    """The name of an external drive (or Windows drive letter) that the path is on but isn't connected."""
+    parts=Path(path).parts
+    if len(parts)>2 and parts[0] in ('/','\\') and parts[1]=='Volumes' and not Path('/Volumes',parts[2]).exists():
+        return parts[2]
+    drive=Path(path).drive
+    if drive and not Path(drive+os.sep).exists(): return drive
+    return None
+
+def describe_source(value):
+    """Check a recording chosen for captions (picker, drop, Recent, latest or download hand-off)
+    and say what is known about it. Raises ValueError with a plain reason."""
+    text=str(value or '').strip()
+    if not text: raise ValueError('Choose a recording.')
+    drive=missing_drive(text)
+    if drive: raise ValueError(f'The drive “{drive}” isn’t connected. Connect it and try again, or choose a copy on this Mac.')
+    path=Path(text)
+    if not path.is_absolute(): raise ValueError('Choose the recording file itself.')
+    if not path.exists(): raise ValueError(f'“{path.name}” has been moved or deleted.')
+    if path.is_dir(): raise ValueError(f'“{path.name}” is a folder. Choose an audio or video file.')
+    if path.suffix.lower() not in MEDIA_SUFFIXES:
+        raise ValueError(f'“{path.name}” isn’t an audio or video file. Choose an MP3, M4A, WAV, MP4, MOV or similar.')
+    if not os.access(path,os.R_OK): raise ValueError(f'Media Tools can’t read “{path.name}”. Check its permissions.')
+    record=record_for(path)
+    request=(record or {}).get('request') or {}
+    url=request.get('url') if isinstance(request.get('url'),str) else None
+    saved=saved_captions(record,path)
+    return {'file':str(path),'name':path.name,'title':title_for(record,path),
+            'kind':'audio' if path.suffix.lower() in AUDIO_SUFFIXES else 'video',
+            'url':url,'site':request.get('site'),'youtube':bool(youtube_id(url)),
+            'section':section_of(record),'saved':{k:v for k,v in (saved or {}).items() if k!='file'} or None}
+
+def title_for(record,path):
+    return (record or {}).get('title') or Path(path).stem
+
+def section_of(record):
+    """Where a saved excerpt starts and ends in the original video, or None for a whole video."""
+    if not record: return None
+    if isinstance(record.get('section'),dict): return record['section']
+    request=record.get('request') or {}
+    try:
+        start,end,duration=float(request.get('start',0)),float(request['end']),float(request['duration'])
+    except (KeyError,TypeError,ValueError): return None
+    if start<=0 and end>=duration-.01: return None
+    audio=request.get('kind') in ('mp3','m4a','wav','original')
+    return {'start':start,'end':end,'exact':bool(audio or request.get('precise'))}
+
+def saved_captions(record,path):
+    """Subtitles already saved with this recording: the original YouTube track (full length) when
+    there is one, else an SRT beside the file (older downloads: already cut to the saved part)."""
+    info=(record or {}).get('captions') or {}
+    kind=lambda source:'youtube-uploaded' if source=='uploaded' else 'youtube-auto'
+    if isinstance(info.get('raw'),str) and Path(info['raw']).is_file():
+        return {'file':info['raw'],'kind':kind(info.get('source')),'language':info.get('language'),'basis':'source'}
+    srt=Path(info['srt']) if isinstance(info.get('srt'),str) else Path(path).with_suffix('.srt')
+    if not srt.is_file(): return None
+    found={'file':str(srt),'kind':'subtitles','language':None,'basis':'saved-media'}
+    if info.get('language'):
+        found.update(kind=kind(info.get('source')),language=info['language'])
+    else:
+        try:
+            choice,code=track_choice(((record or {}).get('request') or {}).get('subtitle'))
+            found.update(kind=kind('uploaded' if choice=='Uploaded' else 'auto'),language=code)
+        except ValueError: pass
+    return found
+
+def origin_for(record):
+    """What the shared transcript says about where the recording came from."""
+    if not record: return {}
+    request=record.get('request') or {}
+    origin={'url':request.get('url'),'video_id':record.get('video_id') or youtube_id(request.get('url')),
+            'site':request.get('site'),'source_title':record.get('title')}
+    section=section_of(record)
+    if section: origin.update(source_in_point=section['start'],in_point_exact=section.get('exact'))
+    return {k:v for k,v in origin.items() if v not in (None,'')}
+
+def captions_home(path,record):
+    """The recording folder a caption run belongs to. A file in a library Media folder uses that
+    recording's folder; any other file stays where it is and gets a folder in the library."""
+    path=Path(path)
+    if path.parent.name=='Media': return path.parent.parent
+    if record and isinstance(record.get('folder'),str) and Path(record['folder']).is_dir(): return Path(record['folder'])
+    return destination()/transcript_export.safe_name(title_for(record,path),limit=100)
+
+def youtube_tracks(url):
+    """The subtitle tracks YouTube has for a video, read now (or from a recent load)."""
+    url=validate_url(url)
+    with LOCK:
+        saved=INSPECTION_CACHE.get(url)
+    if saved and time.monotonic()-saved[0]<=INSPECTION_TTL:
+        data=read_info(saved[1])
+    else:
+        try:
+            done=subprocess.run(base()+['--dump-single-json','--skip-download',url],capture_output=True,text=True,
+                                timeout=90,env=ENV)
+        except subprocess.TimeoutExpired:
+            raise ValueError('YouTube took too long to answer. Try again in a moment.') from None
+        if done.returncode: raise ValueError(explain(done.stdout+done.stderr))
+        data=read_info(done.stdout)
+    return subtitle_choices(data)
+
+def checked_lead(value):
+    try: lead=float(value)
+    except (TypeError,ValueError): raise ValueError('Show early by must be a number of seconds.') from None
+    if not math.isfinite(lead) or not 0<=lead<=5: raise ValueError('Show early by must be between 0 and 5 seconds.')
+    return lead
 
 def clean_staging(max_age=24*3600):
     """Remove leftover working folders from jobs that ended long ago (failed runs, crashes)."""
@@ -824,7 +1034,7 @@ def worker(job,fn,req):
         if job.get('folder'):
             (Path(job['folder'])/'source.info.json').unlink(missing_ok=True)
 
-JOB_KINDS={'metadata':'inspect','download':'download','download_batch':'download-batch','engine_job':'engine','lyrics_job':'lyrics','lyrics_setup_job':'lyrics-setup','update_job':'update'}
+JOB_KINDS={'metadata':'inspect','download':'download','download_batch':'download-batch','engine_job':'engine','lyrics_job':'lyrics','captions_job':'lyrics','lyrics_setup_job':'lyrics-setup','update_job':'update'}
 
 def active_job():
     """The running job, so a reloaded page can pick it up again instead of losing track of it."""
@@ -882,12 +1092,55 @@ def lyrics_state():
         if not isinstance(record,dict): continue
         path=record.get('file')
         if isinstance(path,str) and path.lower().endswith(MEDIA_SUFFIXES) and Path(path).is_file():
-            recent.append({'file':path,'title':record.get('title') or Path(path).stem})
+            recent.append({'file':path,'title':record.get('title') or Path(path).stem,'name':Path(path).name})
         if len(recent)==7: break
-    return dict(state,recent=recent)
+    # Use latest download: the newest saved recording that is still there (History lists only
+    # finished downloads, so a failed one is never offered).
+    return dict(state,recent=recent,latest=recent[0] if recent else None)
+
+def run_folder_args(source,record):
+    home=captions_home(source['file'],record)
+    args=['--captions-dir',str(home/'Captions'),'--title',source['title'],'--origin',json.dumps(origin_for(record))]
+    # The saved file's measured length, when this app saved it; otherwise it is read from the file.
+    duration=(record or {}).get('duration')
+    if isinstance(duration,(int,float)) and duration>0 and same_file(record['file'],source['file']):
+        args+=['--duration',f'{duration:g}']
+    return args
 
 def lyrics_job(job,req):
-    lyrics.prepare(job,dict(req,machine=platform.machine()),run,lyrics_paths())
+    """Transcribe on this Mac with Original Whisper."""
+    source=describe_source(req.get('source')); record=record_for(source['file'])
+    lyrics.prepare(job,dict(req,source=source['file'],machine=platform.machine()),run,lyrics_paths(),
+                   run_folder_args(source,record))
+
+def captions_job(job,req):
+    """Captions from subtitles YouTube already has: no speech model needed, so no setup either."""
+    source=describe_source(req.get('source')); record=record_for(source['file'])
+    lead=checked_lead(req.get('lead',0))
+    choice=str(req.get('track') or '')
+    staging=STORAGE/'staging'/uuid.uuid4().hex
+    staging.mkdir(parents=True,mode=0o700)
+    job['folder']=str(staging)
+    try:
+        progress.phase(job,0,3,'Getting the subtitles',expected=3)
+        if choice=='saved':
+            saved=saved_captions(record,source['file'])
+            if not saved: raise ValueError('The saved subtitles have been moved or deleted. Choose a YouTube track or transcribe on this Mac.')
+            track=Path(saved.pop('file')); info=saved
+        else:
+            if not source['youtube']: raise ValueError('This recording didn’t come from YouTube. Transcribe it on this Mac instead.')
+            track,kind,code=fetch_track(job,source['url'],choice,staging/'track')
+            info={'kind':'youtube-uploaded' if kind=='Uploaded' else 'youtube-auto','language':code,'basis':'source'}
+        if isinstance(req.get('track_name'),str): info['name']=req['track_name'][:80]
+        args=[sys.executable,str(SCRIPTS/'prepare_lyrics.py'),source['file'],'--lead',f'{lead:g}',
+              '--track',str(track),'--track-info',json.dumps(info),*run_folder_args(source,record)]
+        env=dict(os.environ,VF_LYRICS_BIN=str(FFMPEG.parent),PYTHONDONTWRITEBYTECODE='1')
+        progress.phase(job,3,99,'Writing captions',expected=3)
+        run(job,args,env)
+        if not job.get('result'): raise RuntimeError('Captions finished without a result. Check Details.')
+        job.update(stage='Complete',percent=100)
+    finally:
+        shutil.rmtree(staging,ignore_errors=True)
 
 def lyrics_setup_job(job,req):
     if platform.machine()!='arm64': raise ValueError('Captions need an Apple silicon Mac.')
@@ -1003,6 +1256,12 @@ class Handler(BaseHTTPRequestHandler):
                 with ENGINE_LOCK:
                     result=engine.rollback(STORAGE,VENDOR); refresh_engine()
             elif self.path=='/lyrics': result=start_job(lyrics_job,req)
+            elif self.path=='/lyrics/captions': result=start_job(captions_job,req)
+            elif self.path=='/lyrics/source': result=describe_source(req.get('file'))
+            elif self.path=='/lyrics/tracks':
+                source=describe_source(req.get('file'))
+                if not source['youtube']: raise ValueError('This recording didn’t come from YouTube.')
+                result={'tracks':youtube_tracks(source['url'])}
             elif self.path=='/lyrics/setup': result=start_job(lyrics_setup_job,req)
             elif self.path=='/update/check': result=updater.check(ROOT,storage=STORAGE)
             elif self.path=='/update': result=start_job(update_job,req)
@@ -1016,13 +1275,14 @@ class Handler(BaseHTTPRequestHandler):
                 try: records=history_records()
                 except ValueError: records=[]
                 path=req.get('file') or JOBS.get(req.get('job'),{}).get('file')
-                if not path or not (any(isinstance(r,dict) and r.get('file')==path for r in records) or any(j.get('file')==path for j in JOBS.values())): raise ValueError('Choose a completed download.')
+                made=lambda j: path==j.get('file') or path in (((j.get('result') or {}).get('files') or {}).values())
+                if not path or not (any(isinstance(r,dict) and r.get('file')==path for r in records) or any(made(j) for j in JOBS.values())): raise ValueError('Choose a completed download.')
                 if not Path(path).exists(): raise ValueError('This file has been moved or deleted.')
                 subprocess.run(['open','-R',path],check=True); result={'ok':True}
             elif self.path=='/open-folder':
                 # Only a folder a finished job produced (a lyrics result), never an arbitrary path.
                 path=req.get('folder')
-                if not path or not any((j.get('result') or {}).get('folder')==path for j in JOBS.values()): raise ValueError('Choose a finished result.')
+                if not path or not any(path in ((j.get('result') or {}).get('folder'),(j.get('result') or {}).get('recording_folder')) for j in JOBS.values()): raise ValueError('Choose a finished result.')
                 if not Path(path).is_dir(): raise ValueError('This folder has been moved or deleted.')
                 subprocess.run(['open',path],check=True); result={'ok':True}
             else: raise ValueError('Unknown request')
