@@ -27,7 +27,7 @@ same file can be added again at another setting without transcribing again. Each
 
 **Two ways to run it (from 2.0.0).** The same panel comes as:
 
-- **the CEP panel** (`Import Styled Captions 2.0.0 (CEP).zip`, **use this one**). It works in Premiere 2022 (22.0) or
+- **the CEP panel** (`Import Styled Captions 2.0.1 (CEP).zip`, **use this one**). It works in Premiere 2022 (22.0) or
   later, including 2026 and 2027. It places each caption with ExtendScript (`importMGT`) and writes the words into
   the template's `TextLayer` control (`getMGTComponent`). This is the route that fills in the editor's templates,
   which were made in Premiere.
@@ -74,7 +74,7 @@ at all, and says so before adding anything.
 
 ### The CEP panel (recommended, from 2.0.0)
 
-1. Download [`Import Styled Captions 2.0.0 (CEP).zip`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.0.0%20(CEP).zip)
+1. Download [`Import Styled Captions 2.0.1 (CEP).zip`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.0.1%20(CEP).zip)
    and unzip it. Inside are an `Import Styled Captions` folder and two install scripts.
 2. Quit Premiere.
 3. On the Mac, double-click `install-mac.command` (if macOS says it can't check it: right-click it › **Open**). On
@@ -91,9 +91,9 @@ opens the new zip in your browser: unzip it, run its install script again, and r
 
 ### The UXP plugin (places templates, can't fill in their text)
 
-1. Download [`Import Styled Captions 2.0.0.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.0.0.ccx)
+1. Download [`Import Styled Captions 2.0.1.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.0.1.ccx)
    (it's kept in the repository at `Premiere Importer/release/`). From a terminal on the Mac:
-   `curl -L -o "$HOME/Downloads/Import Styled Captions 2.0.0.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.0.0.ccx"`
+   `curl -L -o "$HOME/Downloads/Import Styled Captions 2.0.1.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.0.1.ccx"`
 2. Quit Premiere, then double-click the `.ccx` file. Creative Cloud installs it (it may say the plugin isn't from the
    Adobe marketplace; that's expected for a plugin made for this church).
 3. Open Premiere. The panel is under **Window › UXP Plugins › Import Styled Captions** (in some versions the menu is
@@ -190,7 +190,7 @@ At the bottom of the panel, closed until you open it:
    `ExtensionBundleVersion` (and the extension's `Version`) in `plugin/CSXS/manifest.xml`, and `PLUGIN_VERSION` in
    `captions-core.js`.
 3. Run `python3 "Premiere Importer/build.py"`. It makes, in `Premiere Importer/dist/`,
-   `Import Styled Captions 2.0.0.ccx` and `Import Styled Captions 2.0.0 (CEP).zip` (the folder plus
+   `Import Styled Captions 2.0.1.ccx` and `Import Styled Captions 2.0.1 (CEP).zip` (the folder plus
    `install-mac.command`, kept executable, and `install-windows.ps1`, from `Premiere Importer/install/`). It refuses
    if a template is missing or the two manifests disagree.
 4. Copy both into `Premiere Importer/release/`, replacing the old ones, so the download links and the panel's update
@@ -251,7 +251,7 @@ it); restoring the selection after a removal; the automatic timeline refresh; Co
 the glow and fonts; saving and reopening; and the real dock at 360 × 520 with a mouse wheel, a trackpad and the
 keyboard.
 
-### 2.0.0: the CEP panel
+### 2.0.0 and 2.0.1: the CEP panel
 
 **Mock tests (Windows PC, browser, not Premiere):** `core.test.html` 41 of 41 pass, adding the text colours (style
 default, the two accents, hex and RGB, an unknown colour falling back). `panel.test.html` 49 of 49 pass, adding:
@@ -268,15 +268,27 @@ default, the two accents, hex and RGB, an unknown colour falling back). `panel.t
   - Insert test graphics naming the CEP route and showing the text value as Premiere stores it;
   - an update opening the CEP zip.
 
-**Real Premiere:** 2.0.0 has **not** been run in Premiere yet. Loading it in Premiere 2026 on the Windows PC needs
-`PlayerDebugMode` switched on there, which waits for the owner's OK.
+**Real Premiere (Premiere Pro 26.2.2, Windows PC, 8 Dec 2026), kept apart from the mock results above:**
 
-**Is it fully automatic?** Not yet proven, so not claimed. Once the panel is installed (one script, once), the design
-is that Add places every caption as its own editable graphic on a new video track, with its words, times and name
-set and checked, and no by-hand steps. Two things stay by hand: the white style's glow (drag the effect on, as
-before), and colours other than Style default until the templates are exported with a Fill colour control.
+- `install-windows.ps1` worked: the panel showed under Window › Extensions, read the open timeline and found both
+  templates.
+- **The two real templates don't load in 26.** They were saved by Premiere 27 (project version 46); 26 reads up to
+  45, and `importMGT` stops with "Unknown exception [1]". Expected to load in 27 on the Mac; not checked there yet.
+- With a template made in 26 for the test, `importMGT` placed it on a new video track; cleanup took it out again and
+  left the other clips where they were.
+- **The words can't be set.** Once placed, a template made in Premiere is a plain text graphic:
+  `getMGTComponent()` returns nothing, and its components are Opacity, Motion, Vector Motion and Text. The Text
+  component's **Source Text** comes back from `getValue()` as a 1-character string. In the saved template it is a
+  332-byte binary record (font, size, then the words), not the `textEditValue` JSON the panel writes. There is no
+  colour control at all. Adobe's own answers say scripting text is meant for templates made in After Effects.
+- 2.0.1's report now says this in plain words instead of "no text control".
 
-On the Mac, to check 2.0.0: install the CEP panel; with a spare timeline, run **Insert test graphics…** and keep its
+**Is it fully automatic?** **No.** On real Premiere the panel places graphics but can't write the words into
+templates made in Premiere, so with the current Gold and White templates every Add stops at the first caption, takes
+that graphic out again, and leaves the timeline as it was. Words, times and names would be automatic only with
+templates whose text scripts can reach (made in After Effects), which is set aside for now.
+
+On the Mac (Premiere 27), to check 2.0.1: install the CEP panel; with a spare timeline, run **Insert test graphics…** and keep its
 report (it lists every control of both templates and the text value as stored); add one cue, then a full file; open another timeline with the panel open and watch the header follow; try Playhead;
 click Stop part way and carry on; lock the top empty track and add; resize the dock to its smallest; save, close and
 reopen the project. After any failure, use **Copy details** and paste the report in the issue.

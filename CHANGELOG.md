@@ -2,6 +2,33 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.17.1: The Premiere panel, tried in real Premiere
+
+From the latest note on [issue #3](https://github.com/media954/church-media-tools/issues/3).
+
+**Import Styled Captions 2.0.1** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.0.1%20(CEP).zip))
+
+- **When it can't write the words, the panel says why.** A template made in Premiere becomes a plain text graphic once it's placed, and scripts can't write its words. The message now says that, instead of "no text control … (only … Text)".
+- **It looks for the words in every part of the graphic,** not only the template component. Its report lists every control of every part, and the first few character codes of short values, so stored data can be told from text. In Premiere 26, reopening the panel didn't bring in the character codes; restarting Premiere probably will, but that hasn't been checked.
+- **It loads its Premiere-side script every time the panel opens,** instead of skipping that when an older copy is already loaded.
+
+### What was checked, and where
+
+**Real Premiere** (Premiere Pro 26.2.2 on the Windows development PC, 8 Dec 2026):
+
+- The Windows install script worked. The panel opened from Window › Extensions, read the timeline and found both templates.
+- **The two real templates don't load in Premiere 26.** They were saved by Premiere 27, and `importMGT` stops with "Unknown exception [1]". They should load in 27 on the Mac, but that hasn't been checked.
+- With a stand-in template made in 26, the panel placed the graphic on a new video track. Cleanup took it out again, and no other clip moved.
+- **The words could not be set.**
+  - The placed graphic has no template component, only Opacity, Motion, Vector Motion and Text.
+  - Its Source Text comes back as stored binary data (font, size, words), not text the panel can write.
+  - It has no colour control.
+  - So every Add stops at the first caption, takes that graphic out, and leaves the timeline as it was.
+
+**Mock tests** (browser, not Premiere): `panel.test.html` 49 of 49, `core.test.html` 41 of 41.
+
+**Fully automatic?** **No.** With the current Gold and White templates, made in Premiere, no script can fill in the words. That needs templates made in After Effects, which is set aside for now.
+
 ## 1.17.0: A Premiere panel that fills in the captions, two new accent colours, and a soft glow
 
 From the latest note on [issue #3](https://github.com/media954/church-media-tools/issues/3).

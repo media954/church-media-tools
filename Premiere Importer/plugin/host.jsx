@@ -144,15 +144,58 @@ MT.controls = function (component) {
     p = component.properties[i];
     try { v = p.getValue(); } catch (e) { v = 'read failed: ' + e; }
     list.push(String(component.displayName) + ' > ' + String(p.displayName) + ': '
-      + (typeof v === 'string' ? (v.indexOf('textEditValue') >= 0 ? 'text (JSON, ' + v.length + ' chars)' : 'string(' + v.length + ')') : typeof v));
+      + (typeof v === 'string' ? (v.indexOf('textEditValue') >= 0 ? 'text (JSON, ' + v.length + ' chars)' : 'string(' + v.length + MT.codes(v) + ')') : typeof v));
   }
   return list;
+};
+
+// Array position (ExtendScript arrays have no indexOf).
+MT.indexOf = function (list, v) {
+  for (var i = 0; i < list.length; i++) if (list[i] === v) return i;
+  return -1;
+};
+
+// The first character codes of a short value Premiere hands back, so a binary value can be told from text.
+MT.codes = function (v) {
+  var out = [], i;
+  for (i = 0; i < v.length && i < 6; i++) out.push(v.charCodeAt(i));
+  return out.length ? ' codes ' + out.join(' ') : '';
 };
 
 MT.components = function (item) {
   var names = [], i;
   try { for (i = 0; i < item.components.numItems; i++) names.push(String(item.components[i].displayName)); } catch (e) { /* none listed */ }
   return names;
+};
+
+// The control holding the words: the template's TextLayer (an After Effects-style template), or, when
+// Premiere turned a Premiere-made template into an ordinary graphic, the Source Text of its Text component.
+MT.findText = function (item, control) {
+  var comps = [], i, j, c, p, v;
+  try { var mgt = item.getMGTComponent ? item.getMGTComponent() : null; if (mgt) comps.push(mgt); } catch (e) { /* none */ }
+  try { for (i = 0; i < item.components.numItems; i++) comps.push(item.components[i]); } catch (e) { /* none listed */ }
+  for (i = 0; i < comps.length; i++) {
+    c = comps[i];
+    try { p = c.properties.getParamForDisplayName(control); } catch (e) { p = null; }
+    if (p) { try { v = p.getValue(); } catch (e) { v = null; } if (typeof v === 'string' && v.indexOf('textEditValue') >= 0) return {comp: c, param: p}; }
+  }
+  for (i = 0; i < comps.length; i++) {
+    c = comps[i];
+    for (j = 0; j < c.properties.numItems; j++) {
+      p = c.properties[j];
+      try { v = p.getValue(); } catch (e) { v = null; }
+      if (typeof v === 'string' && v.indexOf('textEditValue') >= 0) return {comp: c, param: p};
+    }
+  }
+  return null;
+};
+
+// Every control of every component, for the report.
+MT.everyControl = function (item) {
+  var list = [], i;
+  try { var mgt = item.getMGTComponent ? item.getMGTComponent() : null; if (mgt) list = list.concat(MT.controls(mgt)); } catch (e) { /* none */ }
+  try { for (i = 0; i < item.components.numItems; i++) list = list.concat(MT.controls(item.components[i])); } catch (e) { list.push('components unreadable: ' + e); }
+  return list;
 };
 
 /* Sets the text colour through the template's own colour control (one named Color, Colour or Fill), the
@@ -177,21 +220,17 @@ MT.fill = function (a) {
   try {
     var item = MT.current;
     if (!item) return MT.fail('The caption graphic was lost before its text was set.', 'text');
-    var comp = item.getMGTComponent ? item.getMGTComponent() : null;
+    var found = MT.findText(item, a.control);
     var components = MT.components(item);
-    if (!comp) return MT.fail('Premiere shows no template controls on this graphic (only ' + components.join(', ') + ').', 'text-missing',
-                              {params: components});
-    var param = null, i, p, v;
-    try { param = comp.properties.getParamForDisplayName(a.control); } catch (e) { param = null; }
-    for (i = 0; !param && i < comp.properties.numItems; i++) {
-      p = comp.properties[i];
-      try { v = p.getValue(); } catch (e) { v = null; }
-      if (typeof v === 'string' && v.indexOf('textEditValue') >= 0) param = p;
-    }
-    if (!param) return MT.fail('The template has no text control (' + a.control + ').', 'text-missing', {params: MT.controls(comp)});
+    if (!found) return MT.fail(MT.indexOf(components, 'Text') >= 0
+        ? 'This template was made in Premiere, so once placed it is a plain text graphic (' + components.join(', ')
+          + '). Scripts can read and write the words only in templates made in After Effects; its Source Text comes back as stored data, not text.'
+        : 'Premiere shows no text control on this graphic (only ' + components.join(', ') + ').', 'text-missing',
+      {params: MT.everyControl(item)});
+    var comp = found.comp, param = found.param;
     var before = param.getValue();
     if (typeof before !== 'string' || !/"textEditValue"\s*:\s*"/.test(before)) {
-      return MT.fail('The text control came back as ' + typeof before + ' without textEditValue.', 'text-format', {params: MT.controls(comp)});
+      return MT.fail('The text control came back as ' + typeof before + ' without textEditValue.', 'text-format', {params: MT.everyControl(item)});
     }
     var next = before.replace(/"textEditValue"\s*:\s*"(?:[^"\\]|\\.)*"/, function () { return '"textEditValue":' + a.encoded; });
     next = next.replace(/"fontTextRunLength"\s*:\s*\[[^\]]*\]/, function () { return '"fontTextRunLength":[' + a.length + ']'; });
@@ -199,7 +238,7 @@ MT.fill = function (a) {
     if (a.colour) {
       colour = MT.colour(comp, a.colour);
       if (!colour) return MT.fail('This template has no colour control, so its text keeps the colour it was designed with.',
-                                  'colour-missing', {params: MT.controls(comp)});
+                                  'colour-missing', {params: MT.everyControl(item)});
     }
     param.setValue(next, true);
     var t = new Time();
@@ -207,7 +246,7 @@ MT.fill = function (a) {
     item.end = t;
     item.name = a.name;
     return MT.ok({value: param.getValue(), control: String(param.displayName), start: MT.ticks(item.start), end: MT.ticks(item.end),
-                  name: String(item.name), components: components, colour: colour, params: a.first ? MT.controls(comp) : [],
+                  name: String(item.name), components: components, colour: colour, params: a.first ? MT.everyControl(item) : [],
                   raw: a.first ? before : ''});
   } catch (e) { return MT.fail(e, 'text'); }
 };

@@ -72,14 +72,12 @@ function host(fn, arg) {
   });
 }
 
-// Loads host.jsx if Premiere hasn't (the manifest's ScriptPath normally has).
+// Loads this panel's host.jsx every time the panel opens: Premiere keeps the script engine running, so an
+// updated panel would otherwise keep talking to the old script until Premiere restarts.
 function loadHost() {
   return new Promise(resolve => {
-    window.__adobe_cep__.evalScript('typeof MT', type => {
-      if (type === 'object') { resolve(); return; }
-      const file = cepPath('extension').replace(/\\/g, '/') + '/host.jsx';
-      window.__adobe_cep__.evalScript(`$.evalFile(${JSON.stringify(file)})`, () => resolve());
-    });
+    const file = cepPath('extension').replace(/\\/g, '/') + '/host.jsx';
+    window.__adobe_cep__.evalScript(`$.evalFile(${JSON.stringify(file)})`, () => resolve());
   });
 }
 
