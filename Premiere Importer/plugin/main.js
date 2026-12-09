@@ -20,6 +20,10 @@
 const C = window.MTCaptions;
 const $ = id => document.getElementById(id);
 const LOOK_KEY = 'mediaTools.styledCaptions.look';
+/* The version of the saved look. Looks saved before it (2.2.0 and earlier) had Graphics as the UXP plugin's only
+   output, and Graphics can't fill the shipped templates; so their output is dropped and the panel starts on the
+   route that works here. An output picked after that is kept. */
+const LOOK_VERSION = 2;
 const REPORT_KEY = 'mediaTools.styledCaptions.lastImport';
 const TEST_KEY = 'mediaTools.styledCaptions.lastTest';
 const REPORT_LIMIT = 8000;
@@ -94,10 +98,12 @@ let lastReport = '';
 
 // ---- Small DOM helpers that work in UXP and in browsers ------------------------------------------
 
+// Hidden by the class and by display: the Mac UXP host didn't hide rows by the class's CSS rule alone (2.2.0).
 function setHidden(el, hidden) {
   const rest = el.className.split(' ').filter(c => c && c !== 'is-hidden');
   if (hidden) rest.push('is-hidden');
   el.className = rest.join(' ');
+  el.style.display = hidden ? 'none' : '';
 }
 function setClass(el, name, on) {
   const rest = el.className.split(' ').filter(c => c && c !== name);
@@ -134,7 +140,7 @@ function savedLook() {
   if (look.cueMode !== 'split') look.cueMode = 'keep';
   if (look.placement !== 'playhead') look.placement = 'start';
   if (!C.COLOURS[look.colour]) look.colour = 'style';
-  if (!C.OUTPUTS[look.output]) look.output = C.DEFAULTS.output;
+  if (stored.v !== LOOK_VERSION || !C.OUTPUTS[look.output]) look.output = '';   // outputOf picks this panel's default
   return look;
 }
 
@@ -152,7 +158,7 @@ function currentLook() {
 }
 
 function rememberLook() {
-  try { localStorage.setItem(LOOK_KEY, JSON.stringify(currentLook())); } catch (e) { /* not remembered; nothing else depends on it */ }
+  try { localStorage.setItem(LOOK_KEY, JSON.stringify(Object.assign({v: LOOK_VERSION}, currentLook()))); } catch (e) { /* not remembered; nothing else depends on it */ }
 }
 
 function buildMenus(look) {
@@ -216,8 +222,10 @@ async function readSequence() {
 // Reads the active sequence again; the header follows it unless something is running.
 async function refreshSequence() {
   if (busy) return;
+  const before = keyOf(seq);
   try { seq = await readSequence(); seqProblem = ''; }
   catch (e) { seq = null; seqProblem = C.errorInfo(e).message; }
+  if (keyOf(seq) !== before) rebuild = null;   // a confirmation is for the timeline it was asked on
   if (!busy) render();
 }
 
@@ -303,6 +311,7 @@ function render() {
   const count = plan ? plan.frames.length : captions ? captions.length : 0;
   let label = count ? `Add ${plural(count, 'caption', 'captions')} to timeline` : 'Add captions to timeline';
   if (asTrack) label = count ? `Add ${plural(count, 'caption', 'captions')} as a captions track` : 'Add as a captions track';
+  if (asTrack && rebuild && rebuild.confirm) label = 'Add again anyway';
   if (asSrt) label = count ? `Save ${plural(count, 'caption', 'captions')} as an SRT` : 'Save as an SRT';
   else if (plan && resume && resume.id === importIdFor(seq, look, words, plan.offset) && resume.done < resume.total) {
     label = `Add the remaining ${plural(resume.total - resume.done, 'caption', 'captions')}`;
@@ -514,6 +523,7 @@ function useFile(name, text) {
   }
   picked = {name, text, parsed};
   resume = null;
+  rebuild = null;
   show('fileError', '');
   feedback('');
   render();
@@ -900,7 +910,7 @@ async function saveSrt(name, srt) {
   const fs = uxp.storage.localFileSystem;
   const file = await fs.getFileForSaving(name, {types: ['srt']});
   if (!file) return '';
-  await file.write('﻿' + srt, {format: uxp.storage.formats.utf8});
+  await file.write(C.utf8Bytes('\uFEFF' + srt).buffer, {format: uxp.storage.formats.binary});
   return String(file.nativePath || file.name || name);
 }
 
@@ -960,20 +970,21 @@ async function addCaptions() {
     }
     if (look.output === 'captions') {
       const name = C.srtName(id, look);
-      const force = rebuild === id;
+      const force = !!rebuild && rebuild.id === id;
       let made;
       try {
         made = await step(attempt, 'captions', () => host('captionTrack', {name, srt: C.toSrt(plan.frames, info.tpf), seqId: String(info.guid), force}));
       } catch (e) {
         // The SRT is in the project but no track was made: the next Add makes the track from it, without asking.
-        rebuild = e.code === 'caption-track' ? id : null;
+        rebuild = e.code === 'caption-track' ? {id, confirm: false} : null;
         throw e;
       }
       if (made.already) {
-        rebuild = id;
-        feedback(`These captions were added before, from “${name}”. Premiere doesn’t let scripts check whether that captions `
-          + 'track is still on this timeline, so nothing was added. To put them on the timeline again from the same file, '
-          + 'click Add again (Premiere replaces captions at the same times on a Subtitle captions track).', 'done');
+        rebuild = {id, confirm: true};
+        feedback(`The SRT for these captions, “${name}”, is already in the project. Premiere doesn’t let scripts check `
+          + 'whether its captions are on this timeline, so nothing was added. To put them on this timeline anyway, click '
+          + 'Add again anyway. On a timeline with a Subtitle captions track, Premiere replaces captions at the same '
+          + 'times (Edit › Undo brings them back).', 'done');
       } else {
         rebuild = null;
         attempt.committed = plan.frames.length;
@@ -1251,12 +1262,13 @@ function start() {
   on('testInsert', 'click', askTest);
   on('testGo', 'click', testGraphics);
   on('testCancel', 'click', () => setHidden($('testConfirm'), true));
-  on('preset', 'change', () => { rememberLook(); render(); });
-  on('colour', 'change', () => { rememberLook(); render(); });
-  on('maxWords', 'change', () => { chosenWords = Number($('maxWords').value) || chosenWords; rememberLook(); render(); });
-  on('split', 'change', () => { rememberLook(); render(); });
-  on('placement', 'change', () => { rememberLook(); render(); });
-  on('output', 'change', () => { rememberLook(); render(); });
+  const changed = () => { rebuild = null; rememberLook(); render(); };
+  on('preset', 'change', changed);
+  on('colour', 'change', changed);
+  on('maxWords', 'change', () => { chosenWords = Number($('maxWords').value) || chosenWords; changed(); });
+  on('split', 'change', changed);
+  on('placement', 'change', changed);
+  on('output', 'change', changed);
   on('update', 'click', installUpdate);
   on('checkUpdate', 'click', () => checkUpdate(true));
   showVersion();

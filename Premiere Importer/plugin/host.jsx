@@ -264,7 +264,14 @@ MT.remove = function () {
 /* Whether two file paths are the same file, compared without case or slash direction; an empty path never
    matches. MT.findItemByPath finds the project item imported from a file, in the project or any bin in it. */
 MT.samePath = function (a, b) {
-  var norm = function (s) { return String(s || '').replace(/\\/g, '/').toLowerCase(); };
+  // As the file system names it (fsName), slashes one way. Only Windows paths ignore case: a Mac volume can be
+  // case-sensitive, where A.srt and a.srt are two files.
+  var norm = function (s) {
+    s = String(s || '');
+    try { if (s) s = new File(s).fsName; } catch (e) { /* kept as given */ }
+    s = s.replace(/\\/g, '/');
+    return /^[A-Za-z]:\//.test(s) || /^\/\//.test(s) ? s.toLowerCase() : s;
+  };
   return norm(a) !== '' && norm(a) === norm(b);
 };
 MT.findItemByPath = function (bin, path) {

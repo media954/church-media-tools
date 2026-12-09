@@ -2,6 +2,30 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.20.0: Fixes from the Mac test of the Premiere panel
+
+**Import Styled Captions 2.2.1** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.2.1%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.2.1.ccx))
+
+Fixes what ChatGPT found testing 2.2.0 on macOS 27.2.1 with Premiere 27.0.0 (`docs/claude-prompts/2026-12-09-mac-*.md`).
+
+- **Fixed: after upgrading, the plugin still opened on Graphics**, the route that fails.
+  - Older saved settings now start on the route that works: SRT in the UXP plugin, Captions track in the CEP panel.
+  - Style, words, timing and placement are kept.
+- **Fixed: rows that should be hidden showed in the UXP plugin on the Mac**, such as Text colour and the empty Change card.
+- **Fixed: the UXP plugin's SRT had no byte-order mark.** It's now written as UTF-8 bytes, starting EF BB BF.
+- **Fixed: Mac paths that differed only in case were taken for the same file.**
+- **Changed: the second Add is a clear choice.**
+  - The panel says the SRT is already in the project and that it can't check the timeline.
+  - The button becomes **Add again anyway**.
+  - Changing anything clears it.
+- **Docs:** the 2.1.2 and 2.2.0 Windows checks are labelled with their versions, and the package descriptions match what really happens.
+
+### What was checked, and where
+
+**Mock tests** (browser): `core.test.html` 42 of 42 and `panel.test.html` 59 of 59.
+
+**Real Premiere:** not run for 2.2.1. The Mac checks still open are listed in the guide.
+
 ## 1.19.1: A checklist for testing the Premiere panel on the Mac
 
 - Added [`docs/claude-prompts/2026-12-09-mac-checks-request.md`](docs/claude-prompts/2026-12-09-mac-checks-request.md), for the Mac reviewer. It asks for:
@@ -38,8 +62,8 @@ Fixes what the December 9 review found (`docs/claude-prompts/`).
 
 **Real Premiere 26.2.2 on Windows:**
 
-- the editor added captions with the panel's buttons, and the SRT went to Desktop › Styled Captions;
-- the new host step made the captions, found them again by their file, rebuilt from the same item, and refused a wrong timeline;
+- with **2.1.2**: the editor added captions with the panel's buttons, and the SRT went to Desktop › Styled Captions;
+- with **2.2.0**, called directly through the debug port, not through the buttons: the new host step made the captions, found them again by their file, rebuilt from the same item, and refused a wrong timeline;
 - Premiere's History showed that it overwrites onto an existing Subtitle track.
 
 **Not checked:** the UXP SRT route in real Premiere, and anything on the Mac.

@@ -51,6 +51,7 @@ test('Captions track: an SRT on the captions’ own frames, CRLF, text tidied; n
   eq(C.srtName('mt0123abcd', {preset: 'white'}), 'Styled captions, White single-word [mt0123abcd].srt');
   eq(C.toSrt([{start: 60, end: 121, text: 'b'}], C.TICKS_PER_SECOND * 1001 / 60000), '1\r\n00:00:01,001 --> 00:00:02,019\r\nb\r\n', '59.94 fps');
   eq([C.DEFAULTS.output, Object.keys(C.OUTPUTS)], ['captions', ['captions', 'srt', 'graphics']]);
+  eq([...C.utf8Bytes('\uFEFFCaf\u00e9 \u2019\ud83d\ude4f')], [0xEF, 0xBB, 0xBF, 0x43, 0x61, 0x66, 0xC3, 0xA9, 0x20, 0xE2, 0x80, 0x99, 0xF0, 0x9F, 0x99, 0x8F], 'UTF-8 bytes, BOM first');
 });
 
 test('Text colour: style default or the two accents, as hex and RGB; unknown falls back to the style', () => {

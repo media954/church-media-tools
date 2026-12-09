@@ -9,7 +9,7 @@
   'use strict';
 
   const TICKS_PER_SECOND = 254016000000;   // Premiere's tick, the same at every frame rate
-  const PLUGIN_VERSION = '2.2.0';   // keep in step with manifest.json
+  const PLUGIN_VERSION = '2.2.1';   // keep in step with manifest.json
   const MAX_WORDS = 12;
   /* The two looks the editor designed in Premiere and exported as Motion Graphics templates (issue #3).
      Each template is 1080 × 1350 (4:5) and has one editable text control, TextLayer. The look (font,
@@ -39,6 +39,19 @@
     srt: {label: 'SRT file to import'},
     graphics: {label: 'Graphics, one per caption'},
   };
+  /* Text as UTF-8 bytes, written out by hand: the Mac UXP host dropped a byte-order mark from text written as
+     utf8 (2.2.0), so the SRT is written as these bytes instead. */
+  function utf8Bytes(text) {
+    const out = [];
+    for (const ch of String(text)) {
+      const c = ch.codePointAt(0);
+      if (c < 0x80) out.push(c);
+      else if (c < 0x800) out.push(0xC0 | c >> 6, 0x80 | c & 63);
+      else if (c < 0x10000) out.push(0xE0 | c >> 12, 0x80 | c >> 6 & 63, 0x80 | c & 63);
+      else out.push(0xF0 | c >> 18, 0x80 | c >> 12 & 63, 0x80 | c >> 6 & 63, 0x80 | c & 63);
+    }
+    return new Uint8Array(out);
+  }
   const MAX_CAPTIONS = 3000;
   const SHORTS_SCHEMA = 'media-tools/transcript-for-shorts';
 
@@ -524,6 +537,6 @@
 
   return {PLUGIN_VERSION, TICKS_PER_SECOND, DEFAULTS, MAX_WORDS, PRESETS, DESIGN, TEXT_CONTROL, TEMPLATE_SOURCE, readFile, parseSrt, groupWords, splitCue,
           buildCaptions, overLimit, frameAt, toFrames, ticks, toSrt, srtName, framesPerSecond, timecode, validate, fit, importId, itemName,
-          pending, preset, wordsFor, textColour, rgb, COLOURS, OUTPUTS, designFit, setLegacyText, readTemplateText, errorInfo, scrub,
+          pending, preset, wordsFor, textColour, rgb, COLOURS, OUTPUTS, utf8Bytes, designFit, setLegacyText, readTemplateText, errorInfo, scrub,
           textKind, unwrapValue, describeValue, textProblem, paramLine, newerVersion};
 }));

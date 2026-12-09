@@ -1,11 +1,11 @@
 # Import Styled Captions (Premiere plugin)
 
-**What works today (2.2.0), shortest route first:**
+**What works today (2.2.1), shortest route first:**
 
 | Package | Add as | What you get | Checked on |
 | --- | --- | --- | --- |
-| CEP panel (`Import Styled Captions 2.2.0 (CEP).zip`, Window › Extensions) | **Captions track** (default) | every caption, timed, on a Subtitle captions track; the SRT is in Desktop › Styled Captions | Premiere 26.2.2 Windows, through the panel's buttons |
-| UXP plugin (`.ccx`, Window › UXP Plugins) | **SRT file to import** (default) | an SRT you save, then File › Import and drag onto the timeline at the start | browser mocks only |
+| CEP panel (`Import Styled Captions 2.2.1 (CEP).zip`, Window › Extensions) | **Captions track** (default) | every caption, timed, on a Subtitle captions track; the SRT is in Desktop › Styled Captions | Premiere 26.2.2 Windows: panel buttons with 2.1.2, host step with 2.2.0; not yet on the Mac |
+| UXP plugin (`.ccx`, Window › UXP Plugins) | **SRT file to import** (default) | an SRT you save, then File › Import and drag onto the timeline at the start | Premiere 27 Mac with 2.2.0: save and import pass; the drop onto the timeline is not yet confirmed |
 | either | Graphics, one per caption | stops at the first caption with the templates that come with the panel | fails on Premiere 26 and 27 (see below) |
 
 After the captions are on a captions track, two steps stay by hand: pick a **Track Style** in Properties for the look,
@@ -40,13 +40,17 @@ same file can be added again at another setting without transcribing again. Each
 
 **Two ways to run it (from 2.0.0).** The same panel comes as:
 
-- **the CEP panel** (`Import Styled Captions 2.2.0 (CEP).zip`, **use this one**). It works in Premiere 2022 (22.0) or
-  later, including 2026 and 2027. It places each caption with ExtendScript (`importMGT`) and writes the words into
-  the template's `TextLayer` control (`getMGTComponent`). This is the route that fills in the editor's templates,
-  which were made in Premiere.
-- **the UXP plugin** (`.ccx`). On Premiere 27 it can place the templates but can't reach their text: Adobe's UXP API
-  only edits text in templates made in After Effects. It stays available, but its captions come out with the
-  template's sample text.
+- **the CEP panel** (`Import Styled Captions 2.2.1 (CEP).zip`, **use this one**). It works in Premiere 2022 (22.0) or
+  later, including 2026 and 2027. Its default, **Captions track**, writes an SRT, imports it and puts the captions on
+  a Subtitle captions track (ExtendScript `createCaptionTrack`). Its other choice, Graphics, places each caption from
+  the style's template (`importMGT`) but can't write the words: the shipped templates were made in Premiere, and on
+  real Premiere 26 the first graphic's text couldn't be set, so it was taken out again.
+- **the UXP plugin** (`.ccx`). It can't make a captions track. Its default, **SRT file to import**, saves the SRT
+  for you to import and drop on the timeline by hand. Its Graphics choice stops at the first caption for the same
+  reason as above (three runs on the Mac, `text-missing`), and the failed graphic is taken out again.
+
+The look (a Track Style) and, for a graphic per caption, **Upgrade caption to graphic** are separate steps by hand
+after either route.
 
 CEP panels still load in Premiere 2026 and 2027; Adobe's reported plan is not to remove CEP before about 2029.
 
@@ -114,7 +118,7 @@ at all, and says so before adding anything.
 
 ### The CEP panel (recommended, from 2.0.0)
 
-1. Download [`Import Styled Captions 2.2.0 (CEP).zip`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.2.0%20(CEP).zip)
+1. Download [`Import Styled Captions 2.2.1 (CEP).zip`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.2.1%20(CEP).zip)
    and unzip it. Inside are an `Import Styled Captions` folder and two install scripts.
 2. Quit Premiere.
 3. On the Mac, double-click `install-mac.command` (if macOS says it can't check it: right-click it › **Open**). On
@@ -131,9 +135,9 @@ opens the new zip in your browser: unzip it, run its install script again, and r
 
 ### The UXP plugin (places templates, can't fill in their text)
 
-1. Download [`Import Styled Captions 2.2.0.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.2.0.ccx)
+1. Download [`Import Styled Captions 2.2.1.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.2.1.ccx)
    (it's kept in the repository at `Premiere Importer/release/`). From a terminal on the Mac:
-   `curl -L -o "$HOME/Downloads/Import Styled Captions 2.2.0.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.2.0.ccx"`
+   `curl -L -o "$HOME/Downloads/Import Styled Captions 2.2.1.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.2.1.ccx"`
 2. Quit Premiere, then double-click the `.ccx` file. Creative Cloud installs it (it may say the plugin isn't from the
    Adobe marketplace; that's expected for a plugin made for this church).
 3. Open Premiere. The panel is under **Window › UXP Plugins › Import Styled Captions** (in some versions the menu is
@@ -230,7 +234,7 @@ At the bottom of the panel, closed until you open it:
    `ExtensionBundleVersion` (and the extension's `Version`) in `plugin/CSXS/manifest.xml`, and `PLUGIN_VERSION` in
    `captions-core.js`.
 3. Run `python3 "Premiere Importer/build.py"`. It makes, in `Premiere Importer/dist/`,
-   `Import Styled Captions 2.2.0.ccx` and `Import Styled Captions 2.2.0 (CEP).zip` (the folder plus
+   `Import Styled Captions 2.2.1.ccx` and `Import Styled Captions 2.2.1 (CEP).zip` (the folder plus
    `install-mac.command`, kept executable, and `install-windows.ps1`, from `Premiere Importer/install/`). It refuses
    if a template is missing or the two manifests disagree.
 4. Copy both into `Premiere Importer/release/`, replacing the old ones, so the download links and the panel's update
@@ -440,7 +444,50 @@ The review is in [docs/claude-prompts](claude-prompts/2026-12-09-fix-premiere-ca
 - 59.94 fps or a nonzero display start in real Premiere;
 - any Mac check.
 
-On the Mac (Premiere 27), to check 2.2.0: install the CEP panel. With Add as **Captions track**, add one cue, then a
+### 2.2.1: what the Mac review of 2.2.0 found
+
+The Mac results are in [the code review](claude-prompts/2026-12-09-mac-code-review-2.2.0.md) and
+[the live test](claude-prompts/2026-12-09-mac-live-test-2.2.0.md). They were run on macOS 27.2.1 with Premiere 27.0.0.
+
+**Fixed:**
+
+- **Upgrading kept Graphics.** Settings saved by 2.2.0 or earlier still had Graphics, the route that fails, so the
+  upgraded UXP plugin opened on Graphics. The saved look now carries a version. An older look keeps its style,
+  words, timing and placement, but starts on this panel's working route: SRT in the UXP plugin, Captions track in
+  the CEP panel. A choice made after that is kept.
+- **Rows weren't hidden in the UXP plugin on the Mac.** Text colour, the empty Change card and others stayed visible.
+  Hiding now also sets `display: none` on the element, instead of relying only on the `.is-hidden` CSS rule.
+- **The UXP SRT had no byte-order mark.** The file began with `31` (`1`): UXP's utf8 write dropped it. The SRT is
+  now written as UTF-8 bytes in binary, starting `EF BB BF`.
+- **Path matching on the Mac ignored case.** On a case-sensitive volume, `A.srt` and `a.srt` are two files. Paths
+  are now compared as the file system names them (`fsName`), and case is ignored only for Windows paths.
+- **The second Add is an explicit choice.**
+  - The message says the SRT is already in the project and that its placement can't be checked.
+  - The button changes to **Add again anyway**.
+  - Any change clears it: the file, a setting, the output or the timeline.
+  - A captions track Premiere refused is still made on the next Add, with its own message.
+- **The version labels in the docs:** the Windows run through the panel's buttons was 2.1.2, and the 2.2.0 run called
+  the host step directly. The introductions no longer say the CEP graphics route fills the templates, or that UXP
+  graphics come out with sample text.
+
+**Mock tests (browser, not Premiere):** `core.test.html` 42 of 42 (now including the UTF-8 bytes) and
+`panel.test.html` 59 of 59. The new checks cover:
+
+- a 2.1.2 look starting on SRT (UXP) or Captions track (CEP), with the rest kept;
+- a later choice being kept;
+- hidden rows having `display: none`;
+- **Add again anyway**, and any change clearing it;
+- a Mac path differing only in case being treated as another file;
+- the UXP SRT written as bytes starting `EF BB BF 31 0D 0A`.
+
+**Real Premiere:** not run for 2.2.1. Still open from the Mac:
+
+- the CEP panel's placement, retry, overwrite and Undo (Premiere 27);
+- the UXP SRT dropped on the timeline;
+- Track Style, Upgrade caption to graphic, and editing the result;
+- playhead, 59.94 fps, nonzero start, a long file, save and reopen.
+
+On the Mac (Premiere 27), to check 2.2.1: install the CEP panel. With Add as **Captions track**, add one cue, then a
 full file, then the same file again. Pick a Track Style, and try Upgrade caption to graphic on a few captions.
 
 On the Mac (Premiere 27), to check the graphics route (2.0.1): install the CEP panel; with a spare timeline, run **Insert test graphics…** and keep its
