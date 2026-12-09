@@ -186,6 +186,8 @@ const MOCK = String.raw`
         if (n === T.nullAt) throw new Error('A nullptr was dereferenced.');
         /* undoAt {at, rename}: the Mac's White run (2.5.3). That length change throws, and Premiere has undone more
            than it: the new graphic is gone from V2 and an earlier caption (the rename-th) has its own name again. */
+        // dropAt: that length change throws, and Premiere has taken the new graphic away again (the Mac, 2.5.7, White 47)
+        if (T.dropAt && (n === T.dropAt || (T.dropEvery && n >= T.dropAt))) { T._seq._video[1].pop(); throw new Error('A nullptr was dereferenced.'); }
         if (T.undoAt && n === T.undoAt.at) {
           const list = T._seq._video[1];
           list.pop();
@@ -1492,6 +1494,38 @@ test('The final check also catches a caption that kept its name but changed leng
   await P.choose(file(SERMON));
   const said = await P.add();
   ok(/^Added \d+ captions on V2\. But the check at the end found: caption 2 is at frames \d+–\d+, not \d+–\d+\. Copy details has it\.$/.test(said), said);
+});
+
+test('A caption Premiere drops (nullptr, graphic gone, track as before) is added again, and the run finishes', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, insertName: 'Graphic', dropAt: 5});
+  await P.select('preset', 'white');
+  await P.choose(file(SERMON));
+  const said = await P.add();
+  ok(/^Added \d+ captions on V2\./.test(said), said);
+  const tpf = Number(await P.T._seq.getTimebase());
+  const plan = P.w.MTCaptions.toFrames(P.w.MTCaptions.buildCaptions(P.w.MTCaptions.readFile(SERMON, FIX[SERMON]), {maxWords: 1}), tpf, 0);
+  eq(P.T._seq._video[1].length, plan.length, 'every caption once');
+  P.click('troubleToggle');
+  const r = P.text('lastReport');
+  ok(/ok redo \(caption 5: length failed \(A nullptr was dereferenced\. \(while Premiere ran the length change\) Then the graphic couldn’t be found again on V2 \(it isn’t there\)\.\); no graphic of this caption is on V2 any more, so nothing was removed\. After it, all 4 captions checked before it are still as they were; the track was as before, so it was added again\)/.test(r), r);
+  ok(/ok final \(all \d+ named and in place\)/.test(r), r);
+});
+
+test('A caption Premiere keeps dropping is tried 3 times, then the run stops there', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, insertName: 'Graphic', dropAt: 3, dropEvery: true});
+  await P.choose(file(SERMON));
+  const said = await P.add(30000);
+  ok(/^Stopped at length on caption 3 of \d+: A nullptr was dereferenced/.test(said), said);
+  eq([P.T._seq._video[1].length, P.T.captionTransactions], [2, 5], 'two kept; caption 3 tried 3 times');
+});
+
+test('No redo when the error also changed an earlier caption', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, insertName: 'Graphic', undoAt: {at: 4, rename: 2}});
+  await P.choose(file(SERMON));
+  const said = await P.add();
+  ok(/^Stopped at length on caption 4/.test(said) && /changed captions added before it/.test(said), said);
+  P.click('troubleToggle');
+  ok(!/ok redo/.test(P.text('lastReport')), 'not added again');
 });
 
 test('A report is saved before each caption, so it survives Premiere quitting', async () => {

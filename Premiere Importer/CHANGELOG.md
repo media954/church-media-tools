@@ -5,6 +5,28 @@ of the repository, under the Media Tools release they came with. A panel release
 number, so the Media Downloader app doesn't offer an update for it. Update the panel from its own **Update to …**
 button, or install the `.ccx` from `release/`.
 
+## 2.5.8: A caption Premiere drops is added again
+
+**Import Styled Captions 2.5.8** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.8%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.8.ccx))
+
+From `docs/claude-prompts/2026-12-09-22-42-36-premiere-panel-logs.md` (Send to GitHub, 2.5.7, Premiere 27.0.0
+build 88, White, one run on an empty V2):
+
+- **46 of 72 placed and checked in one run**, the furthest a single White run has got.
+- 2.5.7's new check worked twice: caption 29's name and caption 46's length had been accepted but not made,
+  and both were caught and made on the second try.
+- **Caption 47 stopped:** Premiere threw "A nullptr was dereferenced" while the length change was being made,
+  and the new graphic was gone from V2 afterwards. Nothing was half-done: the 46 before it were intact.
+
+What changed:
+
+- **A caption Premiere drops is added again.** Only when the graphic is gone by itself (the panel removed
+  nothing), the track is exactly as it was before that caption, and every caption before it is still as
+  checked. Then it waits 1 s and adds it again: up to 2 more times per caption, 12 per run. The report
+  says so ("ok redo (caption 47: …)"). Any other failure still stops the run as before.
+- Tests: panel 86/86 (a dropped caption added again, one that keeps dropping, and no redo when an earlier
+  caption changed). Core 49/49. Not yet run in Premiere.
+
 ## 2.5.7: Changes Premiere says yes to are checked on the timeline
 
 **Import Styled Captions 2.5.7** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.7%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.7.ccx))

@@ -1314,19 +1314,27 @@ async function insertCaption(run, index, frames, name) {
     } else if (again.why === 'ambiguous' || again.why === 'taken') {
       err.cleanup = `nothing was removed: more than one graphic at frame ${frames.start} on ${where} could be this caption’s`;
       err.leftover = {frame: frames.start};
-    } else err.cleanup = `no graphic of this caption is on ${where} any more, so nothing was removed`;
+    } else { err.cleanup = `no graphic of this caption is on ${where} any more, so nothing was removed`; err.dropped = true; }
     // What the error did to the captions already placed: each is checked against the ticks it was checked at.
     try {
       const checks = await checkPlaced(info, run.fileId, track.index);
       const said = placedText(checks, info);
       if (said) err.cleanup += `. After it, ${said}`;
       if (checks.some(c => c.state !== 'ok')) err.changed = true;
+      /* Premiere sometimes drops a graphic it just made, with "A nullptr was dereferenced" (the Mac, 2.5.7: White
+         caption 47 of 72). When the track is then exactly as it was before this caption, and every caption before
+         it is intact, nothing is half-done: the caption can simply be added again (addCaptions does). */
+      const now = (await startsOn(info, track.index)) || [];
+      err.redo = err.dropped && !err.leftover && !err.changed && now.length === before.length
+        && now.every((c, i) => before.some(b => b.startTicks === c.startTicks)) && !now.some(c => c.start === frames.start);
     } catch (x) { err.cleanup += `. The captions before it couldn’t be checked: ${C.errorInfo(x).message}`; }
     throw err;
   }
 }
 
 const TRIES = 4;
+const REDOS = 2;        // times one caption is added again after Premiere dropped it
+const RUN_REDOS = 12;   // and in one run, all told
 
 /* How long each caption took, step by step (ms), for the report: the last 40. They show where Premiere slows
    down or stalls, which decides whether pacing helps. */
@@ -1488,7 +1496,18 @@ async function addCaptions() {
       // Saved before each caption, so a report survives Premiere quitting (it did, twice, on the Mac).
       attempt.running = index + 1;
       saveReport(attempt);
-      const {found} = await insertCaption(run, index, plan.frames[index], C.itemName(id, index));
+      let result;
+      for (let redo = 0; ; redo++) {
+        try { result = await insertCaption(run, index, plan.frames[index], C.itemName(id, index)); break; }
+        catch (e) {
+          if (!e.redo || redo >= REDOS || run.redos >= RUN_REDOS || stopRequested) throw e;
+          run.redos = (run.redos || 0) + 1;
+          noteStep(attempt, 'redo', true, `caption ${index + 1}: ${e.stage} failed (${C.errorInfo(e).message}); `
+            + `${e.cleanup || 'nothing to clean up'}; the track was as before, so it was added again`);
+          await pause(1000);
+        }
+      }
+      const {found} = result;
       if (run.count === run.startCount) glow = found.glow;
       run.count++;
       added++;
