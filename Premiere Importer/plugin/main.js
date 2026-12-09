@@ -857,7 +857,32 @@ async function removeItem(info, item, trackIndex, expectedAfter) {
     }
   }
   if (done === false) throw new Error('Premiere refused to remove it.');
-  if (expectedAfter !== undefined && await countOn(info, trackIndex) !== expectedAfter) throw new Error('It is still on the timeline.');
+  if (expectedAfter === undefined) return;
+  // Premiere 27 can report the old count for a moment after a change: give it up to 1.5 s.
+  let now = await countOn(info, trackIndex);
+  for (let wait = 1; now !== expectedAfter && wait <= 6; wait++) { await pause(250); now = await countOn(info, trackIndex); }
+  if (now !== expectedAfter) throw new Error(`It is still on the timeline (V${trackIndex + 1} has ${now} clips, not ${expectedAfter}).`);
+}
+
+/* A graphic an earlier, interrupted try left on the captions' own track: not named for this import, and starting
+   exactly where a caption still to add starts. Adding on top of it would replace it and throw the count out, so
+   it's taken out first. */
+async function clearLeftovers(info, trackIndex, starts, id) {
+  if (info.cep) return 0;
+  const want = new Set(starts);
+  let removed = 0;
+  for (const item of await trackItems(await info.sequence.getVideoTrack(trackIndex))) {
+    if (String(await item.getName()).includes(`[${id}]`)) continue;
+    if (!want.has(Math.round(ticksOf(await item.getStartTime()) / info.tpf))) continue;
+    await removeItem(info, item, trackIndex, (await countOn(info, trackIndex)) - 1);
+    removed++;
+  }
+  return removed;
+}
+
+// The UXP plugin can't make a video track (its API has no way to); it needs an empty one above the clips.
+function needsTrack() {
+  return problem('Every video track above your clips is in use, and this plugin can’t add tracks.', 'track');
 }
 
 /* One caption: insert, find its text, then length, name and text in one transaction, then read it back.
@@ -1121,12 +1146,17 @@ async function addCaptions() {
         throw staged(problem(`V${earlier.track + 1}, where these captions are, is locked. Unlock it, then click Add again.`, 'track'), 'track');
     } else track = chooseTrack(tracks);
     attempt.track = track;
+    if (track.isNew && !info.cep) throw staged(needsTrack(), 'track');
     const todo = C.pending(plan.frames, id, earlier.names);
     attempt.committed = earlier.names.length;
     if (!todo.length) {
       feedback(`These captions are already on V${track.index + 1}. Nothing was added.`, 'done');
       finished = true;
       return;
+    }
+    if (track.earlier) {
+      const cleared = await step(attempt, 'track', () => clearLeftovers(info, track.index, todo.map(i => plan.frames[i].start), id));
+      if (cleared) noteStep(attempt, 'track', true, `took out ${plural(cleared, 'half-made graphic', 'half-made graphics')} an earlier try left on V${track.index + 1}`);
     }
     const startCount = await countOn(info, track.index);
     const run = {info, preset: look.preset, fileId: id, attempt, track, startCount: Math.max(0, startCount), count: Math.max(0, startCount),
@@ -1386,6 +1416,7 @@ async function testGraphics() {
     const tracks = await scanTracks(info);
     say(`Video tracks: ${describeTracks(tracks) || 'none'}`);
     const track = chooseTrack(tracks);
+    if (track.isNew && !info.cep) { say(`${needsTrack().message} Add an empty video track (Sequence › Add Tracks…), then try again.`); return; }
     say(`Test track: V${track.index + 1} (${track.isNew ? 'new' : 'empty'})`);
     const fps = Math.round(C.framesPerSecond(info.tpf));
     const startCount = Math.max(0, await countOn(info, track.index));

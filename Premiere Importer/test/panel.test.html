@@ -100,7 +100,8 @@ const MOCK = String.raw`
     };
   }
   function makeSequence(spec) {
-    const plan = spec.tracks || [{clips: 1}];   // by default, the video on V1
+    T.makeItemAt = (track, ticks) => makeItem(track, ticks);   // a clip a test puts on a track itself
+    const plan = spec.tracks || [{clips: 1}, {}];   // by default, the video on V1 and an empty V2 (UXP can't add tracks)
     const video = plan.map(() => []), audio = [[]];
     const locked = plan.map(t => !!t.locked);
     plan.forEach((t, i) => { for (let c = 0; c < (t.clips || 0); c++) video[i].push(makeItem(i, c * TPF * 100, 'clip.mp4')); });
@@ -642,8 +643,8 @@ test('Many cues, double-clicked: each caption once; adding again adds nothing', 
   eq(P.T.inserts, n, 'no doubles');
 });
 
-test('Another words-per-caption or style goes on its own new track', async () => {
-  const P = await panel({sequence: {name: 'Short 4x5'}});
+test('Another words-per-caption or style goes on its own empty track', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5', tracks: [{clips: 1}, {}, {}, {}]}});
   await P.select('maxWords', '4');
   await P.choose(file(SERMON));
   ok(/on V2\.$/.test(await P.add()), 'first on V2');
@@ -689,24 +690,26 @@ test('Stop: stops between captions, says how many, and Add carries on with only 
   eq(new Set(await names(P.T._seq._video[1])).size, n, 'no doubles');
 });
 
-test('Occupied and locked tracks are never used: an empty unlocked track above the clips, else a new one', async () => {
+test('Occupied and locked tracks are never used: an empty unlocked track above the clips, else it asks for one', async () => {
   const P = await panel({sequence: {name: 'Edit', tracks: [{clips: 2}, {clips: 0, locked: true}, {clips: 0}]}});
   await P.choose(ONE_CUE);
   eq(await P.add(), 'Added 1 caption on V3.', 'empty track above the clips');
   const Q = await panel({sequence: {name: 'Edit', tracks: [{clips: 1}, {clips: 0}, {clips: 1}]}});
   await Q.choose(ONE_CUE);
-  eq(await Q.add(), 'Added 1 caption on V4.', 'new track above the highest clip');
+  const said = await Q.add();
+  ok(/^Stopped at track: Every video track above your clips is in use, and this plugin can’t add tracks\. Nothing was added\. Add an empty video track above your clips/.test(said), said);
+  eq(Q.T.inserts, 0, 'nothing inserted');
   eq([Q.T._seq._video[0].length, Q.T._seq._video[1].length, Q.T._seq._video[2].length], [1, 0, 1], 'other tracks untouched');
 });
 
-test('If Premiere makes no new track and drops the graphic onto media, it is taken out and the error says what to do', async () => {
+test('With no empty track, the UXP plugin stops before inserting anything, and says what to do', async () => {
   const P = await panel({sequence: {name: 'Edit', tracks: [{clips: 1}]}, noNewTracks: true});
   await P.choose(file(SERMON));
   const said = await P.add();
   eq(P.feedbackKind(), 'error', 'error');
-  ok(/^Stopped at track on caption 1 of \d+: Premiere didn’t make a new video track V2/.test(said), said);
+  ok(/^Stopped at track: Every video track above your clips is in use/.test(said), said);
   ok(/Nothing was added\./.test(said) && /Add an empty video track above your clips/.test(said), said);
-  eq([P.T.inserts, P.T.removed, P.T._seq._video[0].length], [1, 1, 1], 'inserted once, removed, media alone');
+  eq([P.T.inserts, P.T.removed, P.T._seq._video[0].length], [0, 0, 1], 'nothing inserted, media alone');
   ok(!P.hidden('copy'), 'Copy details');
   ok(/^Add \d+ captions to timeline$/.test(P.text('import')), 'no resume offered');
 });
@@ -820,7 +823,7 @@ test('Copy details: stage, counts, settings and steps, with no file, timeline or
   ok(t.startsWith(`Import Styled Captions ${P.w.MTCaptions.PLUGIN_VERSION} · Premiere Pro 27.0.0`), t.split('\n')[0]);
   ok(/Result: Failed at transaction on caption 2 of \d+ \(frames \d+–\d+\)\. Added and verified: 1\./.test(t), t);
   ok(/Settings: Gold with black box, Style default text, 4 words, word timing, start at timeline start/.test(t), 'settings');
-  ok(/Target: V2 \(new track\)/.test(t) && /Steps:\n  ok sequence/.test(t) && /FAIL transaction \(caption 2\)/.test(t), t);
+  ok(/Target: V2 \(empty track\)/.test(t) && /Steps:\n  ok sequence/.test(t) && /FAIL transaction \(caption 2\)/.test(t), t);
   ok(!/Secret Service|Pastor Smith|Private Project|someone|AppData|plugins/.test(t), 'names and paths removed:\n' + t);
   ok(!/Grace|God|Jesus|church/i.test(t), 'no transcript text');
   ok(t.length <= 8000, 'bounded');
@@ -1162,7 +1165,7 @@ test('At 360×520: one column, exact spacing, and Add is on screen or one short 
 });
 
 test('Transcribe timeline audio: the selected clip’s audio goes to Media Downloader, and the captions come back placed where it is', async () => {
-  const P = await panel({sequence: {name: 'Sunday Service', tracks: [{clips: 2}]}});
+  const P = await panel({sequence: {name: 'Sunday Service', tracks: [{clips: 2}, {}]}});
   const s = P.T._seq, clip = s._video[0][1];
   s._select(clip);
   const at = Math.round(Number((await clip.getStartTime()).ticks) / P.w.MTCaptions.TICKS_PER_SECOND * 1e4) / 1e4;
@@ -1204,6 +1207,36 @@ test('Transcribe timeline audio: Media Downloader’s error is shown, and nothin
   await until(() => /Couldn’t make captions from the audio: Finish the captions setup first\./.test(P.text('audioStatus')), 'the error', 6000);
   ok(!P.$('fromAudio').disabled, 'can try again');
   ok(![...P.$('placement').options].some(o => o.value === 'audio'), 'no audio placement');
+});
+
+test('A half-made graphic an earlier try left where a caption goes is taken out before adding there again', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, failTransactionAt: 3});
+  await P.choose(file(SERMON));
+  ok(/^Stopped at transaction on caption 3/.test(await P.add()), 'the first try stops at caption 3');
+  const s = P.T._seq, track = s._video[1];
+  const tpf = Number(await s.getTimebase());
+  // As on the Mac: the clean-up didn't take it out, so it's still there, unnamed, where caption 3 starts.
+  const starts = [];
+  for (const item of track) starts.push(Math.round(Number((await item.getStartTime()).ticks) / tpf));
+  ok(starts.length === 2, 'two captions verified: ' + starts);
+  const plan = P.w.MTCaptions.toFrames(P.w.MTCaptions.buildCaptions(P.w.MTCaptions.readFile(SERMON, FIX[SERMON]), {maxWords: 4}), tpf, 0);
+  track.push(P.T.makeItemAt(1, plan[2].start * tpf));
+  P.T.failTransactionAt = 0;
+  const said = await P.add();
+  ok(/^Added \d+ captions on V2\./.test(said), said);
+  eq(track.length, plan.length, 'every caption, with no leftover among them');
+  P.click('troubleToggle');
+  ok(/took out 1 half-made graphic an earlier try left on V2/.test(P.text('lastReport')), P.text('lastReport'));
+});
+
+test('Insert test graphics with no empty track: says to add one, inserts nothing', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5', tracks: [{clips: 1}]}});
+  P.click('troubleToggle');
+  P.click('testInsert');
+  await until(() => !P.hidden('testConfirm'), 'the confirm step');
+  P.click('testGo');
+  await until(() => /can’t add tracks/.test(P.text('checkReport')), 'the message');
+  eq(P.T.inserts, 0, 'nothing inserted');
 });
 
 test('Send to GitHub opens a new docs/claude-prompts file with the report, names left out, and copies it too', async () => {

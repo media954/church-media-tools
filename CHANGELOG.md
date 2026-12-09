@@ -2,6 +2,24 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.23.1: Premiere panel: fixes from the first Send to GitHub report
+
+**Import Styled Captions 2.5.1** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.1%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.1.ccx))
+
+From `docs/claude-prompts/2026-12-09-18-44-55-premiere-panel-logs.md` (Premiere 27.0.0, UXP):
+
+- **Fixed: Add again stopped at caption 10 of 21.** The earlier, failed try had left a half-made graphic where
+  caption 10 goes. The new graphic landed on top of it and replaced it, so the track's clip count didn't go up
+  and the panel stopped. Now, before adding onto an earlier import's track, the panel takes out any unnamed
+  graphic sitting exactly where a caption still to add starts. Copy details notes it.
+- **Fixed: Insert test graphics failed with "Invalid parameter" for both styles.** They were going onto V4,
+  which didn't exist. Premiere 27's UXP insert doesn't make a new track, and its API has no way to add one. When
+  every track above your clips is in use, the UXP plugin now stops before inserting anything and asks for an
+  empty video track (Sequence › Add Tracks…). The CEP panel still adds a track itself.
+- Clean-up after a failure now gives Premiere up to 1.5 s to report the new clip count (the "It is still on the
+  timeline" seen in every Mac report), and says the count it saw.
+- Panel tests 61 of 61. Not yet run on the Mac.
+
 ## 1.23.0: Transcribe timeline audio: Premiere → Media Downloader → captions → Premiere
 
 **Import Styled Captions 2.5.0** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.0%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.0.ccx))
