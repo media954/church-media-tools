@@ -49,7 +49,8 @@ const TPF = 8475667200;   // 29.97 fps
    lands on the last one, as a silent fallback would), failText (no TextLayer), legacyText (JSON text values),
    failTransactionAt (that caption's length transaction returns false, on all 4 tries), nullAt (that one length call throws
    Premiere 27's nullptr error once), garbleText (the text reads back wrong),
-   returnNothing (insert returns no item), doubleInsert (one insert makes two clips), noClipboard. */
+   returnNothing (insert returns no item), doubleInsert (one insert makes two clips), noClipboard,
+   insertName (the name Premiere gives a new graphic; by default the template file's), insertShift (frames off). */
 const MOCK = String.raw`
 (function () {
   'use strict';
@@ -133,12 +134,16 @@ const MOCK = String.raw`
           else while (video.length <= index) { video.push([]); locked.push(false); }
         }
         if (locked[index]) throw new Error('The track is locked.');
-        const item = makeItem(index, Number(at.ticks));
+        /* Premiere names a new graphic itself (2.5.2's Mac failure: it wanted it unnamed). insertName: '' leaves it
+           unnamed, a string names it that; by default it gets the template file's name. insertShift: the
+           graphic lands that many frames off the asked-for one. */
+        const ownName = typeof T.insertName === 'string' ? T.insertName : String(path).split(/[\\/]/).pop().replace(/\.mogrt$/, '');
+        const item = makeItem(index, Number(at.ticks) + (T.insertShift || 0) * TPF, ownName);
         T.insertNo = (T.insertNo || 0) + 1;
         const vanish = T.vanish === true || T.vanish === T.insertNo;
         if (!vanish && T.lateShow) setTimeout(() => video[index].push(item), T.lateShow);
         else if (!vanish) video[index].push(item);
-        if (T.doubleInsert) video[index].push(makeItem(index, Number(at.ticks)));
+        if (T.doubleInsert) video[index].push(makeItem(index, Number(at.ticks), ownName));
         /* staleHandle: what Premiere hands back is a handle it refuses ("A nullptr was dereferenced"); the
            graphic on the timeline is fine. T.staleUsed counts every use of that handle. */
         const handed = T.staleHandle ? Object.assign({}, item, {
@@ -727,6 +732,53 @@ test('With no empty track, the UXP plugin stops before inserting anything, and s
   eq([P.T.inserts, P.T.removed, P.T._seq._video[0].length], [0, 0, 1], 'nothing inserted, media alone');
   ok(!P.hidden('copy'), 'Copy details');
   ok(/^Add \d+ captions to timeline$/.test(P.text('import')), 'no resume offered');
+});
+
+test('A graphic Premiere names itself is recognised (the 2.5.2 Mac failure), and the report says how', async () => {
+  for (const [insertName, kind] of [[undefined, 'the template file’s'], ['Gold Caption Box', 'another \\(16 characters\\)'], ['', 'empty']]) {
+    const P = await panel({sequence: {name: 'Short 4x5'}, insertName});
+    await P.choose(ONE_CUE);
+    eq(await P.add(), 'Added 1 caption on V2.', `added (${kind})`);
+    const track = P.T._seq._video[1];
+    eq(track.length, 1, 'one graphic');
+    ok(/\[mt[0-9a-f]{8}\]/.test(await track[0].getName()), 'the caption’s name was set');
+    P.click('troubleToggle');
+    const r = P.text('lastReport');
+    ok(new RegExp(`ok track \\(V2 gained the graphic \\(frames \\d+–\\d+, start \\d+ ticks \\(asked \\d+\\), name ${kind}\\)`).test(r), r);
+    ok(!/Gold Caption Box|Grace and peace/.test(r), 'neither name nor words in the report');
+  }
+});
+
+test('Every caption of a long file, each named by Premiere, and late: all added and checked', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, insertName: 'Graphic', lateShow: 400});
+  await P.choose(file(SERMON));
+  const said = await P.add();
+  ok(/^Added \d+ captions on V2\.$/.test(said), said);
+  const names = await Promise.all(P.T._seq._video[1].map(i => i.getName()));
+  ok(names.every(n => /\[mt[0-9a-f]{8}\]/.test(n)), names.join(', '));
+});
+
+test('A new graphic on the wrong frame is said as such, and is never taken for the caption', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, insertShift: 2});
+  await P.choose(ONE_CUE);
+  const said = await P.add();
+  ok(/^Stopped at track on caption 1 of 1: A new clip showed up on V2, but not at frame (\d+) on V2, where this caption goes \(V2 has 1 clip, it had 0; new: frames (\d+)–\d+, start \d+ ticks \(asked \d+\), name the template file’s\)\./.test(said), said);
+  const [, want, got] = said.match(/not at frame (\d+).*new: frames (\d+)/);
+  eq(Number(got) - Number(want), 2, 'two frames off');
+  eq(P.T.removed, 0, 'nothing removed');
+  ok(!/\[mt/.test(await P.T._seq._video[1][0].getName()), 'not renamed: the panel left it alone');
+  P.click('troubleToggle');
+  ok(/Cleanup: nothing was removed: the new clip on V2 isn’t where this caption goes/.test(P.text('lastReport')), P.text('lastReport'));
+});
+
+test('Two new named graphics on the caption’s frame: neither is touched', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, doubleInsert: true});
+  await P.choose(ONE_CUE);
+  const said = await P.add();
+  ok(/^Stopped at track on caption 1 of 1: More than one graphic starts at frame \d+ on V2/.test(said), said);
+  eq(P.T.removed, 0, 'nothing removed');
+  const names = await Promise.all(P.T._seq._video[1].map(i => i.getName()));
+  ok(names.every(n => !/\[mt/.test(n)), 'neither renamed');
 });
 
 test('An ambiguous match is never deleted: two unnamed clips and no item returned', async () => {

@@ -28,7 +28,7 @@ const LOOK_VERSION = 3;
 const REPORT_KEY = 'mediaTools.styledCaptions.lastImport';
 const TEST_KEY = 'mediaTools.styledCaptions.lastTest';
 const RESUME_KEY = 'mediaTools.styledCaptions.resume';         // the import that can carry on, across closing the panel
-const LEFTOVER_KEY = 'mediaTools.styledCaptions.leftovers';    // graphics a failed try couldn't take out: {id, track, frame}
+const LEFTOVER_KEY = 'mediaTools.styledCaptions.leftovers';    // graphics a failed try couldn't take out: {id, track, frame, name}
 const AUDIO_KEY = 'mediaTools.styledCaptions.lastAudio';       // the last Transcribe timeline audio report
 const HANDOFF_KEY = 'mediaTools.styledCaptions.lastHandoff';   // the last audio sent: {id, guid, frame, from, when}
 const REPORT_LIMIT = 8000;
@@ -844,27 +844,58 @@ async function clipsOn(info, trackIndex) {
   if (trackIndex >= await info.sequence.getVideoTrackCount()) return null;
   const out = [];
   for (const item of await trackItems(await info.sequence.getVideoTrack(trackIndex))) {
-    out.push({item, start: Math.round(ticksOf(await item.getStartTime()) / info.tpf),
-              end: Math.round(ticksOf(await item.getEndTime()) / info.tpf), name: String(await item.getName() || '')});
+    const startTicks = ticksOf(await item.getStartTime()), endTicks = ticksOf(await item.getEndTime());
+    out.push({item, start: Math.round(startTicks / info.tpf), end: Math.round(endTicks / info.tpf),
+              startTicks, endTicks, name: String(await item.getName() || '')});
   }
   return out;
 }
 
+/* The clips in `after` that weren't in `before`, matched by start, end and name (Premiere's handles aren't the
+   same object twice, so they can't be compared). A clip an insert changed counts as new too. */
+function newClips(before, after) {
+  const left = before.map(c => `${c.start}|${c.end}|${c.name}`);
+  return after.filter(c => {
+    const at = left.indexOf(`${c.start}|${c.end}|${c.name}`);
+    if (at === -1) return true;
+    left.splice(at, 1);
+    return false;
+  });
+}
+
+/* What a clip's name is, for the report, without the name itself (it can carry a caption's words). */
+function nameKind(clipName, name, templatePath) {
+  if (clipName === '') return 'empty';
+  if (clipName === name) return 'the caption’s';
+  const file = String(templatePath || '').split(/[\\/]/).pop();
+  if (file && (clipName === file || clipName === file.replace(/\.mogrt$/i, ''))) return 'the template file’s';
+  return `another (${clipName.length} characters)`;
+}
+
+/* One clip's place and name, for the report: frames, raw ticks against the ticks asked for, and the name's kind. */
+function clipFacts(c, info, frames, name, templatePath) {
+  return `frames ${c.start}–${c.end}, start ${c.startTicks} ticks (asked ${C.ticks(frames.start, info.tpf)}), `
+    + `name ${nameKind(c.name, name, templatePath)}`;
+}
+
 /* The graphic one insert made, looked up afresh on the timeline each time it's needed (a handle Premiere has
-   refused is never used again): on the caption's track, starting on the caption's frame, unnamed or already
-   carrying the caption's name, where no such clip was before the insert. Waits up to `ms` for Premiere to show
-   it. {item, clip, clips} when exactly one fits; otherwise {item: null, why: 'none' | 'ambiguous', clips}.
+   refused is never used again): the one clip on the caption's track that starts on the caption's frame, where no
+   clip started before the insert. Its name doesn't matter: Premiere names a new graphic itself (2.5.2 wanted it
+   unnamed and turned every real one down). Waits up to `ms` for Premiere to show it. {item, clip, clips} when
+   exactly one fits; otherwise {item: null, why: 'none' | 'ambiguous' | 'taken', clips, fresh}, `fresh` being the
+   clips the insert added or changed. A clip that was already on that frame is never touched: then nothing is.
    Nothing is ever matched on time alone when something else could be it. */
 async function findPlaced(info, trackIndex, frames, name, before, ms) {
-  const fits = c => c.start === frames.start && (c.name === '' || c.name === name);
-  const had = before.filter(fits).length;
+  const fits = c => c.start === frames.start;
   const started = Date.now();
   for (;;) {
     const clips = (await clipsOn(info, trackIndex)) || [];
+    const result = extra => Object.assign({clips, fresh: newClips(before, clips)}, extra);
+    if (before.some(fits)) return result({item: null, why: 'taken'});
     const fit = clips.filter(fits);
-    if (had === 0 && fit.length === 1) return {item: fit[0].item, clip: fit[0], clips};
-    if (fit.length > Math.max(1, had)) return {item: null, why: 'ambiguous', clips};
-    if (Date.now() - started >= ms) return {item: null, why: had ? 'ambiguous' : 'none', clips};
+    if (fit.length === 1) return result({item: fit[0].item, clip: fit[0]});
+    if (fit.length > 1) return result({item: null, why: 'ambiguous'});
+    if (Date.now() - started >= ms) return result({item: null, why: 'none'});
     await pause(250);
   }
 }
@@ -916,12 +947,14 @@ async function removeItem(info, item, trackIndex, expectedAfter) {
    a caption still to add starts isn't the panel's to remove, so it stops and says where. */
 async function clearLeftovers(info, trackIndex, starts, id) {
   if (info.cep) return 0;
-  const noted = leftovers().filter(l => l.id === id && l.track === trackIndex).map(l => l.frame);
+  const noted = leftovers().filter(l => l.id === id && l.track === trackIndex);
+  // The name Premiere gave it when the panel noted it (from 2.5.3); before that, only an unnamed one.
+  const isNoted = c => noted.some(l => l.frame === c.start && c.name === (typeof l.name === 'string' ? l.name : ''));
   const want = new Set(starts);
   let removed = 0;
   for (const c of (await clipsOn(info, trackIndex)) || []) {
     if (c.name.includes(`[${id}]`) || !want.has(c.start)) continue;
-    if (c.name !== '' || !noted.includes(c.start)) {
+    if (!isNoted(c)) {
       throw problem(`V${trackIndex + 1} has a clip at ${C.timecode(c.start, info.tpf, info.zeroFrames)} that isn’t one of these `
         + 'captions, where one of them goes. Move or delete it, then click Add again.', 'track');
     }
@@ -1013,8 +1046,13 @@ async function insertCaption(run, index, frames, name) {
     let now = '';
     try { now = describeTracks(await scanTracks(info)); } catch (x) { now = `unknown (${C.errorInfo(x).message})`; }
     const at = `frame ${frames.start} on ${where}`;
+    const fresh = placed.fresh || [];
     const err = staged(problem(placed.why === 'ambiguous'
-      ? `More than one unnamed graphic starts at ${at}, so the new one can’t be told apart.`
+      ? `More than one graphic starts at ${at}, so the new one can’t be told apart.`
+      : placed.why === 'taken' ? `A clip already started at ${at} before this caption went in, so the new graphic can’t be told apart from it.`
+      : !placed.item && fresh.length ? `A new clip showed up on ${where}, but not at ${at}, where this caption goes `
+        + `(${where} has ${plural(placed.clips.length, 'clip', 'clips')}, it had ${before.length}; `
+        + `new: ${fresh.slice(0, 3).map(c => clipFacts(c, info, frames, name, template)).join('; ')}).`
       : !placed.item ? `Premiere handed back ${plural(items.length, 'item', 'items')}, but no new graphic showed up at ${at} `
         + `within ${SHOW_WAIT / 1000} s (${where} has ${plural(placed.clips.length, 'clip', 'clips')}, it had ${before.length}).`
       : gained !== 1 ? `${where} gained ${gained} clips for one caption, not 1.`
@@ -1022,14 +1060,16 @@ async function insertCaption(run, index, frames, name) {
     err.message += ` Other tracks: ${others || 'not checked'}. Video tracks now: ${now}. Handed back: ${kinds.join(', ') || 'nothing'}.`;
     if (placed.item) {
       try { await removeItem(info, placed.item, track.index, placed.clips.length - 1); err.cleanup = 'the graphic was taken out again'; }
-      catch (c) { err.cleanup = `couldn’t take the graphic out: ${C.errorInfo(c).message}`; err.leftover = {frame: frames.start}; }
-    } else if (placed.why === 'ambiguous') {
+      catch (c) { err.cleanup = `couldn’t take the graphic out: ${C.errorInfo(c).message}`; err.leftover = {frame: frames.start, name: placed.clip.name}; }
+    } else if (placed.why === 'ambiguous' || placed.why === 'taken') {
       err.cleanup = `nothing was removed: no graphic at ${at} could be told to be this caption’s`;
       err.leftover = {frame: frames.start};
+    } else if (fresh.length) {
+      err.cleanup = `nothing was removed: the new clip on ${where} isn’t where this caption goes`;
     } else err.cleanup = `no graphic of this caption is on ${where}, so nothing was removed`;
     throw err;
   }
-  if (ctx.first) noteStep(attempt, 'track', true, `${where} gained the graphic; other tracks ${others || 'not checked'}`);
+  if (ctx.first) noteStep(attempt, 'track', true, `${where} gained the graphic (${clipFacts(placed.clip, info, frames, name, template)}); other tracks ${others || 'not checked'}`);
   let clip = placed.clip;
 
   /* One change per transaction, so a refusal says which. Premiere 27 sometimes refuses a graphic it hasn't
@@ -1081,8 +1121,8 @@ async function insertCaption(run, index, frames, name) {
     try { again = await findPlaced(info, track.index, frames, name, before, FIND_WAIT); } catch (x) { again.why = 'ambiguous'; }
     if (again.item) {
       try { await removeItem(info, again.item, track.index, again.clips.length - 1); err.cleanup = 'the half-made graphic was taken out again'; }
-      catch (c) { err.cleanup = `couldn’t take the half-made graphic out: ${C.errorInfo(c).message}`; err.leftover = {frame: frames.start}; }
-    } else if (again.why === 'ambiguous') {
+      catch (c) { err.cleanup = `couldn’t take the half-made graphic out: ${C.errorInfo(c).message}`; err.leftover = {frame: frames.start, name: again.clip.name}; }
+    } else if (again.why === 'ambiguous' || again.why === 'taken') {
       err.cleanup = `nothing was removed: more than one graphic at frame ${frames.start} on ${where} could be this caption’s`;
       err.leftover = {frame: frames.start};
     } else err.cleanup = `no graphic of this caption is on ${where} any more, so nothing was removed`;
@@ -1258,7 +1298,8 @@ async function addCaptions() {
     attempt.error = err;
     noteStep(attempt, err.stage, false, err.index !== undefined ? `caption ${err.index + 1}` : '');
     if (id && err.leftover && attempt.track) {
-      store(LEFTOVER_KEY, leftovers().concat({id, track: attempt.track.index, frame: err.leftover.frame}).slice(-50));
+      store(LEFTOVER_KEY, leftovers().concat(Object.assign({id, track: attempt.track.index, frame: err.leftover.frame},
+        typeof err.leftover.name === 'string' ? {name: err.leftover.name} : {})).slice(-50));
       noteStep(attempt, 'cleanup', false, `noted the graphic at frame ${err.leftover.frame} on V${attempt.track.index + 1}; Add takes it out first`);
     }
     setResume(id && attempt.committed ? {id, done: attempt.committed, total: attempt.total} : null);

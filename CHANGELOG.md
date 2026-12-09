@@ -2,6 +2,34 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.23.4: Premiere panel: graphics Premiere names itself are recognised (panel 2.5.3)
+
+**Import Styled Captions 2.5.3** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.3%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.3.ccx))
+
+From `docs/claude-prompts/2026-12-09-native-2.5.2-first-graphic-not-recognized.md` (Premiere 27.0.0 build 88,
+UXP, 1080 × 1350 at 59.94). Seen in Premiere: Transcribe timeline audio from 0 matched Run 002 exactly. Then
+both White (0/72) and Gold (0/21) stopped on the first graphic. V3 went from 0 clips to 1, on the caption's
+frame, with nothing else changed, yet the panel said no graphic of this caption was there.
+
+- **Cause:** 2.5.2 only accepted a new graphic that was unnamed or already had the caption's name. Premiere names
+  a new MOGRT clip itself, so the one real graphic was always turned down. The test mock made unnamed clips,
+  so the tests passed.
+- **Fix:** the caption's graphic is now the one clip on its track that starts on its frame, whatever Premiere
+  called it. If any clip already started on that frame before the insert, nothing is renamed, trimmed or removed.
+  If two clips start there, nothing is touched. The clip is still looked up afresh before every change, and
+  Premiere's handle is still never used.
+- **Report:** the first caption's `track` line now gives the graphic's frames, start ticks against the ticks asked
+  for, and what kind of name Premiere gave it (empty, the template file's, the caption's, or another, with its
+  length only). A new clip that lands on the wrong frame is reported as that, with its frames and ticks, and is
+  left alone. Before, that case looked like "no graphic".
+- **Leftover ledger** keeps the name Premiere gave a graphic it couldn't take out, so Add removes that clip and
+  no other. An editor's clip on that frame with any other name still stops Add.
+- **Tests:** the mock now names new graphics the way Premiere does (`insertName`, with `insertShift` for the
+  wrong frame). New tests cover a Premiere-named graphic (template-file name, another name, empty), a long file
+  with every graphic named and late, the wrong frame, and two named candidates. Panel 73/73, core 49/49.
+
+Not yet run in Premiere.
+
 ## 1.23.3: One-command tests and releases, and a CLAUDE.md
 
 Tooling only: the apps and the Premiere panel (still 2.5.2) are unchanged.
