@@ -332,7 +332,11 @@ function render() {
   setHidden($('cueNote'), !cueFile || look.cueMode === 'split');
   setHidden($('splitRow'), !cueFile);
   sample(captions, look);
-  setHidden($('removeStyle'), !(C.PRESETS[look.preset] && C.PRESETS[look.preset].custom));
+  const own = C.PRESETS[look.preset] && C.PRESETS[look.preset].custom, updated = isUpdated(look.preset);
+  setHidden($('removeStyle'), !(own || updated));
+  if (removeArmed !== look.preset) $('removeStyle').textContent = own ? 'Remove this style' : 'Put back the original';
+  $('addStyle').textContent = readingLook ? 'Reading…' : 'Save selected caption as a new style';
+  $('updateStyle').textContent = `Update ${style.label} from selected caption`;
 
   // What Add makes
   const asTrack = look.output === 'captions', asSrt = look.output === 'srt';
@@ -368,7 +372,8 @@ function render() {
   $('import').disabled = !ready || !!busy;
   $('importReason').textContent = ready && !busy ? '' : reason;
   for (const id of ['choose', 'change', 'preset', 'colour', 'output', 'maxWords', 'split', 'placement', 'testInsert', 'testGo',
-                    'addStyle', 'removeStyle', 'styleSave']) $(id).disabled = !!busy;
+                    'addStyle', 'updateStyle', 'removeStyle', 'styleSave']) $(id).disabled = !!busy;
+  $('addStyle').disabled = $('updateStyle').disabled = !!busy || readingLook;
   $('fromAudio').disabled = !!busy || transcribing || !inPremiere;
   $('fromAudio').textContent = transcribing ? 'Transcribing…' : 'Transcribe timeline audio';
   setHidden($('reloadAudio'), transcribing || !(stored(HANDOFF_KEY, null) || {}).id);
@@ -470,6 +475,8 @@ function logsFile(now) {
   if (audio) parts.push('## Last timeline transcription', '', '```text', audio, '```', '');
   const updates = storedUpdateLog();
   if (updates) parts.push('## Update checks', '', '```text', updates, '```', '');
+  const styleLog = stored(STYLE_LOG_KEY, null);
+  if (styleLog) parts.push('## Last style from a caption', '', '```text', styleLog, '```', '');
   return parts.join('\n');
 }
 
@@ -1357,6 +1364,18 @@ async function insertCaption(run, index, frames, name) {
       noteTiming(attempt, index, timing, 'ok');
       if (ctx.first) noteStep(attempt, 'readback', true, 'times and name checked; the words are in the caption’s template copy, not read back from Premiere');
     }, ctx);
+    /* The style's effects (a glow, Motion, Opacity), taken from a caption the editor styled. If Premiere won't put
+       them on, the caption stays as placed and the end says which ones lack them. */
+    if (run.effects === undefined) run.effects = run.preset ? styleEffects(run.preset) : [];
+    if (run.effects.length) {
+      try {
+        const did = await applyLook(info, clip.item, run.effects);
+        if (ctx.first) noteStep(attempt, 'look', true, `caption ${index + 1}: ${did}`);
+      } catch (e) {
+        (run.lookMissed || (run.lookMissed = [])).push(index + 1);
+        noteStep(attempt, 'look', false, `caption ${index + 1}: ${C.errorInfo(e).message}`);
+      }
+    }
     return {item: clip.item, found};
   } catch (e) {
     const err = staged(e, 'text', ctx);
@@ -1592,6 +1611,9 @@ async function addCaptions() {
       const style = C.preset(look.preset);
       let message = `Added ${plural(added, 'caption', 'captions')} ${where}.`;
       if (earlier.names.length) message += ` ${attempt.committed} in all, with the ${earlier.names.length} from before.`;
+      if (run.lookMissed) message += ` The style’s effects couldn’t be put on caption${run.lookMissed.length === 1 ? '' : 's'} `
+        + `${run.lookMissed.slice(0, 8).join(', ')}${run.lookMissed.length > 8 ? '…' : ''}; Copy details says why.`;
+      else if (addedEffects(run.effects).length) glow = true;
       if (style.glow && !glow) message += ` For the glow, select the captions on V${track.index + 1} and drag ${GLOW} onto them from the Effects panel.`;
       message += finalNote;
       feedback(message, 'done');
@@ -1957,13 +1979,26 @@ function storedTest() {
 
 // ---- Styles of the editor's own ----------------------------------------------------------------------
 
-/* Add a style: the editor designs a text graphic in Premiere, exports it (Graphics › Export As Motion Graphics
-   Template), and picks the file here. The panel reads it (MTMogrt.kitFromMogrt), the same way build.py prepares
-   Gold and White, and keeps it in the panel's own storage, so it stays through panel updates. Each style is
-   {id: 'my-…', label, oneWord, font, width, height, kit, added}. */
+/* A style comes from a caption on the timeline. The editor styles one caption in Premiere (font, size, colour,
+   position, effects such as a glow), saves the project, selects the caption and clicks Save as a new style or
+   Update this style.
+   - Its text: scripts can't read a graphic's text on the timeline, but the saved project has it. The caption's
+     text record and the rest of its Text component (position, scale, ...) are read from there
+     (MTMogrt.clipTextLook) and put into a copy of the chosen style's template (MTMogrt.restyleKit).
+   - Its effects, and its Motion and Opacity, are read through Premiere and put on each caption Add places
+     (applyLook).
+   New styles are {id: 'my-…', label, oneWord, font, width, height, kit, effects, added}. Gold and White as updated
+   are kept apart ({white: {kit, effects, font, updated}}), so their originals can be put back. Both are in the
+   panel's own storage and stay through panel updates. */
 const STYLES_KEY = 'mediaTools.styledCaptions.styles';
-let pendingStyle = null;   // a template just read, waiting for its name
-let removeArmed = null;    // the style a first click on Remove asked about
+const STYLE_LOG_KEY = 'mediaTools.styledCaptions.lastStyle';   // what the last try read, or why it stopped, for Send to GitHub
+const LOOKS_KEY = 'mediaTools.styledCaptions.looks';
+let pendingStyle = null;   // a caption's look just read, waiting to be saved: {mode: 'new'|'update', target, kit, effects, ...}
+let removeArmed = null;    // the style a first click on Remove (or Put back) asked about
+let readingLook = false;
+const originalKits = {};   // Gold's and White's own templates, for Put back the original
+// Effects every graphic has; the rest are ones the editor added.
+const STANDARD = /^(Opacity|Motion|Vector Motion|Time Remapping)$/i;
 
 function myStyles() {
   try {
@@ -1972,95 +2007,296 @@ function myStyles() {
   } catch (e) { return []; }
 }
 
+function updatedLooks() {
+  const looks = stored(LOOKS_KEY, {});
+  return looks && typeof looks === 'object' && !Array.isArray(looks) ? looks : {};
+}
+
+const isUpdated = id => !!(C.PRESETS[id] && !C.PRESETS[id].custom && updatedLooks()[id]);
+
 function loadStyles() {
   const kits = window.MTTemplateKits || (window.MTTemplateKits = {});
   for (const s of myStyles()) {
     try { C.addStyle(s.id, s); kits[s.id + '.mogrt'] = s.kit; } catch (e) { /* a broken entry is left out */ }
   }
+  const looks = updatedLooks();
+  for (const id of Object.keys(looks)) {
+    const style = C.PRESETS[id];
+    if (!style || style.custom || !looks[id] || !looks[id].kit || !looks[id].kit.files) continue;
+    if (!originalKits[id]) originalKits[id] = kits[style.template];
+    kits[style.template] = looks[id].kit;
+  }
 }
 
+const NO_ROOM = 'There’s no room to keep another style. Remove one you don’t use, then try again.';
 function saveStyles(list) {
-  try { localStorage.setItem(STYLES_KEY, JSON.stringify(list)); }
-  catch (e) { throw new Error('There’s no room to keep another style. Remove one you don’t use, then try again.'); }
+  try { localStorage.setItem(STYLES_KEY, JSON.stringify(list)); } catch (e) { throw new Error(NO_ROOM); }
+}
+function saveLooks(looks) {
+  try { localStorage.setItem(LOOKS_KEY, JSON.stringify(looks)); } catch (e) { throw new Error(NO_ROOM); }
 }
 
-async function readTemplateFile() {
-  if (env.kind === 'cep') {
-    const chosen = window.cep.fs.showOpenDialogEx(false, false, 'Choose a template you exported from Premiere', '', ['mogrt']);
-    const path = chosen && !chosen.err && chosen.data && chosen.data[0];
-    if (!path) return null;
-    const read = window.cep.fs.readFile(path, window.cep.encoding.Base64);
-    if (read.err) throw new Error(`That file couldn’t be read (error ${read.err}).`);
-    return {name: path.split(/[\\/]/).pop(), bytes: M.fromBase64(read.data)};
-  }
-  if (env.kind === 'demo') {
-    return new Promise(resolve => {
-      const input = document.createElement('input');
-      input.type = 'file';
-      input.accept = '.mogrt';
-      input.onchange = async () => { const f = input.files[0]; resolve(f ? {name: f.name, bytes: new Uint8Array(await f.arrayBuffer())} : null); };
-      input.click();
-    });
-  }
-  let entry = await uxp.storage.localFileSystem.getFileForOpening({types: ['mogrt']});
-  if (Array.isArray(entry)) entry = entry[0];
-  if (!entry) return null;
-  return {name: entry.name, bytes: new Uint8Array(await entry.read({format: uxp.storage.formats.binary}))};
+// The effects a style puts on each caption: [{matchName, name, params: [{i, name, v | point | color}]}].
+function styleEffects(id) {
+  const mine = myStyles().find(s => s.id === id);
+  if (mine) return mine.effects || [];
+  const look = updatedLooks()[id];
+  return (look && look.effects) || [];
 }
+const addedEffects = effects => (effects || []).filter(e => !STANDARD.test(e.name)).map(e => e.name);
 
-async function pickStyle() {
-  if (busy) return;
-  setHidden($('styleError'), true);
-  setHidden($('styleNote'), true);
-  let file;
-  try { file = await readTemplateFile(); } catch (e) { show('styleError', C.errorInfo(e).message); return; }
-  if (!file) return;   // cancelled
+// A control's value as something that can be kept: a number, yes/no, a point or a colour; else null.
+const round = n => Math.round(n * 10000) / 10000;
+function plainValue(v) {
+  if (typeof v === 'number') return {v: round(v)};
+  if (typeof v === 'boolean') return {v};
+  if (Array.isArray(v) && v.length === 2 && v.every(n => typeof n === 'number')) return {point: v.map(round)};
+  if (v && typeof v === 'object') {
+    if (typeof v.x === 'number' && typeof v.y === 'number') return {point: [round(v.x), round(v.y)]};
+    if (['red', 'green', 'blue'].every(k => typeof v[k] === 'number'))
+      return {color: [v.red, v.green, v.blue, typeof v.alpha === 'number' ? v.alpha : 1].map(round)};
+  }
+  return null;
+}
+const plainKey = p => JSON.stringify(p.point ? {point: p.point} : p.color ? {color: p.color} : {v: p.v});
+function liveValue(p) {
   try {
-    const {kit, info} = M.kitFromMogrt(file.bytes);
-    pendingStyle = {kit, info};
-    const size = info.width && info.height ? `, ${info.width}×${info.height}` : '';
-    $('styleFrom').textContent = `From “${file.name}”${info.font ? `: ${info.font}` : ''}${size}. Its words are replaced by each caption’s.`;
-    $('styleName').value = info.name && info.name !== 'Graphic' ? info.name : file.name.replace(/\.mogrt$/i, '');
-    $('styleOneWord').checked = false;
-    setHidden($('styleForm'), false);
-    try { $('styleName').focus(); } catch (e) { /* focus is a nicety */ }
-  } catch (e) {
-    pendingStyle = null;
-    setHidden($('styleForm'), true);
-    show('styleError', `“${file.name}” can’t be a style: ${C.errorInfo(e).message}`);
+    if (p.point && typeof ppro.PointF === 'function') return new ppro.PointF(p.point[0], p.point[1]);
+    if (p.color && typeof ppro.Color === 'function') return new ppro.Color(p.color[0], p.color[1], p.color[2], p.color[3]);
+  } catch (e) { /* the plain form below */ }
+  if (p.point) return p.point;
+  if (p.color) return {red: p.color[0], green: p.color[1], blue: p.color[2], alpha: p.color[3]};
+  return p.v;
+}
+
+/* A clip's effects as they stand: every component but the text's own (its words stay each caption's), with each
+   control that holds a plain value and isn't animated. */
+async function clipEffects(item) {
+  const chain = await item.getComponentChain();
+  const effects = [];
+  for (let c = 0; c < chain.getComponentCount(); c++) {
+    const comp = chain.getComponentAtIndex(c);
+    const matchName = await nameOf(comp, 'getMatchName', 'matchName');
+    const name = (await nameOf(comp, 'getDisplayName', 'displayName')) || matchName;
+    if (!matchName || /^(AE\.)?ADBE Text$|Capsule/i.test(matchName) || /^(Text|Graphic Parameters)$/i.test(name)) continue;
+    const params = [];
+    for (let p = 0; p < comp.getParamCount(); p++) {
+      const param = comp.getParam(p);
+      try {
+        if (typeof param.isTimeVarying === 'function' && param.isTimeVarying()) continue;
+        const value = plainValue(C.unwrapValue(await param.getStartValue()));
+        if (value) params.push(Object.assign({i: p, name: String(param.displayName || '')}, value));
+      } catch (e) { /* a control that can't be read is left as the template has it */ }
+    }
+    effects.push({matchName, name, params});
   }
+  return effects;
+}
+
+async function componentsOf(item) {
+  const chain = await item.getComponentChain();
+  const list = [];
+  for (let c = 0; c < chain.getComponentCount(); c++) {
+    const comp = chain.getComponentAtIndex(c);
+    list.push({comp, matchName: await nameOf(comp, 'getMatchName', 'matchName')});
+  }
+  return {chain, list};
+}
+// Each wanted effect's component on the clip: the nth of its kind for the nth wanted, or null.
+const matchEffects = (want, list) => want.map((w, k) => {
+  const nth = want.slice(0, k).filter(x => x.matchName === w.matchName).length;
+  return list.filter(c => c.matchName === w.matchName)[nth] || null;
+});
+
+async function transact(info, label, fill) {
+  let done = false;
+  info.project.lockedAccess(() => { done = info.project.executeTransaction(action => fill(action), label); });
+  if (!(await Promise.resolve(done))) throw new Error(`Premiere didn’t accept the ${label.toLowerCase()}.`);
+}
+
+/* A style's effects on one placed caption: the ones it lacks are added, then every control that differs is set,
+   each in one transaction. Returns what was done, for the report. */
+async function applyLook(info, item, effects) {
+  let {chain, list} = await componentsOf(item);
+  let found = matchEffects(effects, list);
+  const missing = effects.filter((e, k) => !found[k]);
+  if (missing.length) {
+    if (!ppro.VideoFilterFactory || typeof ppro.VideoFilterFactory.createComponent !== 'function')
+      throw new Error('This Premiere doesn’t let plugins add effects.');
+    const made = [];
+    for (const e of missing) {
+      let comp = null;
+      try { comp = await ppro.VideoFilterFactory.createComponent(e.matchName); } catch (x) { throw new Error(`Premiere couldn’t make ${e.name}: ${C.errorInfo(x).message}`); }
+      if (!comp) throw new Error(`Premiere couldn’t make ${e.name}.`);
+      made.push(comp);
+    }
+    await transact(info, 'Caption effects', action => made.forEach(comp => action.addAction(chain.createAppendComponentAction(comp))));
+    ({chain, list} = await componentsOf(item));
+    found = matchEffects(effects, list);
+    const still = effects.filter((e, k) => !found[k]).map(e => e.name);
+    if (still.length) throw new Error(`Premiere said yes, but ${still.join(', ')} isn’t on the caption.`);
+  }
+  const changes = [];
+  for (let k = 0; k < effects.length; k++) {
+    for (const p of effects[k].params) {
+      const param = found[k].comp.getParam(p.i);
+      if (!param) continue;
+      let now = null;
+      try { now = plainValue(C.unwrapValue(await param.getStartValue())); } catch (e) { /* set it anyway */ }
+      if (now && plainKey(now) === plainKey(p)) continue;
+      changes.push({param, p});
+    }
+  }
+  if (changes.length) await transact(info, 'Caption look', action => changes.forEach(({param, p}) =>
+    action.addAction(param.createSetValueAction(param.createKeyframe(liveValue(p)), true))));
+  return `${plural(missing.length, 'effect', 'effects')} added${missing.length ? ` (${missing.map(e => e.name).join(', ')})` : ''}, `
+    + `${plural(changes.length, 'setting', 'settings')} set`;
+}
+
+// The open project as saved, as text: a .prproj is gzipped XML.
+async function savedProject(info) {
+  let path = '';
+  try { path = String(info.project.path || ''); } catch (e) { /* said below */ }
+  if (!path) throw new Error('Save the project first (⌘S): the caption’s font, size and colour are read from the saved project.');
+  let entry = null;
+  try { entry = await uxp.storage.localFileSystem.getEntryWithUrl('file:' + path); } catch (e) { /* said below */ }
+  if (!entry) throw new Error('The saved project file couldn’t be opened.');
+  const data = await entry.read({format: uxp.storage.formats.binary});
+  let bytes = typeof data === 'string' ? M.utf8(data) : data instanceof Uint8Array ? data : new Uint8Array(data);
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = M.gunzip(bytes);
+  return M.utf8Text(bytes);
+}
+
+/* The look of the one caption selected on the timeline, put into a copy of the chosen style's template:
+   {kit, font, words, copied, effects, clipName}. */
+async function selectedLook(log = []) {
+  if (env.kind !== 'premiere') throw new Error('Taking a style from a caption works in the Premiere 27 plugin (the .ccx), not in this panel.');
+  const info = await readSequence();
+  const selection = await info.sequence.getSelection();
+  const items = ((selection ? await selection.getTrackItems() : null) || []).filter(i => i && typeof i.getComponentChain === 'function');
+  if (!items.length) throw new Error('Select one caption on the timeline first (click it once), then try again.');
+  if (items.length > 1) throw new Error(`${items.length} clips are selected. Select just the caption whose look you want, then try again.`);
+  const item = items[0];
+  const want = {name: String(await item.getName()), startTicks: ticksOf(await item.getStartTime()), endTicks: ticksOf(await item.getEndTime())};
+  log.push(`Selected: a clip at frames ${Math.round(want.startTicks / info.tpf)}-${Math.round(want.endTicks / info.tpf)}`
+    + `${/^Caption \d+ \[mt[0-9a-f]+\]$/.test(want.name) ? ', one of the panel’s captions' : ', named by the editor or Premiere'}`);
+  const effects = await clipEffects(item);
+  log.push(`Effects: ${effects.map(e => `${e.name} (${e.params.length} settings)`).join(', ') || 'none'}`);
+  const xml = await savedProject(info);
+  log.push(`Saved project: ${Math.round(xml.length / 1024)} KB of XML`);
+  const look = M.clipTextLook(xml, want);
+  log.push(`Text: a ${look.record.raw.length}-byte record and ${Object.keys(look.params).length} text controls`);
+  const base = C.preset(currentLook().preset);
+  const kit = (window.MTTemplateKits || {})[base.template];
+  if (!kit) throw new Error(`The plugin is missing the template for ${base.label}.`);
+  return Object.assign(M.restyleKit(kit, look), {effects, clipName: want.name});
+}
+
+async function styleFromCaption(mode) {
+  if (busy || readingLook) return;
+  setHidden($('styleError'), true);
+  setHidden($('styleForm'), true);
+  const target = currentLook().preset, style = C.preset(target);
+  readingLook = true;
+  render();
+  show('styleNote', 'Reading the selected caption…');
+  let got;
+  const log = [`${new Date().toISOString()} ${mode === 'update' ? `Update ${style.label}` : `New style from ${style.label}`}, panel ${C.PLUGIN_VERSION}`];
+  try { got = await selectedLook(log); }
+  catch (e) {
+    log.push(`Stopped: ${C.errorInfo(e).message}`);
+    store(STYLE_LOG_KEY, log.join('\n'));
+    setHidden($('styleNote'), true);
+    show('styleError', C.errorInfo(e).message);
+    return;
+  } finally { readingLook = false; render(); }
+  log.push(`Read: font ${got.font || 'unknown'}, ${plural(got.copied, 'text setting', 'text settings')} changed from the style's own, `
+    + `${got.effects.map(e => `${e.name} [${e.matchName}] ${e.params.length}`).join(', ') || 'no effects'}`);
+  store(STYLE_LOG_KEY, log.join('\n'));
+  setHidden($('styleNote'), true);
+  pendingStyle = Object.assign(got, {mode, target});
+  const effects = addedEffects(got.effects);
+  $('styleFrom').textContent = `From “${got.clipName}”: ${got.font || 'its font'}, with its size, colour and position`
+    + `${effects.length ? `, and ${effects.join(', ')}` : ', no added effects'}.`
+    + (mode === 'update' ? ` It replaces ${style.label}’s look.` : '');
+  setHidden($('styleNameRow'), mode === 'update');
+  setHidden($('styleOneWordRow'), mode === 'update');
+  $('styleSave').textContent = mode === 'update' ? `Update ${style.label}` : 'Save this style';
+  if (mode === 'new') {
+    $('styleName').value = '';
+    $('styleOneWord').checked = !!style.lockedWords;
+  }
+  setHidden($('styleForm'), false);
+  try { (mode === 'new' ? $('styleName') : $('styleSave')).focus(); } catch (e) { /* focus is a nicety */ }
 }
 
 function saveStyle() {
   if (!pendingStyle || busy) return;
+  const p = pendingStyle, kits = window.MTTemplateKits || (window.MTTemplateKits = {});
+  const when = new Date().toISOString();
+  const effects = addedEffects(p.effects);
+  const withEffects = effects.length ? ` with ${effects.join(', ')}` : '';
+  if (p.mode === 'update') {
+    const style = C.PRESETS[p.target];
+    if (!style) { show('styleError', 'That style isn’t there any more.'); return; }
+    try {
+      if (style.custom) {
+        const list = myStyles().map(s => s.id === p.target ? Object.assign({}, s, {kit: p.kit, effects: p.effects, font: p.font || s.font, updated: when}) : s);
+        saveStyles(list);
+        C.addStyle(p.target, list.find(s => s.id === p.target));
+      } else {
+        const looks = updatedLooks();
+        looks[p.target] = {kit: p.kit, effects: p.effects, font: p.font, updated: when};
+        saveLooks(looks);
+        if (!originalKits[p.target]) originalKits[p.target] = kits[style.template];
+      }
+    } catch (e) { show('styleError', e.message); return; }
+    kits[style.template] = p.kit;
+    pendingStyle = null;
+    setHidden($('styleForm'), true);
+    setHidden($('styleError'), true);
+    rebuild = null; render();
+    show('styleNote', `Updated “${style.label}”${withEffects}. Add places captions with this look now.`
+      + (style.custom ? '' : ' Put back the original undoes it.'));
+    return;
+  }
   const label = String($('styleName').value || '').replace(/\s+/g, ' ').trim();
   if (!label) { show('styleError', 'Give the style a name.'); return; }
-  const taken = [C.PRESETS.gold.label, C.PRESETS.white.label].concat(myStyles().map(s => s.label));
+  const taken = Object.keys(C.PRESETS).map(id => C.PRESETS[id].label);
   if (taken.some(t => t.toLowerCase() === label.toLowerCase())) { show('styleError', `There’s already a style called “${label}”. Pick another name.`); return; }
-  const {kit, info} = pendingStyle;
-  const style = {id: 'my-' + Date.now().toString(36), label, oneWord: $('styleOneWord').checked, font: info.font,
-                 width: info.width, height: info.height, kit, added: new Date().toISOString()};
+  const design = designOf({preset: p.target});
+  const style = {id: 'my-' + Date.now().toString(36), label, oneWord: $('styleOneWord').checked, font: p.font,
+                 width: design.width, height: design.height, kit: p.kit, effects: p.effects, added: when};
   try { saveStyles(myStyles().concat(style)); } catch (e) { show('styleError', e.message); return; }
   C.addStyle(style.id, style);
-  (window.MTTemplateKits || (window.MTTemplateKits = {}))[style.id + '.mogrt'] = kit;
+  kits[style.id + '.mogrt'] = p.kit;
   pendingStyle = null;
   setHidden($('styleForm'), true);
   setHidden($('styleError'), true);
   buildMenus(Object.assign(currentLook(), {preset: style.id}));
   rebuild = null; rememberLook(); render();
-  show('styleNote', `Added “${label}”. It’s chosen now; Add places your captions in it. Keep the file you exported: it’s this style’s backup.`);
+  show('styleNote', `Saved “${label}”${withEffects}. It’s chosen now; Add places your captions in it.`);
 }
 
+// Remove a style of the editor's own, or put Gold's or White's original look back. Asks first.
 function removeStyle() {
   const id = $('preset').value, style = C.PRESETS[id];
-  if (busy || !style || !style.custom) return;
+  if (busy || !style || !(style.custom || isUpdated(id))) return;
   if (removeArmed !== id) {
     removeArmed = id;
-    $('removeStyle').textContent = `Click again to remove “${style.label}”`;
+    $('removeStyle').textContent = style.custom ? `Click again to remove “${style.label}”` : `Click again to put back the original ${style.label}`;
     return;
   }
   removeArmed = null;
-  $('removeStyle').textContent = 'Remove this style';
+  if (!style.custom) {
+    const looks = updatedLooks();
+    delete looks[id];
+    try { saveLooks(looks); } catch (e) { show('styleError', e.message); return; }
+    if (originalKits[id]) window.MTTemplateKits[style.template] = originalKits[id];
+    rebuild = null; render();
+    show('styleNote', `${style.label} is back to its original look. Captions already on your timelines stay as they are.`);
+    return;
+  }
   try { saveStyles(myStyles().filter(s => s.id !== id)); } catch (e) { show('styleError', e.message); return; }
   C.removeStyle(id);
   if (window.MTTemplateKits) delete window.MTTemplateKits[id + '.mogrt'];
@@ -2215,8 +2451,9 @@ function start() {
   on('testGo', 'click', testGraphics);
   on('testCancel', 'click', () => setHidden($('testConfirm'), true));
   const changed = () => { rebuild = null; rememberLook(); render(); };
-  on('preset', 'change', () => { removeArmed = null; $('removeStyle').textContent = 'Remove this style'; changed(); });
-  on('addStyle', 'click', () => pickStyle());
+  on('preset', 'change', () => { removeArmed = null; pendingStyle = null; setHidden($('styleForm'), true); changed(); });
+  on('addStyle', 'click', () => styleFromCaption('new'));
+  on('updateStyle', 'click', () => styleFromCaption('update'));
   on('styleSave', 'click', saveStyle);
   on('styleCancel', 'click', () => { pendingStyle = null; setHidden($('styleForm'), true); });
   on('removeStyle', 'click', removeStyle);

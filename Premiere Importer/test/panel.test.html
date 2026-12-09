@@ -74,6 +74,18 @@ const MOCK = String.raw`
      2.5.4 failure). T.unlocked counts every try outside it; makeThrowsAt: that length change fails as it's made. */
   T.locked = 0; T.unlocked = 0; T.made = 0;
   const needLock = () => { if (!T.locked) { T.unlocked++; throw new Error('Requires locked access'); } };
+  /* A component with controls holding these values; createSetValueAction changes one. filterFails: Premiere won't
+     make an effect. standardComps: every graphic has Opacity and Motion, as in Premiere. */
+  function makeComp(matchName, displayName, values) {
+    const params = values.map((v, i) => {
+      let value = v;
+      return {displayName: displayName + ' ' + (i + 1), isTimeVarying: () => false, getStartValue: async () => ({value}),
+              createKeyframe: x => ({x}), createSetValueAction: kf => { needLock(); return {run() { value = kf.x; }}; }, _get: () => value};
+    });
+    return {getMatchName: async () => matchName, getDisplayName: async () => displayName,
+            getParamCount: () => params.length, getParam: i => params[i], _params: params, _name: displayName};
+  }
+  T.makeComp = makeComp;
   function makeItem(track, startTicks, clipName) {
     let name = clipName || '', endTicks = startTicks + TPF * 30;
     const own = name;   // the name it was made with, which undoAt puts back
@@ -95,12 +107,15 @@ const MOCK = String.raw`
       }})};
     const component = {getDisplayName: async () => 'Graphic Parameters', getMatchName: async () => 'AE.ADBE Capsule',
                        getParamCount: () => 1, getParam: () => param};
+    const comps = T.standardComps ? [makeComp('AE.ADBE Opacity', 'Opacity', [100]), makeComp('AE.ADBE Motion', 'Motion', [[0.5, 0.5], 100])] : [];
     return {
       track,
       getName: async () => name,
       getStartTime: async () => time(startTicks),
       getEndTime: async () => time(endTicks),
-      getComponentChain: async () => ({getComponentCount: () => 1, getComponentAtIndex: () => component}),
+      getComponentChain: async () => ({getComponentCount: () => 1 + comps.length, getComponentAtIndex: i => i ? comps[i - 1] : component,
+                                       createAppendComponentAction: c => { needLock(); return {run() { comps.push(c); }}; }}),
+      _comps: comps,
       createSetEndAction: t => { needLock(); if (T.makeThrowsAt && ++T.made === T.makeThrowsAt) throw new Error('Invalid parameter'); return {run() { endTicks = Number(t.ticks); }}; },
       createSetNameAction: n => { needLock(); return {run() { name = n; }}; },
       _undoName() { name = own; }, _rename(n) { name = n; }, _stretch(frames) { endTicks += frames * TPF; },
@@ -173,6 +188,7 @@ const MOCK = String.raw`
   }
   const project = {
     name: 'Private Project Name',
+    get path() { return T.projectPath || ''; },
     getActiveSequence: async () => {
       if (!T.sequence) return later(null);
       const s = T._seqs[T.sequence.name] || (T._seqs[T.sequence.name] = makeSequence(T.sequence));
@@ -212,6 +228,11 @@ const MOCK = String.raw`
   };
   const ppro = {
     Project: {getActiveProject: async () => later(project)},
+    VideoFilterFactory: {createComponent: async m => {
+      if (T.filterFails) throw new Error('Unknown effect');
+      T.madeEffects = (T.madeEffects || 0) + 1;
+      return makeComp(m, (T.effectNames || {})[m] || m, [0, 0, false]);
+    }},
     /* staleEditorFrom n: from insert n on, the editor that made the earlier ones hands graphics back that never
        show (the Mac, 2.5.9, White caption 53); an editor got afterwards works. */
     SequenceEditor: {getEditor: s => {
@@ -452,7 +473,7 @@ async function panel(config = {}) {
     localStorage.removeItem('mediaTools.styledCaptions.look');
     localStorage.removeItem('mediaTools.styledCaptions.lastImport');
     localStorage.removeItem('mediaTools.styledCaptions.lastTest');
-    for (const k of ['resume', 'leftovers', 'placed', 'lastAudio', 'lastHandoff', 'updateLog', 'styles']) localStorage.removeItem('mediaTools.styledCaptions.' + k);
+    for (const k of ['resume', 'leftovers', 'placed', 'lastAudio', 'lastHandoff', 'updateLog', 'styles', 'looks', 'lastStyle']) localStorage.removeItem('mediaTools.styledCaptions.' + k);
     // Graphics is the default everywhere; the CEP panel's tests below were written for its captions track, so they
     // start on it unless cepDefaults starts the panel as an editor would.
     if (config.cep && !config.cepDefaults) localStorage.setItem('mediaTools.styledCaptions.look', JSON.stringify({v: 3, output: 'captions'}));
@@ -684,52 +705,127 @@ test('A copy is a real template: stored ZIP with definition, thumbnail and proje
 
 // ---- Styles of the editor's own ------------------------------------------------------------------------
 
-const templateFile = async name => ({name, text: await (await fetch('../plugin/templates/' + encodeURIComponent(name), {cache: 'no-store'})).arrayBuffer()});
-async function addStyle(P, file, name, oneWord) {
-  await P.choose(file, 'addStyle');
+const PROJECT_PATH = 'C:/Users/someone/Projects/Sunday.prproj';
+/* The saved project (gzipped XML) with one styled caption in it, named clipName: White's template project, but
+   the text record is Gold's with the word GRACE (Coolvetica, black box) and the text moved to 0.5:0.75. */
+function savedProject(P, clipName) {
+  const M = P.w.MTMogrt, kits = P.w.MTTemplateKits;
+  const white = kits['White single-word.mogrt'], gold = kits['Gold with black box.mogrt'];
+  const proj = white.files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
+  const record = M.toBase64(M.rewriteRecord(M.fromBase64(gold.record), gold.old, 'GRACE'));
+  let xml = proj.head + record + proj.tail;
+  xml = xml.replace(/(<SubClip ObjectID="\d+"[^>]*>[\s\S]*?<Name>)Graphic(<\/Name>)/, '$1' + clipName + '$2');
+  ok(xml.includes('<Name>' + clipName + '</Name>') && xml.includes('0.125:0.35000002384185791'), 'the test project');
+  xml = xml.replace('0.125:0.35000002384185791', '0.5:0.75');
+  return M.gzipStored(M.utf8(xml));
+}
+// A styled caption on V2, selected, with a glow added and Motion's scale at 120, and the project saved.
+function styledCaption(P, name = 'Caption 0001 [mt0000abcd]') {
+  const item = P.T.makeItemAt(1, TPF * 30);
+  item._rename(name);
+  item._comps.push(P.T.makeComp('AE.ADBE Glo2', 'Glow', [25, 3, true]));
+  const motion = item._comps.find(c => c._name === 'Motion');
+  if (motion) { P.T.locked++; motion._params[1].createSetValueAction({x: 120}).run(); P.T.locked--; }
+  P.T._seq._video[1].push(item);
+  P.T._seq._select(item);
+  P.T.projectPath = PROJECT_PATH;
+  P.T.disk[PROJECT_PATH] = savedProject(P, name);
+  return item;
+}
+// The text record in a caption's template copy, as its strings.
+function copyRecord(P, name) {
+  const text = new TextDecoder().decode(P.T.copies[name]);
+  const m = text.match(/<StartKeyframeValue Encoding="base64" BinaryHash="[^"]+">([A-Za-z0-9+/=]+)/);
+  return m ? Array.from(P.w.MTMogrt.recordStrings(P.w.MTMogrt.fromBase64(m[1]))) : [];
+}
+async function styleFromSelection(P, button) {
+  for (const id of ['styleError', 'styleForm']) P.$(id).classList.add('is-hidden');
+  P.click(button);
   await until(() => !P.hidden('styleForm') || !P.hidden('styleError'), 'the style form or a reason', 4000);
-  if (name === undefined) return;
-  P.$('styleName').value = name;
-  P.$('styleOneWord').checked = !!oneWord;
-  P.click('styleSave');
-  await tick(); await tick();
 }
 
-test('Add a style: pick an exported template, name it, and captions go out in it', async () => {
-  const P = await panel({sequence: {name: 'Short 4x5'}});
-  ok(P.hidden('removeStyle'), 'nothing to remove while Gold is chosen');
-  await addStyle(P, await templateFile('White single-word.mogrt'));
-  eq(P.$('styleName').value, 'Media Tools Caption', 'named after the template to start with');
-  ok(/From “White single-word\.mogrt”: BebasNeue-Regular, 1080×1350\./.test(P.text('styleFrom')), P.text('styleFrom'));
-  P.$('styleName').value = '  Sunday   Blue ';
-  P.$('styleOneWord').checked = true;
+test('Save selected caption as a new style: its text from the saved project, its glow and Motion through Premiere, captions go out in it', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, standardComps: true, effectNames: {'AE.ADBE Glo2': 'Glow'}});
+  await P.select('preset', 'white');
+  ok(P.hidden('removeStyle'), 'nothing to remove or put back on White as it ships');
+  styledCaption(P);
+  await styleFromSelection(P, 'addStyle');
+  ok(P.hidden('styleError'), P.text('styleError'));
+  ok(/From “Caption 0001 \[mt0000abcd\]”: Coolvetica-Regular, with its size, colour and position, and Glow\./.test(P.text('styleFrom')), P.text('styleFrom'));
+  ok(P.$('styleOneWord').checked, 'one word at a time, like White');
+  P.$('styleName').value = '  Sunday   Glow ';
   P.click('styleSave');
   await tick(); await tick();
   const id = P.$('preset').value;
-  ok(/^my-[a-z0-9]+$/.test(id), 'the new style is chosen: ' + id);
-  eq(P.$('preset').selectedOptions[0].textContent, 'Sunday Blue', 'listed by its name');
-  ok(P.hidden('styleForm') && !P.hidden('removeStyle') && /Added “Sunday Blue”/.test(P.text('styleNote')), P.text('styleNote'));
-  ok(P.hidden('wordsRow') && !P.hidden('oneWord'), 'one word at a time');
+  ok(/^my-[a-z0-9]+$/.test(id) && P.$('preset').selectedOptions[0].textContent === 'Sunday Glow', 'chosen: ' + id);
+  ok(/Saved “Sunday Glow” with Glow/.test(P.text('styleNote')) && !P.hidden('removeStyle'), P.text('styleNote'));
+  P.T._seq._video[1].length = 0;   // the styled caption's track, cleared for the new ones
   await P.choose(file(SERMON));
   const said = await P.add();
   ok(/^Added \d+ captions on V2\.$/.test(said), said);
-  const words = P.T.templates.map(t => P.T.wordsOf(t.slice(t.lastIndexOf('\\') + 1)));
-  ok(words.length > 5 && words.filter(w => / /.test(w)).length <= words.length / 10, 'one word in each copy, bar same-frame joins: ' + words.slice(0, 5).join(' | '));
+  const names = P.T.copyNames();
+  const strings = copyRecord(P, names[0]);
+  ok(strings.includes('Coolvetica-Regular') && !strings.includes('BebasNeue-Regular'), 'the caption’s font: ' + strings.join(' | '));
+  ok(new TextDecoder().decode(P.T.copies[names[0]]).includes('0.5:0.75'), 'the caption’s text position');
+  const placed = P.T._seq._video[1];
+  ok(placed.length === names.length && placed.length > 5, 'all placed: ' + placed.length);
+  for (const item of placed) {
+    const glow = item._comps.find(c => c._name === 'Glow');
+    ok(glow, 'a glow on each caption');
+    eq(glow._params.map(p => p._get()), [25, 3, true], 'the glow’s settings');
+    eq(item._comps.find(c => c._name === 'Motion')._params[1]._get(), 120, 'Motion’s scale');
+    eq(item._comps.filter(c => c._name === 'Motion').length, 1, 'Motion not added twice');
+  }
   P.click('troubleToggle');
-  ok(/Settings: Sunday Blue, /.test(P.text('lastReport')), 'the report names the style');
+  ok(/ok look \(caption 1: 1 effect added \(Glow\), 4 settings set\)/.test(P.text('lastReport')), (P.text('lastReport').match(/.*look.*/g) || []).join(' // '));
 });
 
-test('Your styles stay after the panel closes, and Remove takes one away after asking', async () => {
-  const P = await panel({sequence: {name: 'Short 4x5'}});
-  await addStyle(P, await templateFile('Gold with black box.mogrt'), 'Youth night');
+test('Update White from the selected caption; it stays, and Put back the original undoes it', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, standardComps: true, effectNames: {'AE.ADBE Glo2': 'Glow'}});
+  const original = P.w.MTTemplateKits['White single-word.mogrt'].record;
+  await P.select('preset', 'white');
+  eq(P.text('updateStyle'), 'Update White single-word from selected caption', 'names the style');
+  styledCaption(P);
+  await styleFromSelection(P, 'updateStyle');
+  ok(P.hidden('styleNameRow') && P.hidden('styleOneWordRow') && /It replaces White single-word’s look/.test(P.text('styleFrom')), P.text('styleFrom'));
+  eq(P.text('styleSave'), 'Update White single-word', 'the button');
+  P.click('styleSave');
+  await tick(); await tick();
+  ok(/Updated “White single-word” with Glow/.test(P.text('styleNote')), P.text('styleNote'));
+  eq(P.$('preset').value, 'white', 'still White');
+  ok(P.w.MTTemplateKits['White single-word.mogrt'].record !== original, 'White’s template has the new look');
+  const Q = await panel({sequence: {name: 'Short 4x5'}, keepSettings: true, standardComps: true});
+  eq(Q.$('preset').value, 'white', 'White chosen');
+  ok(Q.w.MTTemplateKits['White single-word.mogrt'].record !== original, 'still updated after the panel closes');
+  ok(!Q.hidden('removeStyle') && Q.text('removeStyle') === 'Put back the original', Q.text('removeStyle'));
+  await Q.choose(ONE_CUE);
+  await Q.add();
+  ok(Q.T._seq._video[1][0]._comps.some(c => c._name === 'AE.ADBE Glo2' || c._name === 'Glow'), 'White captions get the glow');
+  Q.click('removeStyle');
+  await tick(); await tick();
+  ok(/Click again to put back the original White single-word/.test(Q.text('removeStyle')), Q.text('removeStyle'));
+  Q.click('removeStyle');
+  await tick(); await tick();
+  eq(Q.w.MTTemplateKits['White single-word.mogrt'].record, original, 'White’s own template again');
+  eq(JSON.parse(localStorage.getItem('mediaTools.styledCaptions.looks')), {}, 'nothing kept');
+  ok(/back to its original look/.test(Q.text('styleNote')) && Q.hidden('removeStyle'), Q.text('styleNote'));
+});
+
+test('A style of your own stays after the panel closes, and Remove takes it away after asking', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, standardComps: true});
+  styledCaption(P);
+  await styleFromSelection(P, 'addStyle');
+  P.$('styleName').value = 'Youth night';
+  P.click('styleSave');
+  await tick(); await tick();
   const id = P.$('preset').value;
   const Q = await panel({sequence: {name: 'Short 4x5'}, keepSettings: true});
   eq([Q.$('preset').value, Q.$('preset').selectedOptions[0].textContent], [id, 'Youth night'], 'still there and still chosen');
-  ok(!Q.hidden('wordsRow'), 'words per caption as usual');
+  ok(!Q.hidden('wordsRow'), 'words per caption as usual (Gold’s, the style it came from)');
+  eq(Q.text('removeStyle'), 'Remove this style', 'Remove offered');
   Q.click('removeStyle');
   await tick(); await tick();
   ok(/Click again to remove “Youth night”/.test(Q.text('removeStyle')), 'asks first: ' + Q.text('removeStyle'));
-  ok([...Q.$('preset').options].some(o => o.value === id), 'not removed yet');
   Q.click('removeStyle');
   await tick(); await tick();
   ok(![...Q.$('preset').options].some(o => o.value === id), 'gone from the menu');
@@ -737,18 +833,57 @@ test('Your styles stay after the panel closes, and Remove takes one away after a
   eq(JSON.parse(localStorage.getItem('mediaTools.styledCaptions.styles')), [], 'gone from storage');
 });
 
-test('A file that can’t be a style says why, a name already used is refused, and Cancel keeps nothing', async () => {
+test('Taking a style says plainly what’s missing: no caption selected, two, an unsaved project, a caption not saved yet', async () => {
   const P = await panel({sequence: {name: 'Short 4x5'}});
-  await addStyle(P, {name: 'notes.mogrt', text: new TextEncoder().encode('hello').buffer});
-  ok(!P.hidden('styleError') && /“notes\.mogrt” can’t be a style: That isn’t a Motion Graphics template file/.test(P.text('styleError')), P.text('styleError'));
+  await styleFromSelection(P, 'addStyle');
+  ok(/Select one caption on the timeline first/.test(P.text('styleError')), P.text('styleError'));
+  const item = styledCaption(P);
+  P.T._seq._select(P.T._seq._video[0][0]);
+  await styleFromSelection(P, 'updateStyle');
+  ok(/2 clips are selected/.test(P.text('styleError')), P.text('styleError'));
+  P.T._seq.getSelection = async () => ({getTrackItems: async () => [item]});
+  P.T.projectPath = '';
+  await styleFromSelection(P, 'addStyle');
+  ok(/Save the project first/.test(P.text('styleError')), P.text('styleError'));
+  P.T.projectPath = PROJECT_PATH;
+  item._rename('Caption 0002 [mt0000abcd]');
+  await styleFromSelection(P, 'addStyle');
+  ok(/isn’t in the project as last saved\. Save the project/.test(P.text('styleError')), P.text('styleError'));
+  const log = localStorage.getItem('mediaTools.styledCaptions.lastStyle');
+  ok(/Selected: a clip at frames 30-60, one of the panel’s captions/.test(log) && /Saved project: \d+ KB/.test(log)
+     && /Stopped: That caption isn’t in the project/.test(log) && !/Sunday|someone/.test(log), log);
+  P.click('troubleToggle');
+  P.click('sendLogs');
+  await until(() => P.T.clipboard, 'the logs');
+  ok(/## Last style from a caption/.test(P.T.clipboard), 'sent with the logs');
+  P.click('captionsTab');
   ok(P.hidden('styleForm'), 'no form');
-  await addStyle(P, await templateFile('White single-word.mogrt'), 'gold with BLACK box');
+  item._rename('Caption 0001 [mt0000abcd]');
+  await styleFromSelection(P, 'addStyle');
+  P.$('styleName').value = 'gold with BLACK box';
+  P.click('styleSave');
+  await tick(); await tick();
   ok(/already a style called/.test(P.text('styleError')), P.text('styleError'));
-  eq(P.$('preset').value, 'gold', 'nothing added');
   P.click('styleCancel');
   await tick(); await tick();
   ok(P.hidden('styleForm'), 'form closed');
   eq(localStorage.getItem('mediaTools.styledCaptions.styles'), null, 'nothing kept');
+});
+
+test('If Premiere won’t put a style’s effect on, the captions still go in and the end says which lack it', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, standardComps: true});
+  styledCaption(P);
+  await styleFromSelection(P, 'updateStyle');
+  P.click('styleSave');
+  await tick(); await tick();
+  eq(JSON.parse(localStorage.getItem('mediaTools.styledCaptions.looks')).gold.effects.map(e => e.name), ['Opacity', 'Motion', 'Glow'], 'kept effects');
+  P.T._seq._video[1].length = 0;
+  P.T.filterFails = true;
+  await P.choose(ONE_CUE);
+  const said = await P.add();
+  ok(/^Added 1 caption on V2\. The style’s effects couldn’t be put on caption 1; Copy details says why\./.test(said), said);
+  P.click('troubleToggle');
+  ok(/FAIL look \(caption 1: Premiere couldn’t make Glow: Unknown effect\)/.test(P.text('lastReport')), (P.text('lastReport').match(/.*look.*/g) || []).join(' // '));
 });
 
 test('Reading a template exported from Premiere gives the same kit build.py makes from it', async () => {
@@ -1786,7 +1921,7 @@ test('Keyboard order follows the page: file, style, placement, Add, Troubleshoot
   await P.choose(file(SERMON));
   const order = Array.from(P.d.querySelectorAll('button, select, input'))
     .filter(el => !/\bis-hidden\b/.test(el.className) && el.offsetParent !== null).map(el => el.id);
-  eq(order, ['captionsTab', 'troubleToggle', 'fromAudio', 'change', 'preset', 'addStyle', 'output', 'placement', 'maxWords', 'import'], 'tab order');
+  eq(order, ['captionsTab', 'troubleToggle', 'fromAudio', 'change', 'preset', 'addStyle', 'updateStyle', 'output', 'placement', 'maxWords', 'import'], 'tab order');
 });
 
 // ---- Updates ---------------------------------------------------------------------------------------

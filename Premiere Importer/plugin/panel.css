@@ -104,7 +104,7 @@ pre.log:empty { display: none; }
 #sendLogs { margin-top: 4px; height: 32px; }
 #testInsert { margin: 8px 0; }
 .confirm { margin-bottom: 8px; }
-.style-tools { display: flex; justify-content: space-between; margin-top: 4px; }
+.style-tools { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; }
 #styleForm { margin-top: 6px; }
 #styleForm .row { display: flex; align-items: center; justify-content: space-between; padding: 6px 0; }
 #styleName { flex: 1; margin-left: 8px; min-width: 0; }

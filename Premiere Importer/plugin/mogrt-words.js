@@ -443,6 +443,149 @@
     return {kit, info: {name: String(def.capsuleName || '').trim(), font, width: Number(size.x) || 0, height: Number(size.y) || 0}};
   }
 
+  // ---- A caption's look, from the project as saved (Save as a style, Update this style) --------------------
+
+  /* Scripts can't read the text inside a Premiere graphic on the timeline (its font, size, colour, and where it
+     sits in the frame), but the saved project holds all of it: the clip's Text component (AE.ADBE Text), whose
+     first parameter is the text record and the rest its transform. The project is XML of numbered objects:
+     VideoClipTrackItem → (ComponentOwner) VideoComponentChain → Component → its Params; SubClip → Name. */
+  const entities = t => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+
+  function objectsOf(xml) {
+    const byId = new Map();
+    const re = /<(\w+) ObjectID="(\d+)"[^>]*>/g;
+    let m;
+    while ((m = re.exec(xml))) {
+      const close = xml.indexOf(`</${m[1]}>`, re.lastIndex);
+      if (close < 0) continue;
+      byId.set(m[2], {tag: m[1], start: m.index, open: re.lastIndex, close, end: close + m[1].length + 3});
+    }
+    return byId;
+  }
+  const inner = (xml, o) => xml.slice(o.open, o.close);
+  const refIn = (text, tag) => { const m = text.match(new RegExp(`<${tag}[^>]*ObjectRef="(\\d+)"`)); return m ? m[1] : null; };
+
+  // The text component's parameters of one object chain: [{index, id}] in order, or null.
+  function textParams(xml, byId, chainId) {
+    const chain = byId.get(chainId);
+    if (!chain) return null;
+    for (const m of inner(xml, chain).matchAll(/<Component Index="\d+" ObjectRef="(\d+)"/g)) {
+      const comp = byId.get(m[1]);
+      if (!comp || !/<MatchName>AE\.ADBE Text<\/MatchName>/.test(inner(xml, comp))) continue;
+      return Array.from(inner(xml, comp).matchAll(/<Param Index="(\d+)" ObjectRef="(\d+)"/g), p => ({index: Number(p[1]), id: p[2]}));
+    }
+    return null;
+  }
+
+  /* The clip in a saved project with this name (and, if several have it, these start and end ticks): its text
+     parameters as {index: {tag, body}} and its text record. Throws a message for the editor. */
+  // Every clip on a timeline: its name, start and end ticks, and its chain of components.
+  function clipItems(xml, byId) {
+    const out = [];
+    for (const [id, o] of byId) {
+      if (o.tag !== 'VideoClipTrackItem') continue;
+      const body = inner(xml, o);
+      const sub = byId.get(refIn(body, 'SubClip'));
+      const name = sub && (inner(xml, sub).match(/<Name>([\s\S]*?)<\/Name>/) || [])[1];
+      const tick = tag => { const m = body.match(new RegExp(`<TrackItem[^>]*>[\\s\\S]*?<${tag}>(-?\\d+)</${tag}>`)); return m ? m[1] : '0'; };
+      out.push({id, name: name === undefined ? null : entities(name), start: tick('Start'), end: tick('End'), chain: refIn(body, 'Components')});
+    }
+    return out;
+  }
+
+  function clipTextLook(xml, want) {
+    const byId = objectsOf(xml);
+    let clips = clipItems(xml, byId).filter(c => c.name === want.name);
+    if (clips.length > 1 && want.startTicks !== undefined)
+      clips = clips.filter(c => c.start === String(want.startTicks) && c.end === String(want.endTicks));
+    if (!clips.length) throw new Error('That caption isn’t in the project as last saved. Save the project (⌘S), then try again.');
+    if (clips.length > 1) throw new Error('More than one clip in the saved project has that name and place; rename the one you mean, save, and try again.');
+    const params = textParams(xml, byId, clips[0].chain);
+    if (!params) throw new Error('That clip has no Premiere text in it. Select a caption (a text graphic), then try again.');
+    const out = {};
+    let record = null;
+    for (const p of params) {
+      const o = byId.get(p.id);
+      if (!o) continue;
+      out[p.index] = {tag: o.tag, body: inner(xml, o)};
+      const v = inner(xml, o).match(/<StartKeyframeValue[^>]*>([A-Za-z0-9+/=\s]{40,})<\/StartKeyframeValue>/);
+      if (v && record === null) {
+        const raw = fromBase64(v[1]);
+        if (raw.length > 16 && u32(raw, 8) === MAGIC) record = {index: p.index, b64: v[1].replace(/\s/g, ''), raw};
+      }
+    }
+    if (!record) throw new Error('The saved project doesn’t hold that caption’s text record; save the project (⌘S), then try again.');
+    return {params: out, record};
+  }
+
+  /* The caption's words in a text record: a referenced string that isn't a font name (BebasNeue-Regular) or
+     another of the style's own strings; of several, the one that comes last (the panel adds a caption's words at
+     the end of its record). */
+  function recordWords(raw, base) {
+    const own = base ? new Set(Array.from(recordStrings(fromBase64(base.record))).filter(t => t !== base.old)) : new Set();
+    let best = null;
+    for (let p = 12; p + 4 <= raw.length; p += 4) {
+      const t = p + u32(raw, p);
+      if (t < 12 || t + 4 > raw.length) continue;
+      const len = u32(raw, t);
+      if (!(len > 0 && len < 10000 && t + 4 + len < raw.length && raw[t + 4 + len] === 0)) continue;
+      const text = utf8Text(raw.subarray(t + 4, t + 4 + len));
+      if (/[\u0000-\u0008�]/.test(text) || text === 'AnimationType' || own.has(text) || /^[A-Za-z0-9]+(-[A-Za-z0-9]+)+$/.test(text)) continue;
+      if (!best || t > best.at) best = {at: t, text};
+    }
+    return best && best.text;
+  }
+
+  // The font name in a text record, for showing: a referenced string like BebasNeue-Regular.
+  function recordFont(raw, words) {
+    for (let p = 12; p + 4 <= raw.length; p += 4) {
+      const t = p + u32(raw, p);
+      if (t < 12 || t + 4 > raw.length) continue;
+      const len = u32(raw, t);
+      if (!(len > 2 && len < 100 && t + 4 + len < raw.length && raw[t + 4 + len] === 0)) continue;
+      const text = utf8Text(raw.subarray(t + 4, t + 4 + len));
+      if (text !== words && text !== 'AnimationType' && /^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$/.test(text)) return text;
+    }
+    return '';
+  }
+
+  /* A style's template with a caption's look: its text record (words, font, size, colour, box) and every other
+     text parameter (position, scale, rotation, ...) taken from the caption, when the two line up (same parameter
+     numbers, same kinds). Returns {kit, font, copied}. */
+  function restyleKit(kit, look) {
+    const MARK = '\u0000MT-RECORD\u0000';
+    const project = kit.files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
+    const xml = project.head + MARK + project.tail;
+    const byId = objectsOf(xml);
+    const clip = clipItems(xml, byId).find(c => textParams(xml, byId, c.chain));
+    const params = clip && textParams(xml, byId, clip.chain);
+    if (!params) throw new Error('The style’s template has no text component to restyle.');
+    const words = recordWords(look.record.raw, kit);
+    if (!words) throw new Error('The caption’s words couldn’t be told apart in its text.');
+    try { rewriteRecord(look.record.raw, words, 'check'); }
+    catch (e) { throw new Error(`The caption’s words can’t be swapped for others the usual way (${e.message})`); }
+    const edits = [];
+    let copied = 0;
+    for (const p of params) {
+      if (p.index === look.record.index) continue;
+      const o = byId.get(p.id), theirs = look.params[p.index];
+      if (!o || !theirs) continue;
+      if (theirs.tag !== o.tag) throw new Error('The caption’s text isn’t the same kind as the style’s; it can’t be copied across.');
+      if (inner(xml, o) === theirs.body) continue;
+      edits.push({from: o.open, to: o.close, body: theirs.body});
+      copied++;
+    }
+    let out = xml;
+    for (const e of edits.sort((a, b) => b.from - a.from)) out = out.slice(0, e.from) + e.body + out.slice(e.to);
+    const at = out.indexOf(MARK);
+    const restyled = JSON.parse(JSON.stringify(kit));
+    const target = restyled.files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
+    target.head = out.slice(0, at);
+    target.tail = out.slice(at + MARK.length);
+    Object.assign(restyled, {old: words, record: look.record.b64});
+    return {kit: restyled, font: recordFont(look.record.raw, words), copied, words};
+  }
+
   return {fromBase64, toBase64, utf8, crc32, gzipStored, zipStored, rewriteRecord, mogrtWithWords, identities, MAGIC,
-          inflateRaw, gunzip, readZip, recordStrings, kitFromMogrt};
+          inflateRaw, gunzip, readZip, recordStrings, kitFromMogrt, clipTextLook, restyleKit, recordWords, utf8Text};
 }));

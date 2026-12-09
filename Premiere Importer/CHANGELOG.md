@@ -5,6 +5,29 @@ of the repository, under the Media Tools release they came with. A panel release
 number, so the Media Downloader app doesn't offer an update for it. Update the panel from its own **Update to …**
 button, or install the `.ccx` from `release/`.
 
+## 2.7.0: Styles from a caption on the timeline
+
+**Import Styled Captions 2.7.0** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.7.0%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.7.0.ccx))
+
+The editor said 2.6.0's Add a style (exporting a template file) wasn't the way they wanted. They want to style a
+caption in Premiere and save that as a style, or update a style with it: White plus the glow they added to its
+captions.
+
+- **Save selected caption as a new style** and **Update [style] from selected caption**, in the Style card.
+  Style one caption, save the project (⌘S), select the caption, click. The panel says what it read (font, added
+  effects); a new style gets a name; Save or Update keeps it.
+- The text's look (font, size, colour, box, position) is read from the saved project. Premiere doesn't let
+  plugins read it on the timeline. It goes into a copy of the style's template.
+- Effects added to the caption (a glow) and its Motion and Opacity are read through Premiere. Add puts them on
+  each caption it places, and changes only the settings that differ. If Premiere won't, the caption stays and
+  the end message names the captions that lack them.
+- Updating Gold or White keeps its original: **Put back the original** undoes it. Your own styles have Remove.
+- Troubleshooting › Send to GitHub includes "Last style from a caption": what was read, or why it stopped.
+- Picking an exported template file (2.6.0) is gone.
+- Tests: panel 99/99 (a new style with a glow, updating White and putting it back, the messages for nothing
+  selected, two selected, an unsaved project and a caption not saved yet, and an effect Premiere won't make),
+  core 49/49. Not yet run in Premiere: whether Premiere 27 adds effects from a plugin is the main open question.
+
 ## 2.6.1: Send to GitHub works with long reports
 
 **Import Styled Captions 2.6.1** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.6.1%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.6.1.ccx))

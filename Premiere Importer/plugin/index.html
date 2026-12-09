@@ -48,14 +48,15 @@
       <h2><label for="preset">Style</label></h2>
       <select id="preset" class="wide"></select>
       <div class="style-tools">
-        <button id="addStyle" class="quiet" title="Design a text graphic in Premiere, then Graphics › Export As Motion Graphics Template, and pick that file here">Add a style…</button>
+        <button id="addStyle" class="quiet" title="Style one caption in Premiere (font, size, colour, position, effects), save the project, select the caption, then click here">Save selected caption as a new style</button>
+        <button id="updateStyle" class="quiet" title="Style one caption in Premiere, save the project, select the caption, then click here to give this style its look">Update this style from selected caption</button>
         <button id="removeStyle" class="quiet is-hidden">Remove this style</button>
       </div>
       <div id="styleForm" class="confirm is-hidden">
         <p id="styleFrom" class="hint"></p>
-        <div class="row"><label for="styleName">Name</label><input id="styleName" type="text" maxlength="40"></div>
-        <label class="row check"><input type="checkbox" id="styleOneWord"> One word at a time</label>
-        <button id="styleSave" class="primary">Add this style</button>
+        <div class="row" id="styleNameRow"><label for="styleName">Name</label><input id="styleName" type="text" maxlength="40"></div>
+        <label class="row check" id="styleOneWordRow"><input type="checkbox" id="styleOneWord"> One word at a time</label>
+        <button id="styleSave" class="primary">Save this style</button>
         <button id="styleCancel" class="quiet">Cancel</button>
       </div>
       <p id="styleNote" class="hint is-hidden" role="status"></p>
