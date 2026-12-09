@@ -5,6 +5,21 @@ of the repository, under the Media Tools release they came with. A panel release
 number, so the Media Downloader app doesn't offer an update for it. Update the panel from its own **Update to …**
 button, or install the `.ccx` from `release/`.
 
+## 2.7.1: Update White works in Premiere
+
+**Import Styled Captions 2.7.1** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.7.1%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.7.1.ccx))
+
+On the Mac (2.7.0), Update White single-word from selected caption read the caption and its 10 effects (Drop
+Shadows and a Tint, the glow). It read the saved project (2.4 MB) and the caption's 468-byte text record. Then
+it stopped with "Invalid code point 2097134". Premiere's plugins have no TextDecoder, and the panel's own
+fallback turned any bytes into a character. Bytes in the record that aren't text made one past the last valid
+character (F7 BF BF AE).
+
+- The panel decodes UTF-8 itself, properly. Bytes that aren't text become U+FFFD, or are skipped when the
+  record's strings are read.
+- Tests: panel 100/100 (with TextDecoder taken away, as in Premiere; this failed with the Mac's exact error
+  before the fix), core 49/49. Not yet run in Premiere.
+
 ## 2.7.0: Styles from a caption on the timeline
 
 **Import Styled Captions 2.7.0** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.7.0%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.7.0.ccx))

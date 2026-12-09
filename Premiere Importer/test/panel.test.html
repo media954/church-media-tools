@@ -66,6 +66,8 @@ const MOCK = String.raw`
   }
   Object.defineProperty(navigator, 'clipboard', {configurable: true,
     value: T.noClipboard ? {} : {writeText: async t => { T.clipboard = t; }}});
+  // noTextDecoder: like Premiere's plugins, which have none (the Mac, 2.7.0: "Invalid code point 2097134")
+  if (T.noTextDecoder) window.TextDecoder = undefined;
   if (T.noRequire) return;
   const later = v => new Promise(r => setTimeout(() => r(v), 1));
   const TPF = ${TPF};
@@ -809,6 +811,25 @@ test('Update White from the selected caption; it stays, and Put back the origina
   eq(Q.w.MTTemplateKits['White single-word.mogrt'].record, original, 'White’s own template again');
   eq(JSON.parse(localStorage.getItem('mediaTools.styledCaptions.looks')), {}, 'nothing kept');
   ok(/back to its original look/.test(Q.text('styleNote')) && Q.hidden('removeStyle'), Q.text('styleNote'));
+});
+
+test('Without a TextDecoder, as in Premiere, bytes that aren’t text don’t stop Update White', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, standardComps: true, noTextDecoder: true});
+  eq(P.w.TextDecoder, undefined, 'no TextDecoder in the panel');
+  const M = P.w.MTMogrt;
+  // F7 BF BF AE: decoded loosely, the code point 2097134 that stopped 2.7.0 on the Mac
+  eq(M.utf8Text(new Uint8Array([0x41, 0xf7, 0xbf, 0xbf, 0xae, 0x42])), 'A\ufffd\ufffd\ufffd\ufffdB', 'not text becomes U+FFFD');
+  eq(M.utf8Text(new TextEncoder().encode('Grace “and” peace — 😀')), 'Grace “and” peace — 😀', 'real text kept');
+  const record = M.fromBase64(P.w.MTTemplateKits['White single-word.mogrt'].record);
+  ok(M.recordStrings(record).has('BebasNeue-Regular'), 'the record’s strings read without TextDecoder');
+  await P.select('preset', 'white');
+  styledCaption(P);
+  await styleFromSelection(P, 'updateStyle');
+  ok(P.hidden('styleError'), P.text('styleError'));
+  ok(/From “Caption 0001 \[mt0000abcd\]”: Coolvetica-Regular/.test(P.text('styleFrom')), P.text('styleFrom'));
+  P.click('styleSave');
+  await tick(); await tick();
+  ok(/Updated “White single-word”/.test(P.text('styleNote')), P.text('styleNote'));
 });
 
 test('A style of your own stays after the panel closes, and Remove takes it away after asking', async () => {

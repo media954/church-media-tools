@@ -358,19 +358,39 @@
     return files;
   }
 
-  function utf8Text(bytes) {
-    if (typeof TextDecoder === 'function') return new TextDecoder('utf-8').decode(bytes);
+  /* UTF-8 bytes as text. Premiere's plugins have no TextDecoder, so this is done by hand. Bytes that aren't
+     UTF-8 become U+FFFD, or, with strict, make it return null. 2.7.0 turned any byte sequence into a code point,
+     and on the Mac a text record's bytes made one past U+10FFFF, which stopped Update White with "Invalid code
+     point 2097134". */
+  function utf8Decode(bytes, strict) {
+    const units = [];
     let out = '';
+    const flush = () => { out += String.fromCharCode.apply(null, units); units.length = 0; };
     for (let i = 0; i < bytes.length;) {
       const c = bytes[i++];
-      let cp = c;
-      if (c >= 0xf0) cp = (c & 7) << 18 | (bytes[i++] & 63) << 12 | (bytes[i++] & 63) << 6 | bytes[i++] & 63;
-      else if (c >= 0xe0) cp = (c & 15) << 12 | (bytes[i++] & 63) << 6 | bytes[i++] & 63;
-      else if (c >= 0xc0) cp = (c & 31) << 6 | bytes[i++] & 63;
-      out += String.fromCodePoint(cp);
+      let cp = -1, need = 0, min = 0;
+      if (c < 0x80) cp = c;
+      else if (c >= 0xc2 && c < 0xe0) { cp = c & 31; need = 1; min = 0x80; }
+      else if (c >= 0xe0 && c < 0xf0) { cp = c & 15; need = 2; min = 0x800; }
+      else if (c >= 0xf0 && c < 0xf5) { cp = c & 7; need = 3; min = 0x10000; }
+      for (let k = 0; k < need && cp >= 0; k++) {
+        const b = bytes[i];
+        if (b === undefined || (b & 0xc0) !== 0x80) cp = -1;
+        else { cp = cp << 6 | b & 63; i++; }
+      }
+      if (cp < 0 || (need && cp < min) || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+        if (strict) return null;
+        cp = 0xfffd;
+      }
+      if (cp > 0xffff) { cp -= 0x10000; units.push(0xd800 + (cp >> 10), 0xdc00 + (cp & 1023)); }
+      else units.push(cp);
+      if (units.length > 8000) flush();
     }
+    flush();
     return out;
   }
+  const utf8Text = bytes => utf8Decode(bytes, false);
+  const utf8Strict = bytes => utf8Decode(bytes, true);
 
   // Every UTF-8 string a 4-byte offset in a text record points at (as build.py's record_strings).
   function recordStrings(raw) {
@@ -380,8 +400,8 @@
       if (t < 12 || t + 4 > raw.length) continue;
       const len = u32(raw, t);
       if (len > 0 && len < 10000 && t + 4 + len < raw.length && raw[t + 4 + len] === 0) {
-        try { found.add(new TextDecoder('utf-8', {fatal: true}).decode(raw.subarray(t + 4, t + 4 + len))); }
-        catch (e) { /* not text */ }
+        const text = utf8Strict(raw.subarray(t + 4, t + 4 + len));
+        if (text !== null) found.add(text);
       }
     }
     return found;
@@ -529,8 +549,8 @@
       if (t < 12 || t + 4 > raw.length) continue;
       const len = u32(raw, t);
       if (!(len > 0 && len < 10000 && t + 4 + len < raw.length && raw[t + 4 + len] === 0)) continue;
-      const text = utf8Text(raw.subarray(t + 4, t + 4 + len));
-      if (/[\u0000-\u0008�]/.test(text) || text === 'AnimationType' || own.has(text) || /^[A-Za-z0-9]+(-[A-Za-z0-9]+)+$/.test(text)) continue;
+      const text = utf8Strict(raw.subarray(t + 4, t + 4 + len));
+      if (text === null || /[\u0000-\u0008�]/.test(text) || text === 'AnimationType' || own.has(text) || /^[A-Za-z0-9]+(-[A-Za-z0-9]+)+$/.test(text)) continue;
       if (!best || t > best.at) best = {at: t, text};
     }
     return best && best.text;
@@ -543,8 +563,8 @@
       if (t < 12 || t + 4 > raw.length) continue;
       const len = u32(raw, t);
       if (!(len > 2 && len < 100 && t + 4 + len < raw.length && raw[t + 4 + len] === 0)) continue;
-      const text = utf8Text(raw.subarray(t + 4, t + 4 + len));
-      if (text !== words && text !== 'AnimationType' && /^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$/.test(text)) return text;
+      const text = utf8Strict(raw.subarray(t + 4, t + 4 + len));
+      if (text !== null && text !== words && text !== 'AnimationType' && /^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$/.test(text)) return text;
     }
     return '';
   }
