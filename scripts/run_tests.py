@@ -101,6 +101,8 @@ def run_downloader():
 
 
 def main(argv):
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8')   # test names use curly quotes
     wanted = argv or ['panel', 'core']
     if wanted == ['all']:
         wanted = ['panel', 'core', 'downloader']

@@ -29,6 +29,7 @@ const REPORT_KEY = 'mediaTools.styledCaptions.lastImport';
 const TEST_KEY = 'mediaTools.styledCaptions.lastTest';
 const RESUME_KEY = 'mediaTools.styledCaptions.resume';         // the import that can carry on, across closing the panel
 const LEFTOVER_KEY = 'mediaTools.styledCaptions.leftovers';    // graphics a failed try couldn't take out: {id, track, frame, name}
+const PLACED_KEY = 'mediaTools.styledCaptions.placed';         // every checked caption: {id: {track, cues: {index: [start, end ticks, Premiere's name]}}}
 const AUDIO_KEY = 'mediaTools.styledCaptions.lastAudio';       // the last Transcribe timeline audio report
 const HANDOFF_KEY = 'mediaTools.styledCaptions.lastHandoff';   // the last audio sent: {id, guid, frame, from, when}
 const REPORT_LIMIT = 8000;
@@ -965,6 +966,71 @@ async function clearLeftovers(info, trackIndex, starts, id) {
   return removed;
 }
 
+/* The placed-caption ledger: for each import, the track and, for every caption the panel checked, its exact
+   start and end ticks and the name Premiere gave the graphic before the panel renamed it. It's how a caption is
+   still known after Premiere has undone its name (the Mac's White run: an error on caption 9 left caption 5 at
+   its place and length but with Premiere's own name again). Kept for the last 10 imports. */
+function placedLedger() {
+  const all = stored(PLACED_KEY, {});
+  return all && typeof all === 'object' && !Array.isArray(all) ? all : {};
+}
+
+function notePlaced(id, trackIndex, index, clip, given) {
+  if (!id) return;
+  const all = placedLedger();
+  const entry = all[id] && all[id].track === trackIndex ? all[id] : {track: trackIndex, cues: {}};
+  entry.cues[index] = [String(clip.startTicks), String(clip.endTicks), given];
+  entry.when = Date.now();
+  delete all[id];
+  all[id] = entry;
+  const ids = Object.keys(all);
+  for (const old of ids.slice(0, Math.max(0, ids.length - 10))) delete all[old];
+  store(PLACED_KEY, all);
+}
+
+/* Every caption of this import the panel checked, as it is on the timeline now: 'ok' (its name is there),
+   'renamed' (the one clip at exactly its ticks, named something else), or 'missing'. */
+async function checkPlaced(info, id, trackIndex) {
+  const entry = placedLedger()[id];
+  if (!entry || entry.track !== trackIndex) return [];
+  const clips = (await clipsOn(info, trackIndex)) || [];
+  return Object.keys(entry.cues).map(Number).sort((a, b) => a - b).map(index => {
+    const [startTicks, endTicks, given] = entry.cues[index];
+    const name = C.itemName(id, index);
+    if (clips.some(c => c.name === name)) return {index, state: 'ok'};
+    const there = clips.filter(c => String(c.startTicks) === startTicks && String(c.endTicks) === endTicks);
+    if (there.length === 1) return {index, state: 'renamed', clip: there[0], given};
+    return {index, state: there.length > 1 ? 'crowded' : 'missing'};
+  });
+}
+
+function placedText(checks, info) {
+  const bad = checks.filter(c => c.state !== 'ok');
+  if (!bad.length) return checks.length ? `all ${checks.length} captions checked before it are still as they were` : '';
+  return bad.slice(0, 8).map(c => `caption ${c.index + 1} ${c.state === 'renamed'
+    ? `lost its name (still at frames ${c.clip.start}–${c.clip.end}; name now ${c.clip.name === c.given ? 'Premiere’s own again' : nameKind(c.clip.name, '', '')})`
+    : c.state === 'crowded' ? 'has more than one clip at its place' : 'isn’t on the track any more'}`).join('; ')
+    + (bad.length > 8 ? `; and ${bad.length - 8} more` : '');
+}
+
+/* Before carrying on with an import: a caption that lost its name is given it back, but only when it is
+   certainly that caption's graphic: the one clip at exactly the ticks the panel checked it at, carrying the name
+   Premiere gave it when it was made. Nothing is ever removed here. Returns the captions put back. */
+async function repairNames(info, id, trackIndex) {
+  if (info.cep) return [];
+  const fixed = [];
+  for (const c of await checkPlaced(info, id, trackIndex)) {
+    if (c.state !== 'renamed' || c.clip.name !== c.given) continue;
+    let done = false;
+    info.project.lockedAccess(() => {
+      done = info.project.executeTransaction(action => { action.addAction(c.clip.item.createSetNameAction(C.itemName(id, c.index))); }, 'Caption name');
+    });
+    if (!(await Promise.resolve(done))) throw new Error(`Premiere didn’t take caption ${c.index + 1}’s name back.`);
+    fixed.push(c.index + 1);
+  }
+  return fixed;
+}
+
 // The UXP plugin can't make a video track (its API has no way to); it needs an empty one above the clips.
 function needsTrack() {
   return problem('Every video track above your clips is in use, and this plugin can’t add tracks.', 'track');
@@ -1071,6 +1137,7 @@ async function insertCaption(run, index, frames, name) {
   }
   if (ctx.first) noteStep(attempt, 'track', true, `${where} gained the graphic (${clipFacts(placed.clip, info, frames, name, template)}); other tracks ${others || 'not checked'}`);
   let clip = placed.clip;
+  const given = placed.clip.name;   // Premiere's own name for it, kept so the caption is still known if its name is undone
 
   /* One change per transaction, so a refusal says which. Premiere 27 sometimes refuses a graphic it hasn't
      finished making ("A nullptr was dereferenced"): then the graphic is found afresh on the timeline, the change
@@ -1085,15 +1152,19 @@ async function insertCaption(run, index, frames, name) {
         clip = again.clip;
         if (isDone(clip)) { noteStep(attempt, what, true, `caption ${index + 1}: it had gone through on try ${tryNo - 1} after all`); return; }
       }
+      // Making the change and Premiere running it fail for different reasons, so the report says which.
+      let change;
+      try { change = makeAction(clip.item); }
+      catch (e) { last = new Error(`${C.errorInfo(e).message} (while making the ${what} change)`); continue; }
       try {
         let done = false;
         info.project.lockedAccess(() => {
-          done = info.project.executeTransaction(action => { action.addAction(makeAction(clip.item)); }, label);
+          done = info.project.executeTransaction(action => { action.addAction(change); }, label);
         });
         if (!(await Promise.resolve(done))) throw new Error(`Premiere didn’t accept the caption’s ${what}.`);
         if (tryNo > 1) noteStep(attempt, what, true, `caption ${index + 1} on try ${tryNo}: ${C.errorInfo(last).message}`);
         return;
-      } catch (e) { last = e; }
+      } catch (e) { last = e.message && /^Premiere didn’t accept/.test(e.message) ? e : new Error(`${C.errorInfo(e).message} (while Premiere ran the ${what} change)`); }
     }
     throw last;
   };
@@ -1112,6 +1183,7 @@ async function insertCaption(run, index, frames, name) {
       if (again.clip.end !== frames.end) throw new Error(`Asked for frames ${frames.start}–${frames.end}, got ${again.clip.start}–${again.clip.end}.`);
       if (again.clip.name !== name) throw new Error('The caption’s name didn’t stick.');
       clip = again.clip;
+      notePlaced(run.fileId, track.index, index, clip, given);
       if (ctx.first) noteStep(attempt, 'readback', true, 'times and name checked; the words are in the caption’s template copy, not read back from Premiere');
     }, ctx);
     return {item: clip.item, found};
@@ -1126,6 +1198,13 @@ async function insertCaption(run, index, frames, name) {
       err.cleanup = `nothing was removed: more than one graphic at frame ${frames.start} on ${where} could be this caption’s`;
       err.leftover = {frame: frames.start};
     } else err.cleanup = `no graphic of this caption is on ${where} any more, so nothing was removed`;
+    // What the error did to the captions already placed: each is checked against the ticks it was checked at.
+    try {
+      const checks = await checkPlaced(info, run.fileId, track.index);
+      const said = placedText(checks, info);
+      if (said) err.cleanup += `. After it, ${said}`;
+      if (checks.some(c => c.state !== 'ok')) err.changed = true;
+    } catch (x) { err.cleanup += `. The captions before it couldn’t be checked: ${C.errorInfo(x).message}`; }
     throw err;
   }
 }
@@ -1141,6 +1220,8 @@ function failureText(attempt, e) {
   text += e.leftover ? STAGES.cleanup
     : e.code === 'colour-missing' ? 'Set Text colour to Style default to add the captions in the style’s own colour.'
     : STAGES[e.stage] || '';
+  if (e.changed) text += ' Premiere’s error also changed captions added before it (Copy details says which). Click Add '
+    + 'again: a caption that only lost its name gets it back, and anything else is named before anything is added.';
   return text.trim();
 }
 
@@ -1246,6 +1327,11 @@ async function addCaptions() {
     }
     const tracks = await step(attempt, 'track', () => scanTracks(info));
     attempt.tracks = describeTracks(tracks);
+    const known = placedLedger()[id];
+    if (!info.cep && known) {
+      const fixed = await step(attempt, 'track', () => repairNames(info, id, known.track));
+      if (fixed.length) noteStep(attempt, 'track', true, `gave ${fixed.length === 1 ? `caption ${fixed[0]} its name` : `captions ${fixed.join(', ')} their names`} back on V${known.track + 1}; Premiere had undone ${fixed.length === 1 ? 'it' : 'them'}`);
+    }
     const earlier = await earlierImport(info, id);
     let track;
     if (earlier.track !== null) {

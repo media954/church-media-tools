@@ -72,6 +72,7 @@ const MOCK = String.raw`
   const time = ticks => ({ticks: String(ticks), ticksNumber: ticks});
   function makeItem(track, startTicks, clipName) {
     let name = clipName || '', endTicks = startTicks + TPF * 30;
+    const own = name;   // the name it was made with, which undoAt puts back
     const text = {_t: 'Template text', _p: null, setText(s) { this._p = s; }, getText() { return this._t; },
                   isUniformStyling: () => true, getFontName: () => 'Coolvetica-Regular', getFontSize: () => 65};
     let legacy = '{"mTextParam":{"mStyleSheet":{"mFontName":"Coolvetica"},"textEditValue":"Template text"},"other":"$1"}';
@@ -98,6 +99,7 @@ const MOCK = String.raw`
       getComponentChain: async () => ({getComponentCount: () => 1, getComponentAtIndex: () => component}),
       createSetEndAction: t => ({run() { endTicks = Number(t.ticks); }}),
       createSetNameAction: n => ({run() { name = n; }}),
+      _undoName() { name = own; }, _rename(n) { name = n; },
     };
   }
   function makeSequence(spec) {
@@ -173,6 +175,14 @@ const MOCK = String.raw`
       if (name === 'Caption length') {
         const n = ++T.captionTransactions;
         if (n === T.nullAt) throw new Error('A nullptr was dereferenced.');
+        /* undoAt {at, rename}: the Mac's White run (2.5.3). That length change throws, and Premiere has undone more
+           than it: the new graphic is gone from V2 and an earlier caption (the rename-th) has its own name again. */
+        if (T.undoAt && n === T.undoAt.at) {
+          const list = T._seq._video[1];
+          list.pop();
+          list[T.undoAt.rename - 1]._undoName();
+          throw new Error('A nullptr was dereferenced.');
+        }
         if (T.failTransactionAt && n >= T.failTransactionAt && n < T.failTransactionAt + 4) return false;   // every try of that caption
       }
       if (name === 'Caption name') {
@@ -412,7 +422,7 @@ async function panel(config = {}) {
     localStorage.removeItem('mediaTools.styledCaptions.look');
     localStorage.removeItem('mediaTools.styledCaptions.lastImport');
     localStorage.removeItem('mediaTools.styledCaptions.lastTest');
-    for (const k of ['resume', 'leftovers', 'lastAudio', 'lastHandoff']) localStorage.removeItem('mediaTools.styledCaptions.' + k);
+    for (const k of ['resume', 'leftovers', 'placed', 'lastAudio', 'lastHandoff']) localStorage.removeItem('mediaTools.styledCaptions.' + k);
     // Graphics is the default everywhere; the CEP panel's tests below were written for its captions track, so they
     // start on it unless cepDefaults starts the panel as an editor would.
     if (config.cep && !config.cepDefaults) localStorage.setItem('mediaTools.styledCaptions.look', JSON.stringify({v: 3, output: 'captions'}));
@@ -851,7 +861,7 @@ test('Premiere’s nullptr on a graphic it hasn’t finished making: tried again
   eq(await P.add(), `Added ${n} captions on V2.`, 'all of them');
   eq(P.T._seq._video[1].length, n, 'none missing');
   P.click('troubleToggle');
-  ok(/ok length \(caption 9 on try 2: A nullptr was dereferenced\.\)/.test(P.text('lastReport')), P.text('lastReport'));
+  ok(/ok length \(caption 9 on try 2: A nullptr was dereferenced\. \(while Premiere ran the length change\)\)/.test(P.text('lastReport')), P.text('lastReport'));
 });
 
 test('The White style’s copy keeps the table just before its words; only the size and one pointer change', async () => {
@@ -1335,6 +1345,46 @@ test('A clip the panel didn’t make, where a caption still goes, is never remov
   ok(/^Stopped at track: V2 has a clip at [\d:;]+ that isn’t one of these captions/.test(said), said);
   eq(P.T.removed, removed, 'nothing removed');
   eq(track.length, 3, 'its clip is still there');
+});
+
+test('White: Premiere’s error on caption 9 undoes caption 5’s name; it is reported, put back, and Add finishes with every caption once', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, insertName: 'Graphic', undoAt: {at: 9, rename: 5}});
+  await P.select('preset', 'white');
+  await P.choose(file(SERMON));
+  const said = await P.add();
+  ok(/^Stopped at length on caption 9 of \d+: A nullptr was dereferenced\. \(while Premiere ran the length change\)/.test(said), said);
+  ok(/Premiere’s error also changed captions added before it/.test(said), said);
+  const track = P.T._seq._video[1];
+  eq(track.length, 8, 'eight graphics left, one of them nameless');
+  P.click('troubleToggle');
+  const r = P.text('lastReport');
+  ok(/caption 5 lost its name \(still at frames \d+–\d+; name now Premiere’s own again\)/.test(r), r);
+  P.T.undoAt = null;
+  const again = await P.add();
+  ok(/^Added \d+ captions on V2\./.test(again), again);
+  const names = [];
+  for (const item of track) names.push(await item.getName());
+  const id = names[0].match(/\[(mt[0-9a-f]{8})\]/)[1];
+  const tpf = Number(await P.T._seq.getTimebase());
+  const plan = P.w.MTCaptions.toFrames(P.w.MTCaptions.buildCaptions(P.w.MTCaptions.readFile(SERMON, FIX[SERMON]), {maxWords: 1}), tpf, 0);
+  eq(track.length, plan.length, 'every caption once');
+  eq(names.slice().sort(), plan.map((c, i) => P.w.MTCaptions.itemName(id, i)).sort(), 'each name once, none missing');
+  ok(/gave caption 5 its name back on V2; Premiere had undone it/.test(P.text('lastReport')), P.text('lastReport'));
+});
+
+test('A caption the editor renamed is never taken for one that lost its name: nothing renamed or removed', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, insertName: 'Graphic', undoAt: {at: 9, rename: 5}});
+  await P.select('preset', 'white');
+  await P.choose(file(SERMON));
+  await P.add();
+  const track = P.T._seq._video[1];
+  track[4]._rename('Pastor’s title');
+  P.T.undoAt = null;
+  const removed = P.T.removed;
+  const said = await P.add();
+  ok(/^Stopped at track: V2 has a clip at [\d:;]+ that isn’t one of these captions/.test(said), said);
+  eq(await track[4].getName(), 'Pastor’s title', 'its name kept');
+  eq([track.length, P.T.removed], [8, removed], 'nothing removed');
 });
 
 test('The handle Premiere hands back is never used: the graphic is found on the timeline', async () => {

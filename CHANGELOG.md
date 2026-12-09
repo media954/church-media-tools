@@ -2,6 +2,36 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.23.5: Premiere panel: captions whose names Premiere undoes are caught and given back (panel 2.5.4)
+
+**Import Styled Captions 2.5.4** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.4%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.4.ccx))
+
+From `docs/claude-prompts/2026-12-09-native-2.5.3-gold-passes-white-resume-fails.md` (Premiere 27.0.0 build 88,
+1080 × 1350 at 59.94, Run 002). Seen in Premiere:
+
+- The first graphic was recognized for both styles. **Gold passed 21 of 21**, and every saved range matched
+  the plan.
+- **White stopped at caption 9 of 72.** The length change threw "A nullptr was dereferenced", and afterwards
+  caption 9's graphic was gone. In the saved project, caption 5 was still at frames 83–103 but carried
+  Premiere's own 7-character name instead of the panel's, so Add the remaining stopped on it as a clip that
+  wasn't one of these captions. Why Premiere's error reached back to caption 5 is still unknown.
+
+What changed:
+
+- **Every placed caption is recorded:** its exact start and end ticks, and the name Premiere gave it before
+  the panel renamed it. This survives closing the panel (the last 10 imports).
+- **After any failure,** each caption placed before it is checked against that record. Copy details names
+  every one that lost its name, left the track, or shares its place with another clip, and the error says
+  captions before it changed.
+- **Add again gives a lost name back,** only when the caption can be identified for certain: one clip at
+  exactly the recorded ticks, still carrying the name Premiere gave it. Anything else (renamed by the editor,
+  moved, two clips) is never renamed or removed, and Add stops and names its timecode. Nothing is deleted on
+  place or name alone.
+- Errors in the length or name step now say whether making the change or Premiere running it failed.
+- Tests: panel 75/75, including a mock of the Mac run (caption 9's error undoes caption 5's name and removes
+  caption 9; Add then finishes 72 captions with each name exactly once) and an editor-renamed caption that is
+  left alone. Core 49/49. Not yet run in Premiere.
+
 ## 1.23.4: Premiere panel: graphics Premiere names itself are recognised (panel 2.5.3)
 
 **Import Styled Captions 2.5.3** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.3%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.3.ccx))
