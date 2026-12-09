@@ -176,6 +176,7 @@ function buildMenus(look) {
   clear($('maxWords'));
   addOption($('preset'), 'gold', C.PRESETS.gold.label);
   addOption($('preset'), 'white', C.PRESETS.white.label);
+  for (const s of myStyles()) addOption($('preset'), s.id, s.label);
   clear($('colour'));
   for (const id of Object.keys(C.COLOURS)) addOption($('colour'), id, C.COLOURS[id].label);
   setSelect($('colour'), look.colour || 'style');
@@ -331,6 +332,7 @@ function render() {
   setHidden($('cueNote'), !cueFile || look.cueMode === 'split');
   setHidden($('splitRow'), !cueFile);
   sample(captions, look);
+  setHidden($('removeStyle'), !(C.PRESETS[look.preset] && C.PRESETS[look.preset].custom));
 
   // What Add makes
   const asTrack = look.output === 'captions', asSrt = look.output === 'srt';
@@ -365,7 +367,8 @@ function render() {
   if (busy) reason = busy === 'adding' ? 'Adding captions…' : 'Inserting test graphics…';
   $('import').disabled = !ready || !!busy;
   $('importReason').textContent = ready && !busy ? '' : reason;
-  for (const id of ['choose', 'change', 'preset', 'colour', 'output', 'maxWords', 'split', 'placement', 'testInsert', 'testGo']) $(id).disabled = !!busy;
+  for (const id of ['choose', 'change', 'preset', 'colour', 'output', 'maxWords', 'split', 'placement', 'testInsert', 'testGo',
+                    'addStyle', 'removeStyle', 'styleSave']) $(id).disabled = !!busy;
   $('fromAudio').disabled = !!busy || transcribing || !inPremiere;
   $('fromAudio').textContent = transcribing ? 'Transcribing…' : 'Transcribe timeline audio';
   setHidden($('reloadAudio'), transcribing || !(stored(HANDOFF_KEY, null) || {}).id);
@@ -374,12 +377,14 @@ function render() {
   return plan;
 }
 
+const designOf = look => C.preset(look.preset).design || C.DESIGN;
+
 function showWarnings(plan, look, words) {
   const warnings = [];
   const info = seq;
   if (info) {
     const shape = C.designFit(info.width, info.height, look.preset);
-    if (!shape.sameShape) warnings.push(`The styles were designed for ${C.DESIGN.width}×${C.DESIGN.height} (4:5) and this timeline is `
+    if (!shape.sameShape) warnings.push(`This style was designed for ${designOf(look).width}×${designOf(look).height} and this timeline is `
       + `${info.width}×${info.height}, so check the captions’ size and position after adding them.`);
   }
   if (plan && !plan.fit.fits) warnings.push(info.endFrame === 0
@@ -1918,6 +1923,120 @@ function storedTest() {
   try { return localStorage.getItem(TEST_KEY) || ''; } catch (e) { return ''; }
 }
 
+// ---- Styles of the editor's own ----------------------------------------------------------------------
+
+/* Add a style: the editor designs a text graphic in Premiere, exports it (Graphics › Export As Motion Graphics
+   Template), and picks the file here. The panel reads it (MTMogrt.kitFromMogrt), the same way build.py prepares
+   Gold and White, and keeps it in the panel's own storage, so it stays through panel updates. Each style is
+   {id: 'my-…', label, oneWord, font, width, height, kit, added}. */
+const STYLES_KEY = 'mediaTools.styledCaptions.styles';
+let pendingStyle = null;   // a template just read, waiting for its name
+let removeArmed = null;    // the style a first click on Remove asked about
+
+function myStyles() {
+  try {
+    const list = JSON.parse(localStorage.getItem(STYLES_KEY) || '[]');
+    return Array.isArray(list) ? list.filter(s => s && /^my-[a-z0-9-]+$/.test(s.id) && s.kit && s.kit.files) : [];
+  } catch (e) { return []; }
+}
+
+function loadStyles() {
+  const kits = window.MTTemplateKits || (window.MTTemplateKits = {});
+  for (const s of myStyles()) {
+    try { C.addStyle(s.id, s); kits[s.id + '.mogrt'] = s.kit; } catch (e) { /* a broken entry is left out */ }
+  }
+}
+
+function saveStyles(list) {
+  try { localStorage.setItem(STYLES_KEY, JSON.stringify(list)); }
+  catch (e) { throw new Error('There’s no room to keep another style. Remove one you don’t use, then try again.'); }
+}
+
+async function readTemplateFile() {
+  if (env.kind === 'cep') {
+    const chosen = window.cep.fs.showOpenDialogEx(false, false, 'Choose a template you exported from Premiere', '', ['mogrt']);
+    const path = chosen && !chosen.err && chosen.data && chosen.data[0];
+    if (!path) return null;
+    const read = window.cep.fs.readFile(path, window.cep.encoding.Base64);
+    if (read.err) throw new Error(`That file couldn’t be read (error ${read.err}).`);
+    return {name: path.split(/[\\/]/).pop(), bytes: M.fromBase64(read.data)};
+  }
+  if (env.kind === 'demo') {
+    return new Promise(resolve => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.mogrt';
+      input.onchange = async () => { const f = input.files[0]; resolve(f ? {name: f.name, bytes: new Uint8Array(await f.arrayBuffer())} : null); };
+      input.click();
+    });
+  }
+  let entry = await uxp.storage.localFileSystem.getFileForOpening({types: ['mogrt']});
+  if (Array.isArray(entry)) entry = entry[0];
+  if (!entry) return null;
+  return {name: entry.name, bytes: new Uint8Array(await entry.read({format: uxp.storage.formats.binary}))};
+}
+
+async function pickStyle() {
+  if (busy) return;
+  setHidden($('styleError'), true);
+  setHidden($('styleNote'), true);
+  let file;
+  try { file = await readTemplateFile(); } catch (e) { show('styleError', C.errorInfo(e).message); return; }
+  if (!file) return;   // cancelled
+  try {
+    const {kit, info} = M.kitFromMogrt(file.bytes);
+    pendingStyle = {kit, info};
+    const size = info.width && info.height ? `, ${info.width}×${info.height}` : '';
+    $('styleFrom').textContent = `From “${file.name}”${info.font ? `: ${info.font}` : ''}${size}. Its words are replaced by each caption’s.`;
+    $('styleName').value = info.name && info.name !== 'Graphic' ? info.name : file.name.replace(/\.mogrt$/i, '');
+    $('styleOneWord').checked = false;
+    setHidden($('styleForm'), false);
+    try { $('styleName').focus(); } catch (e) { /* focus is a nicety */ }
+  } catch (e) {
+    pendingStyle = null;
+    setHidden($('styleForm'), true);
+    show('styleError', `“${file.name}” can’t be a style: ${C.errorInfo(e).message}`);
+  }
+}
+
+function saveStyle() {
+  if (!pendingStyle || busy) return;
+  const label = String($('styleName').value || '').replace(/\s+/g, ' ').trim();
+  if (!label) { show('styleError', 'Give the style a name.'); return; }
+  const taken = [C.PRESETS.gold.label, C.PRESETS.white.label].concat(myStyles().map(s => s.label));
+  if (taken.some(t => t.toLowerCase() === label.toLowerCase())) { show('styleError', `There’s already a style called “${label}”. Pick another name.`); return; }
+  const {kit, info} = pendingStyle;
+  const style = {id: 'my-' + Date.now().toString(36), label, oneWord: $('styleOneWord').checked, font: info.font,
+                 width: info.width, height: info.height, kit, added: new Date().toISOString()};
+  try { saveStyles(myStyles().concat(style)); } catch (e) { show('styleError', e.message); return; }
+  C.addStyle(style.id, style);
+  (window.MTTemplateKits || (window.MTTemplateKits = {}))[style.id + '.mogrt'] = kit;
+  pendingStyle = null;
+  setHidden($('styleForm'), true);
+  setHidden($('styleError'), true);
+  buildMenus(Object.assign(currentLook(), {preset: style.id}));
+  rebuild = null; rememberLook(); render();
+  show('styleNote', `Added “${label}”. It’s chosen now; Add places your captions in it. Keep the file you exported: it’s this style’s backup.`);
+}
+
+function removeStyle() {
+  const id = $('preset').value, style = C.PRESETS[id];
+  if (busy || !style || !style.custom) return;
+  if (removeArmed !== id) {
+    removeArmed = id;
+    $('removeStyle').textContent = `Click again to remove “${style.label}”`;
+    return;
+  }
+  removeArmed = null;
+  $('removeStyle').textContent = 'Remove this style';
+  try { saveStyles(myStyles().filter(s => s.id !== id)); } catch (e) { show('styleError', e.message); return; }
+  C.removeStyle(id);
+  if (window.MTTemplateKits) delete window.MTTemplateKits[id + '.mogrt'];
+  buildMenus(Object.assign(currentLook(), {preset: C.DEFAULTS.preset}));
+  rebuild = null; rememberLook(); render();
+  show('styleNote', `Removed “${style.label}”. Captions already on your timelines stay as they are.`);
+}
+
 // ---- Updates ---------------------------------------------------------------------------------------
 
 /* The latest version is the plugin manifest on the repository's main branch; its package is in the
@@ -2064,7 +2183,11 @@ function start() {
   on('testGo', 'click', testGraphics);
   on('testCancel', 'click', () => setHidden($('testConfirm'), true));
   const changed = () => { rebuild = null; rememberLook(); render(); };
-  on('preset', 'change', changed);
+  on('preset', 'change', () => { removeArmed = null; $('removeStyle').textContent = 'Remove this style'; changed(); });
+  on('addStyle', 'click', () => pickStyle());
+  on('styleSave', 'click', saveStyle);
+  on('styleCancel', 'click', () => { pendingStyle = null; setHidden($('styleForm'), true); });
+  on('removeStyle', 'click', removeStyle);
   on('colour', 'change', changed);
   on('maxWords', 'change', () => { chosenWords = Number($('maxWords').value) || chosenWords; changed(); });
   on('split', 'change', changed);
@@ -2074,6 +2197,7 @@ function start() {
   on('checkUpdate', 'click', () => checkUpdate(true));
   showVersion();
   // 2. The menus and saved choices.
+  loadStyles();
   try { buildMenus(savedLook()); } catch (e) { show('startup', `The style menus couldn’t be set up: ${e.message}`); }
   lastReport = storedReport();
   const test = storedTest();

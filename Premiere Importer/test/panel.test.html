@@ -452,7 +452,7 @@ async function panel(config = {}) {
     localStorage.removeItem('mediaTools.styledCaptions.look');
     localStorage.removeItem('mediaTools.styledCaptions.lastImport');
     localStorage.removeItem('mediaTools.styledCaptions.lastTest');
-    for (const k of ['resume', 'leftovers', 'placed', 'lastAudio', 'lastHandoff', 'updateLog']) localStorage.removeItem('mediaTools.styledCaptions.' + k);
+    for (const k of ['resume', 'leftovers', 'placed', 'lastAudio', 'lastHandoff', 'updateLog', 'styles']) localStorage.removeItem('mediaTools.styledCaptions.' + k);
     // Graphics is the default everywhere; the CEP panel's tests below were written for its captions track, so they
     // start on it unless cepDefaults starts the panel as an editor would.
     if (config.cep && !config.cepDefaults) localStorage.setItem('mediaTools.styledCaptions.look', JSON.stringify({v: 3, output: 'captions'}));
@@ -680,6 +680,105 @@ test('A copy is a real template: stored ZIP with definition, thumbnail and proje
     eq(record[0] | record[1] << 8 | record[2] << 16, record.length - 12, style + ': size header');
     ok(new TextDecoder().decode(record).endsWith('Amen\0\0\0\0'), style + ': new words last');
   }
+});
+
+// ---- Styles of the editor's own ------------------------------------------------------------------------
+
+const templateFile = async name => ({name, text: await (await fetch('../plugin/templates/' + encodeURIComponent(name), {cache: 'no-store'})).arrayBuffer()});
+async function addStyle(P, file, name, oneWord) {
+  await P.choose(file, 'addStyle');
+  await until(() => !P.hidden('styleForm') || !P.hidden('styleError'), 'the style form or a reason', 4000);
+  if (name === undefined) return;
+  P.$('styleName').value = name;
+  P.$('styleOneWord').checked = !!oneWord;
+  P.click('styleSave');
+  await tick(); await tick();
+}
+
+test('Add a style: pick an exported template, name it, and captions go out in it', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}});
+  ok(P.hidden('removeStyle'), 'nothing to remove while Gold is chosen');
+  await addStyle(P, await templateFile('White single-word.mogrt'));
+  eq(P.$('styleName').value, 'Media Tools Caption', 'named after the template to start with');
+  ok(/From “White single-word\.mogrt”: BebasNeue-Regular, 1080×1350\./.test(P.text('styleFrom')), P.text('styleFrom'));
+  P.$('styleName').value = '  Sunday   Blue ';
+  P.$('styleOneWord').checked = true;
+  P.click('styleSave');
+  await tick(); await tick();
+  const id = P.$('preset').value;
+  ok(/^my-[a-z0-9]+$/.test(id), 'the new style is chosen: ' + id);
+  eq(P.$('preset').selectedOptions[0].textContent, 'Sunday Blue', 'listed by its name');
+  ok(P.hidden('styleForm') && !P.hidden('removeStyle') && /Added “Sunday Blue”/.test(P.text('styleNote')), P.text('styleNote'));
+  ok(P.hidden('wordsRow') && !P.hidden('oneWord'), 'one word at a time');
+  await P.choose(file(SERMON));
+  const said = await P.add();
+  ok(/^Added \d+ captions on V2\.$/.test(said), said);
+  const words = P.T.templates.map(t => P.T.wordsOf(t.slice(t.lastIndexOf('\\') + 1)));
+  ok(words.length > 5 && words.filter(w => / /.test(w)).length <= words.length / 10, 'one word in each copy, bar same-frame joins: ' + words.slice(0, 5).join(' | '));
+  P.click('troubleToggle');
+  ok(/Settings: Sunday Blue, /.test(P.text('lastReport')), 'the report names the style');
+});
+
+test('Your styles stay after the panel closes, and Remove takes one away after asking', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}});
+  await addStyle(P, await templateFile('Gold with black box.mogrt'), 'Youth night');
+  const id = P.$('preset').value;
+  const Q = await panel({sequence: {name: 'Short 4x5'}, keepSettings: true});
+  eq([Q.$('preset').value, Q.$('preset').selectedOptions[0].textContent], [id, 'Youth night'], 'still there and still chosen');
+  ok(!Q.hidden('wordsRow'), 'words per caption as usual');
+  Q.click('removeStyle');
+  await tick(); await tick();
+  ok(/Click again to remove “Youth night”/.test(Q.text('removeStyle')), 'asks first: ' + Q.text('removeStyle'));
+  ok([...Q.$('preset').options].some(o => o.value === id), 'not removed yet');
+  Q.click('removeStyle');
+  await tick(); await tick();
+  ok(![...Q.$('preset').options].some(o => o.value === id), 'gone from the menu');
+  eq(Q.$('preset').value, 'gold', 'back on Gold');
+  eq(JSON.parse(localStorage.getItem('mediaTools.styledCaptions.styles')), [], 'gone from storage');
+});
+
+test('A file that can’t be a style says why, a name already used is refused, and Cancel keeps nothing', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}});
+  await addStyle(P, {name: 'notes.mogrt', text: new TextEncoder().encode('hello').buffer});
+  ok(!P.hidden('styleError') && /“notes\.mogrt” can’t be a style: That isn’t a Motion Graphics template file/.test(P.text('styleError')), P.text('styleError'));
+  ok(P.hidden('styleForm'), 'no form');
+  await addStyle(P, await templateFile('White single-word.mogrt'), 'gold with BLACK box');
+  ok(/already a style called/.test(P.text('styleError')), P.text('styleError'));
+  eq(P.$('preset').value, 'gold', 'nothing added');
+  P.click('styleCancel');
+  await tick(); await tick();
+  ok(P.hidden('styleForm'), 'form closed');
+  eq(localStorage.getItem('mediaTools.styledCaptions.styles'), null, 'nothing kept');
+});
+
+test('Reading a template exported from Premiere gives the same kit build.py makes from it', async () => {
+  const P = await panel();
+  const M = P.w.MTMogrt, kits = P.w.MTTemplateKits;
+  for (const style of ['White single-word.mogrt', 'Gold with black box.mogrt']) {
+    const bytes = new Uint8Array(await (await fetch('../plugin/templates/' + encodeURIComponent(style), {cache: 'no-store'})).arrayBuffer());
+    const {kit, info} = M.kitFromMogrt(bytes);
+    const want = kits[style];
+    eq([kit.old, kit.marker, kit.record], [want.old, want.marker, want.record], style + ': words, marker and record');
+    eq(kit.files.map(f => f.name), want.files.map(f => f.name), style + ': the same files');
+    const proj = k => k.files.find(f => f.inner).inner.find(f => f.head !== undefined);
+    eq([proj(kit).head, proj(kit).tail, proj(kit).gz], [proj(want).head, proj(want).tail, proj(want).gz], style + ': the project split the same');
+    eq(kit.files.find(f => f.definition).definition, want.files.find(f => f.definition).definition, style + ': definition marked the same');
+    eq([info.width, info.height], [1080, 1350], style + ': its frame size');
+    ok(/Regular/.test(info.font), style + ': its font ' + info.font);
+    ok(M.mogrtWithWords(kit, 'Amen').length > 1000, style + ': makes copies');
+  }
+});
+
+test('A file that isn’t a usable template is refused with a plain reason', async () => {
+  const P = await panel();
+  const M = P.w.MTMogrt;
+  const refused = (bytes, re, label) => { try { M.kitFromMogrt(bytes); ok(false, label + ': accepted'); } catch (e) { ok(re.test(e.message), label + ': ' + e.message); } };
+  refused(new TextEncoder().encode('hello'), /isn’t a ZIP/, 'not a zip');
+  refused(M.zipStored([{name: 'readme.txt', bytes: new Uint8Array(3)}]), /no definition\.json/, 'no definition');
+  refused(M.zipStored([{name: 'definition.json', bytes: new TextEncoder().encode('{"authorApp":"aefx"}')}]), /After Effects/, 'After Effects');
+  const def = new TextEncoder().encode('{"authorApp":"ppro","clientControls":[]}');
+  const project = M.zipStored([{name: 'p.prproj', bytes: new TextEncoder().encode('<Project></Project>')}]);
+  refused(M.zipStored([{name: 'definition.json', bytes: def}, {name: 'project.prgraphic', bytes: project}]), /no text layer/, 'no text layer');
 });
 
 test('Each copy is its own template: new IDs used consistently, and its words keyed by their real length', async () => {
@@ -1659,7 +1758,7 @@ test('Keyboard order follows the page: file, style, placement, Add, Troubleshoot
   await P.choose(file(SERMON));
   const order = Array.from(P.d.querySelectorAll('button, select, input'))
     .filter(el => !/\bis-hidden\b/.test(el.className) && el.offsetParent !== null).map(el => el.id);
-  eq(order, ['captionsTab', 'troubleToggle', 'fromAudio', 'change', 'preset', 'output', 'placement', 'maxWords', 'import'], 'tab order');
+  eq(order, ['captionsTab', 'troubleToggle', 'fromAudio', 'change', 'preset', 'addStyle', 'output', 'placement', 'maxWords', 'import'], 'tab order');
 });
 
 // ---- Updates ---------------------------------------------------------------------------------------

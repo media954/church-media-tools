@@ -208,5 +208,241 @@
     return zipStored(kit.files.map(entry));
   }
 
-  return {fromBase64, toBase64, utf8, crc32, gzipStored, zipStored, rewriteRecord, mogrtWithWords, identities, MAGIC};
+  // ---- Reading a template the editor exported from Premiere (Add a style) -------------------------------
+
+  /* Premiere's exports are compressed (deflate) ZIPs, and the project inside is gzipped, so reading one needs
+     inflate. This is the plain algorithm (RFC 1951), as in zlib's puff.c. */
+  const LBASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+  const LEXT = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+  const DBASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097,
+                 6145, 8193, 12289, 16385, 24577];
+  const DEXT = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+  const ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+  const damaged = () => new Error('The template file is damaged or cut short.');
+
+  function huffman(lengths) {
+    const counts = new Uint16Array(16), offsets = new Uint16Array(16), symbols = new Uint16Array(lengths.length);
+    for (const l of lengths) counts[l]++;
+    counts[0] = 0;
+    for (let i = 1; i < 16; i++) offsets[i] = offsets[i - 1] + counts[i - 1];
+    for (let s = 0; s < lengths.length; s++) if (lengths[s]) symbols[offsets[lengths[s]]++] = s;
+    return {counts, symbols};
+  }
+  let fixed = null;
+  function fixedTables() {
+    if (!fixed) {
+      const l = new Uint8Array(288);
+      l.fill(8, 0, 144); l.fill(9, 144, 256); l.fill(7, 256, 280); l.fill(8, 280, 288);
+      fixed = {lit: huffman(l), dist: huffman(new Uint8Array(30).fill(5))};
+    }
+    return fixed;
+  }
+
+  function inflateRaw(data, start) {
+    let pos = start || 0, bit = 0, n = 0;
+    let out = new Uint8Array(Math.max(1024, data.length * 4));
+    const room = k => {
+      if (n + k <= out.length) return;
+      const bigger = new Uint8Array(Math.max(out.length * 2, n + k));
+      bigger.set(out.subarray(0, n));
+      out = bigger;
+    };
+    const bits = k => {
+      let v = 0;
+      for (let i = 0; i < k; i++) {
+        if (pos >= data.length) throw damaged();
+        v |= ((data[pos] >> bit) & 1) << i;
+        if (++bit === 8) { bit = 0; pos++; }
+      }
+      return v;
+    };
+    const decode = t => {
+      let code = 0, first = 0, index = 0;
+      for (let len = 1; len < 16; len++) {
+        code |= bits(1);
+        const count = t.counts[len];
+        if (code - count < first) return t.symbols[index + (code - first)];
+        index += count; first += count; first <<= 1; code <<= 1;
+      }
+      throw damaged();
+    };
+    let last;
+    do {
+      last = bits(1);
+      const type = bits(2);
+      if (type === 0) {
+        if (bit) { bit = 0; pos++; }
+        if (pos + 4 > data.length) throw damaged();
+        const len = data[pos] | data[pos + 1] << 8;
+        pos += 4;
+        if (pos + len > data.length) throw damaged();
+        room(len);
+        out.set(data.subarray(pos, pos + len), n);
+        n += len; pos += len;
+        continue;
+      }
+      let lit, dist;
+      if (type === 1) ({lit, dist} = fixedTables());
+      else if (type === 2) {
+        const nlen = bits(5) + 257, ndist = bits(5) + 1, ncode = bits(4) + 4;
+        const lengths = new Uint8Array(19);
+        for (let i = 0; i < ncode; i++) lengths[ORDER[i]] = bits(3);
+        const codes = huffman(lengths);
+        const all = new Uint8Array(nlen + ndist);
+        for (let i = 0; i < nlen + ndist;) {
+          const sym = decode(codes);
+          if (sym < 16) { all[i++] = sym; continue; }
+          let value = 0, times;
+          if (sym === 16) { if (!i) throw damaged(); value = all[i - 1]; times = 3 + bits(2); }
+          else if (sym === 17) times = 3 + bits(3);
+          else times = 11 + bits(7);
+          if (i + times > nlen + ndist) throw damaged();
+          while (times--) all[i++] = value;
+        }
+        lit = huffman(all.subarray(0, nlen));
+        dist = huffman(all.subarray(nlen));
+      } else throw damaged();
+      for (;;) {
+        const sym = decode(lit);
+        if (sym < 256) { room(1); out[n++] = sym; continue; }
+        if (sym === 256) break;
+        const li = sym - 257;
+        if (li >= 29) throw damaged();
+        const len = LBASE[li] + bits(LEXT[li]);
+        const di = decode(dist);
+        if (di >= 30) throw damaged();
+        const back = DBASE[di] + bits(DEXT[di]);
+        if (back > n) throw damaged();
+        room(len);
+        for (let i = 0; i < len; i++, n++) out[n] = out[n - back];
+      }
+    } while (!last);
+    return out.slice(0, n);
+  }
+
+  function gunzip(data) {
+    if (data[0] !== 0x1f || data[1] !== 0x8b || data[2] !== 8) throw damaged();
+    const flags = data[3];
+    let at = 10;
+    if (flags & 4) at += 2 + (data[at] | data[at + 1] << 8);
+    if (flags & 8) { while (data[at]) at++; at++; }
+    if (flags & 16) { while (data[at]) at++; at++; }
+    if (flags & 2) at += 2;
+    return inflateRaw(data, at);
+  }
+
+  const u16 = (b, at) => b[at] | b[at + 1] << 8;
+
+  // The files of a ZIP: [{name, data}], stored or deflated, read from its central directory.
+  function readZip(bytes) {
+    let end = -1;
+    for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 65557); at--) if (u32(bytes, at) === 0x06054b50) { end = at; break; }
+    if (end < 0) throw new Error('That isn’t a Motion Graphics template file (it isn’t a ZIP).');
+    const count = u16(bytes, end + 10);
+    let at = u32(bytes, end + 16);
+    const files = [];
+    for (let i = 0; i < count; i++) {
+      if (u32(bytes, at) !== 0x02014b50) throw damaged();
+      const method = u16(bytes, at + 10), size = u32(bytes, at + 20);
+      const nameLength = u16(bytes, at + 28), extra = u16(bytes, at + 30), comment = u16(bytes, at + 32);
+      const local = u32(bytes, at + 42);
+      const name = utf8Text(bytes.subarray(at + 46, at + 46 + nameLength));
+      at += 46 + nameLength + extra + comment;
+      if (u32(bytes, local) !== 0x04034b50) throw damaged();
+      const from = local + 30 + u16(bytes, local + 26) + u16(bytes, local + 28);
+      const raw = bytes.subarray(from, from + size);
+      if (method === 0) files.push({name, data: raw.slice()});
+      else if (method === 8) files.push({name, data: inflateRaw(raw)});
+      else throw new Error(`The template file uses a kind of compression this panel can’t read (${method}).`);
+    }
+    return files;
+  }
+
+  function utf8Text(bytes) {
+    if (typeof TextDecoder === 'function') return new TextDecoder('utf-8').decode(bytes);
+    let out = '';
+    for (let i = 0; i < bytes.length;) {
+      const c = bytes[i++];
+      let cp = c;
+      if (c >= 0xf0) cp = (c & 7) << 18 | (bytes[i++] & 63) << 12 | (bytes[i++] & 63) << 6 | bytes[i++] & 63;
+      else if (c >= 0xe0) cp = (c & 15) << 12 | (bytes[i++] & 63) << 6 | bytes[i++] & 63;
+      else if (c >= 0xc0) cp = (c & 31) << 6 | bytes[i++] & 63;
+      out += String.fromCodePoint(cp);
+    }
+    return out;
+  }
+
+  // Every UTF-8 string a 4-byte offset in a text record points at (as build.py's record_strings).
+  function recordStrings(raw) {
+    const found = new Set();
+    for (let p = 12; p + 4 <= raw.length; p += 4) {
+      const t = p + u32(raw, p);
+      if (t < 12 || t + 4 > raw.length) continue;
+      const len = u32(raw, t);
+      if (len > 0 && len < 10000 && t + 4 + len < raw.length && raw[t + 4 + len] === 0) {
+        try { found.add(new TextDecoder('utf-8', {fatal: true}).decode(raw.subarray(t + 4, t + 4 + len))); }
+        catch (e) { /* not text */ }
+      }
+    }
+    return found;
+  }
+
+  /* A template file Premiere exported (Graphics › Export As Motion Graphics Template), made ready for copies with
+     words, the way build.py prepares the built-in styles. Returns {kit, info: {name, font, width, height}}, or
+     throws a message for the editor. The same checks as build.py: one text record holding the words its text
+     control shows, and those words in definition.json. */
+  function kitFromMogrt(bytes, marker) {
+    const MARKER = marker || '@@MT_WORDS@@';
+    const files = readZip(bytes);
+    const named = n => files.find(f => f.name === n);
+    if (!named('definition.json')) throw new Error('That isn’t a Motion Graphics template: it has no definition.json.');
+    const definition = utf8Text(named('definition.json').data).replace(/^\uFEFF/, '');
+    let def;
+    try { def = JSON.parse(definition); } catch (e) { throw new Error('That template’s definition.json can’t be read.'); }
+    if (def.authorApp && def.authorApp !== 'ppro')
+      throw new Error('That template was made in After Effects. Make the style in Premiere: a text layer, then Graphics › Export As Motion Graphics Template.');
+    if (!named('project.prgraphic')) throw new Error('That template has no Premiere graphic in it (project.prgraphic).');
+    const samples = [];
+    for (const m of definition.matchAll(/"str"\s*:\s*"((?:[^"\\]|\\.)*)"/g)) {
+      try { samples.push(JSON.parse('"' + m[1] + '"')); } catch (e) { /* not a plain string */ }
+    }
+    const kit = {files: []}, inner = [];
+    let font = '';
+    for (const f of readZip(named('project.prgraphic').data)) {
+      if (!/\.prproj$/i.test(f.name)) { inner.push({name: f.name, b64: toBase64(f.data)}); continue; }
+      const gz = f.data[0] === 0x1f && f.data[1] === 0x8b;
+      const xml = utf8Text(gz ? gunzip(f.data) : f.data);
+      const hits = [];
+      for (const m of xml.matchAll(/<StartKeyframeValue[^>]*>([A-Za-z0-9+/=\s]{40,})<\/StartKeyframeValue>/g)) {
+        const raw = fromBase64(m[1]);
+        if (raw.length <= 16 || u32(raw, 8) !== MAGIC) continue;
+        const strings = recordStrings(raw);
+        const words = samples.filter(w => strings.has(w));
+        if (words.length) {
+          hits.push({m, words: words[0]});
+          font = Array.from(strings).find(x => x !== words[0] && /^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$/.test(x) && x !== 'AnimationType') || '';
+        }
+      }
+      if (hits.length === 0) throw new Error('That template has no text layer the panel can fill. In Essential Graphics, its text layer’s Source Text needs to be an editable control.');
+      if (hits.length > 1) throw new Error(`That template has ${hits.length} editable text layers; a caption style needs exactly one.`);
+      const {m, words} = hits[0];
+      const start = m.index + m[0].indexOf(m[1]);
+      Object.assign(kit, {old: words, marker: MARKER, record: m[1].replace(/\s/g, '')});
+      inner.push({name: f.name, head: xml.slice(0, start), tail: xml.slice(start + m[1].length), gz});
+    }
+    if (kit.old === undefined) throw new Error('That template has no Premiere project inside it.');
+    const sample = '"str":"' + JSON.stringify(kit.old).slice(1, -1) + '"';
+    if (definition.indexOf(sample) < 0) throw new Error('That template’s text control doesn’t show its words; the panel can’t fill it.');
+    for (const f of files) {
+      if (f.name === 'project.prgraphic') kit.files.push({name: f.name, inner});
+      else if (f.name === 'definition.json') kit.files.push({name: f.name, definition: definition.split(sample).join('"str":"' + MARKER + '"')});
+      else if (!/\.mp4$/i.test(f.name)) kit.files.push({name: f.name, b64: toBase64(f.data)});   // the preview video isn't needed
+    }
+    const info = (def.sourceInfoLocalized && def.sourceInfoLocalized[Object.keys(def.sourceInfoLocalized)[0]]) || {};
+    const size = (info.framesize && info.framesize.size) || {};
+    return {kit, info: {name: String(def.capsuleName || '').trim(), font, width: Number(size.x) || 0, height: Number(size.y) || 0}};
+  }
+
+  return {fromBase64, toBase64, utf8, crc32, gzipStored, zipStored, rewriteRecord, mogrtWithWords, identities, MAGIC,
+          inflateRaw, gunzip, readZip, recordStrings, kitFromMogrt};
 }));

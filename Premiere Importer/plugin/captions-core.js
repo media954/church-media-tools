@@ -9,7 +9,7 @@
   'use strict';
 
   const TICKS_PER_SECOND = 254016000000;   // Premiere's tick, the same at every frame rate
-  const PLUGIN_VERSION = '2.5.11';   // keep in step with manifest.json
+  const PLUGIN_VERSION = '2.6.0';   // keep in step with manifest.json
   const MAX_WORDS = 12;
   /* The two looks the editor designed in Premiere and exported as Motion Graphics templates (issue #3).
      Each template is 1080 × 1350 (4:5) and has one editable text control, TextLayer. The look (font,
@@ -283,6 +283,19 @@
     return PRESETS[id];
   }
 
+  /* A style the editor added (Add a style): their own template, exported from Premiere. Its id starts with "my-";
+     its template is looked up in MTTemplateKits as `${id}.mogrt`. The preview only approximates it. */
+  function addStyle(id, s) {
+    if (!/^my-[a-z0-9-]+$/.test(id)) fail('A style of yours needs an id starting with my-.');
+    PRESETS[id] = {label: clean(s.label) || 'My style', template: id + '.mogrt', lockedWords: s.oneWord ? 1 : null, glow: false,
+                   font: s.font || 'Arial', fontSize: 60, color: '#ffffff', box: false, custom: true,
+                   design: s.width > 0 && s.height > 0 ? {width: s.width, height: s.height} : DESIGN};
+    return PRESETS[id];
+  }
+  function removeStyle(id) {
+    if (PRESETS[id] && PRESETS[id].custom) delete PRESETS[id];
+  }
+
   // The words per caption that apply: a preset that locks the count wins over the editor's setting.
   function wordsFor(look) {
     const locked = look && look.preset ? preset(look.preset).lockedWords : null;
@@ -462,10 +475,10 @@
   /* Whether the sequence has the shape the templates were designed for, and the preview's font size:
      the template's size scaled to the sequence the way a fit-to-height graphic would be. */
   function designFit(frameWidth, frameHeight, presetId) {
-    const look = preset(presetId);
-    const sameShape = Math.abs(frameWidth / frameHeight - DESIGN.width / DESIGN.height) < 0.005;
-    return {sameShape, exact: frameWidth === DESIGN.width && frameHeight === DESIGN.height,
-            fontSize: Math.round(look.fontSize * frameHeight / DESIGN.height)};
+    const look = preset(presetId), design = look.design || DESIGN;
+    const sameShape = Math.abs(frameWidth / frameHeight - design.width / design.height) < 0.005;
+    return {sameShape, exact: frameWidth === design.width && frameHeight === design.height,
+            fontSize: Math.round(look.fontSize * frameHeight / design.height)};
   }
 
   // ---- Writing text into an older template value -----------------------------------------------------
@@ -635,7 +648,7 @@
     return out.replace(/(?:[A-Za-z]:)?(?:[\\/][^\\/\s"'<>|]+){2,}[\\/]?/g, '<path>');
   }
 
-  return {PLUGIN_VERSION, TICKS_PER_SECOND, DEFAULTS, MAX_WORDS, PRESETS, DESIGN, TEXT_CONTROL, TEMPLATE_SOURCE, readFile, parseSrt, groupWords, splitCue,
+  return {PLUGIN_VERSION, TICKS_PER_SECOND, DEFAULTS, MAX_WORDS, PRESETS, addStyle, removeStyle, DESIGN, TEXT_CONTROL, TEMPLATE_SOURCE, readFile, parseSrt, groupWords, splitCue,
           buildCaptions, overLimit, frameAt, toFrames, ticks, toSrt, srtName, framesPerSecond, timecode, validate, fit, importId, itemName,
           pending, preset, wordsFor, textColour, rgb, COLOURS, OUTPUTS, utf8Bytes, designFit, setLegacyText, readTemplateText, errorInfo, scrub,
           textKind, unwrapValue, describeValue, textProblem, paramLine, newerVersion};

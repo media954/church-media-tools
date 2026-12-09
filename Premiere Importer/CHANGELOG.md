@@ -5,6 +5,35 @@ of the repository, under the Media Tools release they came with. A panel release
 number, so the Media Downloader app doesn't offer an update for it. Update the panel from its own **Update to …**
 button, or install the `.ccx` from `release/`.
 
+## 2.6.0: Add your own caption styles
+
+**Import Styled Captions 2.6.0** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.6.0%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.6.0.ccx))
+
+The editor asked for a way to turn a text layer they design into a new caption style, next to Gold and White.
+
+How to make one:
+
+1. In Premiere, make a text graphic that looks the way the captions should: font, size, colour, box, place in
+   the frame. Type some sample words in it.
+2. Select it on the timeline, then **Graphics › Export As Motion Graphics Template**. Save it anywhere, say a
+   "Caption styles" folder. Keep the file: it's the style's backup.
+3. In the panel, under Style, click **Add a style…** and pick that file.
+4. Give it a name, tick **One word at a time** if it's a single-word style, and click **Add this style**.
+
+It's then in the Style menu and chosen. Add places captions in it, a template copy per caption, the same way
+as Gold and White.
+
+- The panel reads the exported file itself and prepares it the way build.py prepares Gold and White. A test
+  reads the real White and Gold exports and gets exactly what build.py gets from them.
+- Styles are kept in the panel's own storage on that Mac, so they stay through panel updates. **Remove this
+  style** asks once, then takes it out of the menu; captions already placed stay.
+- It refuses, with the reason: a file that isn't a template, one made in After Effects, one with no editable
+  text layer, one with more than one, and a name already used.
+- The size check uses the style's own frame size, not Gold and White's 1080×1350.
+- No GitHub backup button: a style is far too big for a GitHub link (about 70 KB, and links hold about 7 KB).
+  The exported file is the backup; adding it again takes seconds.
+- Tests: panel 95/95, core 49/49. Not yet run in Premiere.
+
 ## 2.5.11: Each caption is its own template
 
 **Import Styled Captions 2.5.11** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.11%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.11.ccx))
