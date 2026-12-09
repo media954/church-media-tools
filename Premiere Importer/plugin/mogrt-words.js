@@ -158,21 +158,55 @@
 
   const jsonString = text => JSON.stringify(String(text)).slice(1, -1);
 
+  const hex = n => {
+    const b = new Uint8Array(n);
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(b);
+    else for (let i = 0; i < n; i++) b[i] = Math.floor(Math.random() * 256);
+    return Array.from(b, x => (x < 16 ? '0' : '') + x.toString(16)).join('');
+  };
+  const uuid = () => { const h = hex(16); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${h.slice(16, 20)}-${h.slice(20)}`; };
+  const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+
+  /* Each copy is its own template. Every copy used to carry the style's template ID (capsuleID), source ID and
+     clip IDs, and its words' data the style's BinaryHash, so Premiere saw 72 versions of one template with
+     different words (the Mac, 2.5.3–2.5.10: lengths back to the template's own 81 frames, names undone on
+     captions placed earlier, graphics dropped or never shown, more often the more captions). Now each copy gets
+     new IDs, used the same way everywhere they appear, and its words a key of its own. Premiere's BinaryHash is
+     a 12-byte hash, then the data's length plus 12 as the last 8 hex digits; the hash's method isn't known, so
+     it's random, and the length is right. */
+  function identities(kit) {
+    const project = kit.files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
+    const definition = (kit.files.find(f => f.definition !== undefined) || {}).definition || '';
+    const ids = new Set();
+    const capsule = definition.match(new RegExp(`"capsuleID":"(${UUID})"`));
+    if (capsule) ids.add(capsule[1]);
+    const source = definition.match(new RegExp(`"sourceInfoLocalized":\\{"[^"]+":\\{[\\s\\S]*?"id":"(${UUID})"`));
+    if (source) ids.add(source[1]);
+    if (project) for (const m of (project.head + project.tail).matchAll(new RegExp(`<ClipID>(${UUID})</ClipID>`, 'g'))) ids.add(m[1]);
+    return Array.from(ids);
+  }
+  const swapAll = (text, map) => map.reduce((t, [from, to]) => t.split(from).join(to), text);
+
   /* The template file with these words: kit = {old, files: [{name, b64} | {name, inner: [...]}]}, an inner
      entry being {name, b64} or the project {name, head, record, tail, gz}. Returns the .mogrt's bytes. */
   function mogrtWithWords(kit, text) {
-    const record = toBase64(rewriteRecord(fromBase64(kit.record), kit.old, text));
+    const bytes = rewriteRecord(fromBase64(kit.record), kit.old, text);
+    const record = toBase64(bytes);
+    const map = identities(kit).map(id => [id, uuid()]);
+    const key = (bytes.length + 12).toString(16).padStart(8, '0');
+    const hash = hex(12);
+    const ownKey = head => head.replace(/BinaryHash="[0-9a-f-]+">\s*$/, `BinaryHash="${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20, 24)}${key}">`);
     const entry = f => {
       if (f.inner) return {name: f.name, bytes: zipStored(f.inner.map(entry))};
       if (f.head !== undefined) {
-        const xml = utf8(f.head + record + f.tail);
+        const xml = utf8(swapAll(ownKey(f.head), map) + record + swapAll(f.tail, map));
         return {name: f.name, bytes: f.gz ? gzipStored(xml) : xml};
       }
-      if (f.definition !== undefined) return {name: f.name, bytes: utf8(f.definition.split(kit.marker).join(jsonString(text)))};
+      if (f.definition !== undefined) return {name: f.name, bytes: utf8(swapAll(f.definition, map).split(kit.marker).join(jsonString(text)))};
       return {name: f.name, bytes: fromBase64(f.b64)};
     };
     return zipStored(kit.files.map(entry));
   }
 
-  return {fromBase64, toBase64, utf8, crc32, gzipStored, zipStored, rewriteRecord, mogrtWithWords, MAGIC};
+  return {fromBase64, toBase64, utf8, crc32, gzipStored, zipStored, rewriteRecord, mogrtWithWords, identities, MAGIC};
 }));

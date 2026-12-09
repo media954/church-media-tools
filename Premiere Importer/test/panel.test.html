@@ -682,6 +682,27 @@ test('A copy is a real template: stored ZIP with definition, thumbnail and proje
   }
 });
 
+test('Each copy is its own template: new IDs used consistently, and its words keyed by their real length', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}});
+  const M = P.w.MTMogrt, kits = P.w.MTTemplateKits;
+  for (const style of ['Gold with black box.mogrt', 'White single-word.mogrt']) {
+    const kit = kits[style], ids = M.identities(kit);
+    ok(ids.length >= 4, style + ': template, source and clip IDs found (' + ids.length + ')');
+    const a = new TextDecoder().decode(M.mogrtWithWords(kit, 'Grace')), b = new TextDecoder().decode(M.mogrtWithWords(kit, 'peace'));
+    for (const id of ids) ok(!a.includes(id) && !b.includes(id), style + ': the style’s ID ' + id + ' is gone');
+    const capsule = t => t.match(/"capsuleID":"([0-9a-f-]{36})"/)[1];
+    ok(capsule(a) !== capsule(b), style + ': each copy its own template ID');
+    // The source ID appears in the definition once and in the project 3 times, the same new one each time.
+    const source = a.match(/"sourceInfoLocalized":\{"[^"]+":\{[\s\S]*?"id":"([0-9a-f-]{36})"/)[1];
+    eq(a.split(source).length - 1, 4, style + ': new source ID used everywhere the old one was');
+    // The words' key: 12 random bytes, then the record's length + 12.
+    const record = M.rewriteRecord(M.fromBase64(kit.record), kit.old, 'Grace');
+    const key = a.match(/BinaryHash="([0-9a-f-]+)">[A-Za-z0-9+\/=]{200,}/)[1];
+    eq(parseInt(key.slice(-8), 16), record.length + 12, style + ': key says the real length');
+    ok(key !== b.match(/BinaryHash="([0-9a-f-]+)">[A-Za-z0-9+\/=]{200,}/)[1], style + ': each copy its own key');
+  }
+});
+
 test('Many cues, double-clicked: each caption once; adding again adds nothing', async () => {
   const P = await panel({sequence: {name: 'Short 4x5'}, slowInsert: 20});
   await P.choose(file(SERMON));

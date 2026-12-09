@@ -5,6 +5,32 @@ of the repository, under the Media Tools release they came with. A panel release
 number, so the Media Downloader app doesn't offer an update for it. Update the panel from its own **Update to …**
 button, or install the `.ccx` from `release/`.
 
+## 2.5.11: Each caption is its own template
+
+**Import Styled Captions 2.5.11** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.11%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.11.ccx))
+
+A look across every White report (2.5.3 to 2.5.9) for one cause, instead of one more patch per symptom:
+
+- Each caption is placed from its own copy of the style's template, with its words written in. But every copy
+  kept the style's **template ID** (`capsuleID`), source ID and clip IDs. Its words' data also kept the
+  style's **BinaryHash**: a 12-byte hash and then the data's length + 12, so the wrong length for every copy.
+  To Premiere, 72 White captions were 72 differing versions of one template.
+- That fits what the Mac showed: lengths back to exactly the template's own 81 frames (captions 22, 46),
+  names back to Premiere's default "Graphic" on captions placed earlier (29, Gold 13, and 5 in 2.5.3), graphics
+  dropped mid-edit ("A nullptr was dereferenced") or never shown (9, 18, 29, 40, 46, 47, 53). Failures were more
+  likely the more captions there were: White's 72 rarely finished, Gold's 21 usually did. And they got further
+  after a fresh start.
+- Not proven: the hash's method isn't known, and Premiere's internals aren't visible.
+
+What changed:
+
+- **Every copy gets new IDs:** template, source and clip IDs, each new one used everywhere the old one was.
+  Its words' data gets a key of its own with the right length. The hash part is random, since the method isn't
+  known; Premiere already accepted keys that didn't match.
+- The 2.5.6–2.5.10 safety nets stay: the second insert, the checks, redoing a dropped caption, the final check.
+- Premiere may now list each caption as a template of its own (say, in a bin). If so, that's expected.
+- Tests: panel 90/90, core 49/49. Not yet run in Premiere.
+
 ## 2.5.10: A graphic that won't show is inserted again through fresh handles
 
 **Import Styled Captions 2.5.10** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.10%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.10.ccx))
