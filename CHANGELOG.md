@@ -2,6 +2,16 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.19.1: A checklist for testing the Premiere panel on the Mac
+
+- Added [`docs/claude-prompts/2026-12-09-mac-checks-request.md`](docs/claude-prompts/2026-12-09-mac-checks-request.md), for the Mac reviewer. It asks for:
+  - a code review of 2.2.0;
+  - Premiere 27 checks of the CEP captions-track route and the UXP SRT route;
+  - the exact by-hand steps for Track Style and Upgrade caption to graphic;
+  - whether Premiere 27 overwrites captions onto an existing Subtitle track;
+  - byte dumps of the saved SRTs.
+- No change to the app or the plugin. Import Styled Captions is still 2.2.0.
+
 ## 1.19.0: The UXP plugin saves an SRT; the CEP captions track retries safely
 
 **Import Styled Captions 2.2.0** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.2.0%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.2.0.ccx))
