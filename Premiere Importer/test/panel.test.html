@@ -151,7 +151,8 @@ const MOCK = String.raw`
         if (T.undoNameAtInsert && T.insertNo === T.undoNameAtInsert.at) video[index][T.undoNameAtInsert.of - 1]._undoName();
         // stretchAtInsert {at, of}: as that insert goes in, caption "of" gets 5 frames longer
         if (T.stretchAtInsert && T.insertNo === T.stretchAtInsert.at) video[index][T.stretchAtInsert.of - 1]._stretch(5);
-        const vanish = T.vanish === true || T.vanish === T.insertNo;
+        const vanish = T.vanish === true || T.vanish === T.insertNo || T.vanishNext;
+        T.vanishNext = false;
         if (!vanish && T.lateShow) setTimeout(() => video[index].push(item), T.lateShow);
         else if (!vanish) video[index].push(item);
         if (T.doubleInsert) video[index].push(makeItem(index, Number(at.ticks), ownName));
@@ -211,7 +212,20 @@ const MOCK = String.raw`
   };
   const ppro = {
     Project: {getActiveProject: async () => later(project)},
-    SequenceEditor: {getEditor: s => s._editor},
+    /* staleEditorFrom n: from insert n on, the editor that made the earlier ones hands graphics back that never
+       show (the Mac, 2.5.9, White caption 53); an editor got afterwards works. */
+    SequenceEditor: {getEditor: s => {
+      const w = {
+        insertMogrtFromPath(...a) {
+          if (T.staleEditorFrom && (w._stale || (!T.staleDone && (T.insertNo || 0) + 1 >= T.staleEditorFrom))) {
+            w._stale = T.staleDone = true; T.vanishNext = true;
+          }
+          return s._editor.insertMogrtFromPath(...a);
+        },
+        createRemoveItemsAction: sel => s._editor.createRemoveItemsAction(sel),
+      };
+      return w;
+    }},
     TickTime: {createWithTicks: s => ({ticks: String(s)})},
     Constants: {TrackItemType: {CLIP: 1}, MediaType: {ANY: 0}},
   };
@@ -1457,7 +1471,7 @@ test('A graphic that never shows on a later caption (the Mac’s White cues 29, 
   eq([P.T._seq._video[1].length, P.T.inserts, P.T.removed], [plan.length, plan.length + 1, 0], 'each caption once; one extra insert');
   P.click('troubleToggle');
   const r = P.text('lastReport');
-  ok(/ok insert \(caption 3: nothing showed in 10 s, so it was inserted again; that one showed\)/.test(r), r);
+  ok(/ok insert \(caption 3: nothing showed in 10 s, so it was inserted again with fresh handles; that one showed\)/.test(r), r);
   ok(/Timings \(ms, last \d+ captions\):\n  c1 insert \d+, seen \d+, text \d+, length \d+, name \d+ = \d+ ok/.test(r), r);
   ok(/ok final \(all \d+ named and in place\)/.test(r), r);
 });
@@ -1529,6 +1543,16 @@ test('No redo when the error also changed an earlier caption', async () => {
   ok(/^Stopped at length on caption 4/.test(said) && /changed captions added before it/.test(said), said);
   P.click('troubleToggle');
   ok(!/ok redo/.test(P.text('lastReport')), 'not added again');
+});
+
+test('An editor that stops placing graphics (the Mac’s White caption 53) is swapped for a fresh one, and the run finishes', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, insertName: 'Graphic', staleEditorFrom: 4});
+  await P.choose(file(SERMON));
+  const said = await P.add(30000);
+  ok(/^Added \d+ captions on V2\./.test(said), said);
+  P.click('troubleToggle');
+  ok(/ok insert \(caption 4: nothing showed in 10 s, so it was inserted again with fresh handles; that one showed\)/.test(P.text('lastReport')), P.text('lastReport'));
+  ok(/ok final \(all \d+ named and in place\)/.test(P.text('lastReport')), 'final');
 });
 
 test('A report is saved before each caption, so it survives Premiere quitting', async () => {

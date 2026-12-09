@@ -229,6 +229,19 @@ async function readSequence() {
           endFrame: await frame(sequence.getEndTime()), width: size.width, height: size.height};
 }
 
+/* New handles for the project, timeline and editor, for the same timeline (its guid): Premiere can stop placing
+   inserts made through the old ones. Says what it did, for the report. */
+async function freshHandles(info) {
+  if (info.cep || info.demo) return '';
+  try {
+    const project = await ppro.Project.getActiveProject();
+    const sequence = project && await project.getActiveSequence();
+    if (!sequence || String(sequence.guid) !== info.guid) return ' (with the old handles: the timeline in front isn’t this one)';
+    Object.assign(info, {project, sequence, editor: ppro.SequenceEditor.getEditor(sequence)});
+    return ' with fresh handles';
+  } catch (e) { return ` (with the old handles: ${C.errorInfo(e).message})`; }
+}
+
 // Reads the active sequence again; the header follows it unless something is running.
 async function refreshSequence() {
   if (busy) return;
@@ -1183,11 +1196,14 @@ async function insertCaption(run, index, frames, name) {
     placed = await findPlaced(info, track.index, frames, name, before, LATE_WAIT);
     if (nothing(placed)) {
       await pause(1000);
+      /* The second try goes through fresh handles for the project, timeline and its editor: on the Mac (2.5.9,
+         White caption 53) a second insert through the same ones didn't show either, after 52 that did. */
+      const fresh = await freshHandles(info);
       items = await insertOnce();
       placed = await findPlaced(info, track.index, frames, name, before, SHOW_WAIT);
       placed.again = true;
       noteStep(attempt, 'insert', !!placed.item, `caption ${index + 1}: nothing showed in ${(SHOW_WAIT + LATE_WAIT) / 1000} s, `
-        + `so it was inserted again; ${placed.item ? 'that one showed' : 'that one didn’t show either'}`);
+        + `so it was inserted again${fresh}; ${placed.item ? 'that one showed' : 'that one didn’t show either'}`);
     }
   }
   lap('seen');

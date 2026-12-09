@@ -5,6 +5,28 @@ of the repository, under the Media Tools release they came with. A panel release
 number, so the Media Downloader app doesn't offer an update for it. Update the panel from its own **Update to …**
 button, or install the `.ccx` from `release/`.
 
+## 2.5.10: A graphic that won't show is inserted again through fresh handles
+
+**Import Styled Captions 2.5.10** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.10%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.10.ccx))
+
+From `docs/claude-prompts/2026-12-09-22-52-05-premiere-panel-logs.md` (Send to GitHub, 2.5.9, White, empty V3):
+
+- **52 of 72 placed and checked in one run**, each in 10–35 ms. No slow-down before it stopped, so pacing
+  still isn't indicated.
+- **Caption 53 stopped:** Premiere handed a graphic back that never reached V3, then the same again on 2.5.6's
+  second insert. Nothing was half-done.
+- The update check worked: it read 2.5.9 from GitHub and offered nothing, correctly.
+
+What changed:
+
+- The second insert now goes through **fresh handles** for the project, timeline and its editor, taken again
+  from Premiere, as long as the same timeline is still in front. Until now both inserts used the handles from
+  the start of the run. Whether stale handles are the cause is a guess, but Resume, which starts fresh, has
+  always got past these stops. The report says "inserted again with fresh handles".
+- If it still doesn't show, the run stops as before, and **Add the remaining** carries on.
+- Tests: panel 89/89 (an editor that stops placing graphics, swapped for a fresh one). Core 49/49. Not yet run
+  in Premiere.
+
 ## 2.5.9: The update check says what it did
 
 **Import Styled Captions 2.5.9** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.9%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.9.ccx))
