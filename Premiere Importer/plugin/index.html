@@ -14,85 +14,98 @@
     </div>
     <p id="timeline" class="timeline">Timeline · looking…</p>
     <p id="updateNote" class="hint is-hidden" role="status"></p>
+    <nav class="tabs" role="tablist">
+      <button id="captionsTab" class="tab is-active" role="tab" aria-selected="true">Captions</button>
+      <button id="troubleToggle" class="tab" role="tab" aria-selected="false" aria-expanded="false">Troubleshooting</button>
+    </nav>
   </header>
   <!-- Start-up problems: always visible, even if the rest of the panel can't start. -->
   <p id="startup" class="error-text is-hidden" role="alert"></p>
 
-  <section class="group">
-    <h2>Caption file</h2>
-    <button id="choose" class="wide tall">Choose caption file…</button>
-    <div id="fileRow" class="file-row is-hidden">
-      <span id="fileName" class="file-name"></span>
-      <button id="change" class="quiet">Change</button>
-    </div>
-    <p id="fileSummary" class="hint is-hidden"></p>
-    <p id="fileNote" class="hint is-hidden"></p>
-    <p id="fileError" class="error-text is-hidden" role="alert"></p>
-  </section>
-
-  <section class="group">
-    <h2><label for="preset">Style</label></h2>
-    <select id="preset" class="wide"></select>
-    <div id="colourRow" class="colour-row">
-      <label for="colour">Text colour</label>
-      <span id="colourDot" class="colour-dot"></span>
-      <select id="colour"></select>
-    </div>
-    <div id="sample" class="sample"><span id="sampleText"></span></div>
-  </section>
-
-  <section class="group">
-    <h2>Placement</h2>
-    <div class="settings">
-      <div id="outputRow" class="row is-hidden"><label for="output">Add as</label><select id="output"></select></div>
-      <p id="outputNote" class="row-note is-hidden"></p>
-      <div class="row"><label for="placement">Start at</label>
-        <select id="placement"><option value="start">Timeline start</option><option value="playhead">Playhead</option></select>
+  <div id="captionsPage" class="page">
+    <section class="card">
+      <h2>Caption file</h2>
+      <button id="choose" class="wide tall">Choose caption file…</button>
+      <div id="fileRow" class="file-row is-hidden">
+        <span id="fileName" class="file-name"></span>
+        <button id="change" class="quiet">Change</button>
       </div>
-      <p id="startTime" class="row-note is-hidden"></p>
-      <div id="wordsRow" class="row"><label for="maxWords">Words per caption</label><select id="maxWords"></select></div>
-      <p id="oneWord" class="row-note is-hidden">One word at a time.</p>
-      <p id="cueNote" class="row-note is-hidden">This file has whole-caption timing; each caption keeps its original time.</p>
-      <label id="splitRow" class="row check is-hidden"><input type="checkbox" id="split"> Split long captions (times are estimated)</label>
-    </div>
-  </section>
+      <p id="fileSummary" class="hint is-hidden"></p>
+      <p id="fileNote" class="hint is-hidden"></p>
+      <p id="fileError" class="error-text is-hidden" role="alert"></p>
+    </section>
 
-  <p id="warning" class="warning is-hidden"></p>
-
-  <section class="group action">
-    <button id="import" class="primary wide tall">Add captions to timeline</button>
-    <p id="importReason" class="hint"></p>
-    <div id="feedback" class="feedback is-hidden" role="status">
-      <p id="feedbackText"></p>
-      <div class="feedback-actions">
-        <button id="stop" class="is-hidden">Stop</button>
-        <button id="copy" class="quiet is-hidden">Copy details</button>
+    <section class="card">
+      <h2><label for="preset">Style</label></h2>
+      <select id="preset" class="wide"></select>
+      <div id="colourRow" class="colour-row">
+        <label for="colour">Text colour</label>
+        <span id="colourDot" class="colour-dot"></span>
+        <select id="colour"></select>
       </div>
-    </div>
-  </section>
+      <div id="sample" class="sample"><span id="sampleText"></span></div>
+    </section>
 
-  <footer class="foot">
-    <button id="troubleToggle" class="quiet disclosure">Troubleshooting ▸</button>
-    <div id="trouble" class="is-hidden">
-      <p class="label">Last import</p>
-      <pre id="lastReport">No import yet.</pre>
-      <button id="copyLast" class="quiet">Copy details</button>
+    <section class="card">
+      <h2>Placement</h2>
+      <div class="settings">
+        <div id="outputRow" class="row is-hidden"><label for="output">Add as</label><select id="output"></select></div>
+        <p id="outputNote" class="row-note is-hidden"></p>
+        <div class="row"><label for="placement">Start at</label>
+          <select id="placement"><option value="start">Timeline start</option><option value="playhead">Playhead</option></select>
+        </div>
+        <p id="startTime" class="row-note is-hidden"></p>
+        <div id="wordsRow" class="row"><label for="maxWords">Words per caption</label><select id="maxWords"></select></div>
+        <p id="oneWord" class="row-note is-hidden">One word at a time.</p>
+        <p id="cueNote" class="row-note is-hidden">This file has whole-caption timing; each caption keeps its original time.</p>
+        <label id="splitRow" class="row check is-hidden"><input type="checkbox" id="split"> Split long captions (times are estimated)</label>
+      </div>
+    </section>
+
+    <p id="warning" class="warning is-hidden"></p>
+
+    <section class="action">
+      <button id="import" class="primary wide tall">Add captions to timeline</button>
+      <p id="importReason" class="hint"></p>
+      <div id="feedback" class="feedback is-hidden" role="status">
+        <p id="feedbackText"></p>
+        <div class="feedback-actions">
+          <button id="stop" class="is-hidden">Stop</button>
+          <button id="copy" class="quiet is-hidden">Copy details</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="trouble" class="page is-hidden" role="tabpanel">
+    <section class="card">
+      <div class="card-head"><h2>Last import</h2><button id="copyLast" class="quiet">Copy details</button></div>
+      <pre id="lastReport" class="log">No import yet.</pre>
       <p id="copyNote" class="hint is-hidden"></p>
-      <p class="label">Test graphics</p>
+      <button id="sendLogs" class="primary wide">Send to GitHub…</button>
+      <p class="hint">Opens a new file in docs/claude-prompts on GitHub with this report and the test report filled in
+        (file, timeline and project names are left out). It’s saved only when you click Commit changes there.</p>
+      <p id="sendNote" class="hint is-hidden" role="status"></p>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Test graphics</h2><button id="copyTest" class="quiet is-hidden">Copy test report</button></div>
       <p class="hint">Inserts one sample graphic per style on a new track of the open timeline and reports what Premiere
-        did. Use a disposable sequence, and delete the samples afterwards. It never runs by itself.</p>
-      <button id="testInsert">Insert test graphics…</button>
-      <div id="testConfirm" class="is-hidden">
+        did. Use a spare sequence, and delete the samples afterwards. It never runs by itself.</p>
+      <button id="testInsert" class="wide">Insert test graphics…</button>
+      <div id="testConfirm" class="confirm is-hidden">
         <p id="testConfirmText" class="hint"></p>
         <button id="testGo" class="primary">Insert into this timeline</button>
         <button id="testCancel" class="quiet">Cancel</button>
       </div>
-      <pre id="checkReport"></pre>
-      <button id="copyTest" class="quiet is-hidden">Copy test report</button>
-      <p class="label">Updates</p>
-      <button id="checkUpdate">Check for updates</button>
-    </div>
-  </footer>
+      <pre id="checkReport" class="log"></pre>
+    </section>
+
+    <section class="card">
+      <h2>Updates</h2>
+      <button id="checkUpdate" class="wide">Check for updates</button>
+    </section>
+  </div>
 </main>
 <script src="captions-core.js"></script>
 <script src="mogrt-words.js"></script>

@@ -401,6 +401,47 @@ async function copyDetails(button, report) {
   }
 }
 
+/* Send to GitHub: opens a new file in the repository's docs/claude-prompts folder, filled in with the last
+   import and test reports (private names are already taken out), for the editor to commit in the browser.
+   Nothing is sent without them clicking Commit there. The full text is also copied, in case the link has to
+   be shortened. */
+const GITHUB_NEW = 'https://github.com/media954/church-media-tools/new/main/docs/claude-prompts';
+const LINK_LIMIT = 7000;   // characters of text that fit in the link
+
+function logsFile(now) {
+  const parts = [`# Import Styled Captions ${C.PLUGIN_VERSION} logs`, '',
+    `Sent from the panel's Send to GitHub button, ${now.toISOString()}${hostName ? `, ${hostName}` : ''}.`, ''];
+  const report = lastReport || storedReport(), test = storedTest();
+  parts.push('## Last import', '', '```text', report || 'No import yet.', '```', '');
+  if (test) parts.push('## Test graphics', '', '```text', test, '```', '');
+  return parts.join('\n');
+}
+
+function logsLink(text, now) {
+  const name = `${now.toISOString().slice(0, 19).replace(/[T:]/g, '-')}-premiere-panel-logs.md`;
+  let body = text;
+  if (encodeURIComponent(body).length > LINK_LIMIT * 3) {
+    while (encodeURIComponent(body).length > LINK_LIMIT * 3) body = body.slice(0, Math.floor(body.length * 0.9));
+    body += '\n\n… (shortened to fit the link; paste the rest from the clipboard)\n';
+  }
+  return {name, url: `${GITHUB_NEW}?filename=${encodeURIComponent(name)}&value=${encodeURIComponent(body)}`, shortened: body !== text};
+}
+
+async function sendLogs() {
+  const now = new Date();
+  const text = logsFile(now);
+  const link = logsLink(text, now);
+  const copied = await copyText(text);
+  let opened = false;
+  try {
+    if (env.kind === 'cep') { window.cep.util.openURLInDefaultBrowser(link.url); opened = true; }
+    else if (uxp && uxp.shell) opened = !(await uxp.shell.openExternal(link.url, 'Opens GitHub with the troubleshooting details, to commit.'));
+  } catch (e) { opened = false; }
+  show('sendNote', opened
+    ? `GitHub is open with “${link.name}” filled in. Click Commit changes there to save it.${link.shortened ? ' It was shortened to fit; the full text is on the clipboard.' : ''}`
+    : `GitHub couldn’t be opened from here.${copied ? ' The details are on the clipboard: paste them into a new file in docs/claude-prompts.' : ''}`);
+}
+
 // ---- The import report -----------------------------------------------------------------------------
 
 function storedReport() {
@@ -539,13 +580,13 @@ async function chooseFile() {
   if (env.kind === 'demo') {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.srt,.json';
+    input.accept = '.srt,.vtt,.json';
     input.onchange = async () => { const f = input.files[0]; if (f) useFile(f.name, await f.text()); };
     input.click();
     return;
   }
   if (env.kind === 'cep') {
-    const chosen = window.cep.fs.showOpenDialogEx(false, false, 'Choose a caption file', '', ['json', 'srt']);
+    const chosen = window.cep.fs.showOpenDialogEx(false, false, 'Choose a caption file', '', ['json', 'srt', 'vtt']);
     const path = chosen && !chosen.err && chosen.data && chosen.data[0];
     if (!path) return;   // cancelled: keep what was chosen before
     const read = window.cep.fs.readFile(path);
@@ -554,7 +595,7 @@ async function chooseFile() {
     return;
   }
   if (env.kind !== 'premiere') { show('startup', 'This panel only works inside Premiere.'); return; }
-  let entry = await uxp.storage.localFileSystem.getFileForOpening({types: ['json', 'srt']});
+  let entry = await uxp.storage.localFileSystem.getFileForOpening({types: ['json', 'srt', 'vtt']});
   if (Array.isArray(entry)) entry = entry[0];
   if (!entry) return;   // cancelled: keep what was chosen before
   const text = await entry.read({format: uxp.storage.formats.utf8});
@@ -860,13 +901,21 @@ async function insertCaption(run, index, frames, name) {
   let item = items.find(i => i && typeof i.getComponentChain === 'function') || null;
 
   if (ctx.first) {   // the first one proves the track: it gained exactly one clip, and nothing else moved
-    const after = await countOn(info, track.index);
+    let after = await countOn(info, track.index);
+    for (let wait = 1; after !== run.count + 1 && after !== -1 && wait <= 6; wait++) {   // Premiere may still be placing it
+      await pause(250);
+      after = await countOn(info, track.index);
+    }
     if (after !== run.count + 1 || (run.before !== undefined && await snapshot(info, track.index) !== run.before)) {
+      let now = '';
+      try { now = describeTracks(await scanTracks(info)); } catch (x) { now = `unknown (${C.errorInfo(x).message})`; }
+      const kinds = items.map(i => !i ? 'nothing' : typeof i.getComponentChain === 'function' ? 'video clip' : (i.constructor && i.constructor.name) || typeof i);
       const err = staged(problem(after === -1
         ? `Premiere didn’t make a new video track V${track.index + 1} for the captions.`
         : after !== run.count + 1 ? `The graphic didn’t land on V${track.index + 1} as expected (it has ${after} `
           + `clip${after === 1 ? '' : 's'}, not ${run.count + 1}; Premiere handed back ${items.length} item${items.length === 1 ? '' : 's'}).`
         : 'Adding a caption moved other clips.', 'track'), 'track', ctx);
+      err.message += ` Video tracks after 1.5 s: ${now}. Handed back: ${kinds.join(', ') || 'nothing'}.`;
       if (item) {
         try { await removeItem(info, item, track.index, after - 1); err.cleanup = 'the graphic was taken out again'; }
         catch (c) { err.cleanup = `couldn’t take the graphic out: ${C.errorInfo(c).message}`; }
@@ -1102,8 +1151,12 @@ async function addCaptions() {
 
 function openTrouble(open) {
   setHidden($('trouble'), !open);
-  $('troubleToggle').textContent = open ? 'Troubleshooting ▾' : 'Troubleshooting ▸';
+  setHidden($('captionsPage'), open);
+  setClass($('troubleToggle'), 'is-active', open);
+  setClass($('captionsTab'), 'is-active', !open);
   $('troubleToggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+  $('troubleToggle').setAttribute('aria-selected', open ? 'true' : 'false');
+  $('captionsTab').setAttribute('aria-selected', open ? 'false' : 'true');
   if (open) $('lastReport').textContent = lastReport || storedReport() || 'No import yet.';
 }
 
@@ -1300,7 +1353,9 @@ function start() {
   on('copy', 'click', () => copyDetails($('copy')));
   on('copyLast', 'click', () => copyDetails($('copyLast')));
   on('copyTest', 'click', () => copyDetails($('copyTest'), storedTest() || $('checkReport').textContent));
-  on('troubleToggle', 'click', () => openTrouble(/is-hidden/.test($('trouble').className)));
+  on('troubleToggle', 'click', () => openTrouble(true));
+  on('captionsTab', 'click', () => openTrouble(false));
+  on('sendLogs', 'click', sendLogs);
   on('testInsert', 'click', askTest);
   on('testGo', 'click', testGraphics);
   on('testCancel', 'click', () => setHidden($('testConfirm'), true));

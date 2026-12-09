@@ -1,91 +1,107 @@
-/* Media Tools' colours. One scroll area: main is pinned to the panel's own edges (whatever size Premiere
-   gives the dock or the floating window) and scrolls inside them; the page itself never scrolls, so
-   nothing jumps when sections appear or disappear. One column for a narrow dock: small labels, one
-   settings list with hairline rows, one bold action, and the troubleshooting tucked in the footer.
-   UXP has no flex gap, so spacing is margins. */
+/* The look of The Anime Scripter panel: Adobe's dark grey (#1d1d1d) with raised cards (#2d2d2d tint,
+   8px corners, a 10% white hairline), Spectrum blue for the action, tabs along the top. One scroll area:
+   main is pinned to the panel's own edges and scrolls inside them, so nothing jumps when sections appear or
+   disappear. UXP has no flex gap, so spacing is margins. */
 html, body { height: 100%; margin: 0; overflow: hidden; }
-body { color: #eeeef1; background: #171719; font: 13px/1.4 system-ui, sans-serif; }
+body { color: #ffffff; background: #1d1d1d;
+       font: 13px/1.4 adobe-clean, "Adobe Clean", "Source Sans Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 main { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow-x: hidden; overflow-y: auto;
-       box-sizing: border-box; padding: 16px; background: #1c1c1f; }
+       box-sizing: border-box; padding: 12px 12px 16px; background: #1d1d1d; }
 p, .file-name, .warning, pre, .feedback { overflow-wrap: break-word; word-wrap: break-word; word-break: break-word; }
 p { margin: 0; }
 /* Doubled so it outranks every display rule below (flex rows, block buttons). */
 .is-hidden.is-hidden { display: none; }
 
-/* Header: title, version (or the update button) on one line; the timeline under it. */
-.head { margin-bottom: 18px; }
+/* Header: title and version (or the update pill), the timeline, then the tabs. */
+.head { margin-bottom: 12px; }
 .title-row { display: flex; align-items: center; }
-h1 { flex: 1; font-size: 18px; font-weight: 600; margin: 0; color: #eeeef1; }
-.version { font-size: 11.5px; color: #6d6d76; }
-.timeline { font-size: 12.5px; color: #a5a5ae; margin-top: 2px; }
-.timeline.missing { color: #ef8a7d; }
+h1 { flex: 1; font-size: 16px; font-weight: 700; margin: 0; color: #ffffff; }
+.version { font-size: 11px; color: rgba(255, 255, 255, .5); }
+.timeline { font-size: 12px; color: rgba(255, 255, 255, .7); margin-top: 2px; }
+.timeline.missing { color: #ff7b72; }
 
-.group { margin-bottom: 16px; }
-h2 { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; margin: 0 0 6px; color: #8d8d96; }
+.tabs { display: flex; margin-top: 10px; border-bottom: 1px solid rgba(255, 255, 255, .1); }
+button.tab { flex: 1; background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+             color: rgba(255, 255, 255, .6); font-size: 12.5px; font-weight: 600; padding: 6px 4px 7px; margin-bottom: -1px; }
+button.tab:hover { background: transparent; color: #ffffff; }
+button.tab.is-active { color: #ffffff; border-bottom-color: #2680eb; }
+
+/* Cards: one per part of the job. */
+.card { padding: 12px; margin-bottom: 10px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .1);
+        background: rgba(255, 255, 255, .03); }
+.card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.card-head h2 { margin: 0; }
+h2 { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; margin: 0 0 8px;
+     color: rgba(255, 255, 255, .7); }
 h2 label { font: inherit; }
-.label { font-weight: 600; margin: 12px 0 6px; }
-.hint { color: #a5a5ae; font-size: 12px; margin-top: 6px; }
-.error-text { color: #ef8a7d; font-size: 12.5px; margin-top: 6px; }
+.hint { color: rgba(255, 255, 255, .6); font-size: 12px; margin-top: 6px; }
+.error-text { color: #ff7b72; font-size: 12.5px; margin-top: 6px; }
 
-button { color: #eeeef1; background: #29292e; border: 1px solid #38383f; border-radius: 6px; padding: 4px 10px; font-size: 13px; }
-button:hover { background: #323238; border-color: #45454d; }
-button:focus, select:focus, input:focus { outline: 2px solid #aebcf7; outline-offset: 1px; }
-button.primary { font-weight: 600; color: #171719; background: #aebcf7; border-color: #aebcf7; }
-button.primary:hover { background: #c3cdf9; border-color: #c3cdf9; }
-/* The app's soft glow on coloured controls: 4px, no spread, about 11% of the colour (ignored where UXP lacks it). */
-button.primary:enabled, button.pill:enabled { box-shadow: 0 0 4px 0 rgba(174, 188, 247, .11); }
-.feedback.done { box-shadow: 0 0 4px 0 rgba(174, 188, 247, .11); }
-button:disabled, button.primary:disabled { color: #6d6d76; background: #222225; border-color: #38383f; }
-button.quiet { background: transparent; border-color: transparent; color: #aebcf7; padding: 2px 4px; }
-button.quiet:hover { background: #29292e; }
+button { color: #ffffff; background: #3a3a3a; border: 1px solid rgba(255, 255, 255, .1); border-radius: 4px;
+         padding: 4px 10px; font-size: 12.5px; font-family: inherit; }
+button:hover { background: #454545; }
+button:focus, select:focus, input:focus { outline: 2px solid #82baff; outline-offset: 1px; }
+button.primary { font-weight: 700; color: #ffffff; background: #2680eb; border-color: #2680eb; border-radius: 16px; }
+button.primary:hover { background: #378ef0; border-color: #378ef0; }
+button.primary:enabled, button.pill:enabled { box-shadow: 0 0 4px 0 rgba(38, 128, 235, .2); }
+button:disabled, button.primary:disabled { color: rgba(255, 255, 255, .35); background: #2d2d2d;
+                                           border-color: rgba(255, 255, 255, .1); box-shadow: none; }
+button.quiet { background: transparent; border-color: transparent; color: #82baff; padding: 2px 4px; }
+button.quiet:hover { background: rgba(255, 255, 255, .06); }
 button.wide, select.wide { display: block; width: 100%; box-sizing: border-box; }
-button.tall { height: 36px; }
-.action button.tall { height: 40px; }
-select { color: #eeeef1; background: #29292e; border: 1px solid #38383f; border-radius: 6px; height: 28px; }
-select:disabled { color: #6d6d76; }
+button.tall { height: 34px; }
+.action button.tall { height: 38px; }
+select { color: #ffffff; background: #2d2d2d; border: 1px solid rgba(255, 255, 255, .15); border-radius: 4px; height: 28px;
+         font-family: inherit; }
+select:disabled { color: rgba(255, 255, 255, .35); }
 
-/* The update offer: a small accent pill in place of the version. */
-button.pill { font-size: 11.5px; font-weight: 600; padding: 2px 10px; border-radius: 11px; color: #171719;
-              background: #aebcf7; border-color: #aebcf7; }
-button.pill:hover { background: #c3cdf9; }
-button.pill:disabled { color: #a5a5ae; background: #29292e; border-color: #38383f; }
+/* The update offer: a small blue pill in place of the version. */
+button.pill { font-size: 11px; font-weight: 700; padding: 2px 10px; border-radius: 11px; background: #2680eb; border-color: #2680eb; }
+button.pill:hover { background: #378ef0; }
+button.pill:disabled { color: rgba(255, 255, 255, .6); background: #2d2d2d; border-color: rgba(255, 255, 255, .1); }
 
-.file-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; background: #222225;
-            border: 1px solid #38383f; border-radius: 6px; }
+.file-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; background: rgba(0, 0, 0, .2);
+            border: 1px solid rgba(255, 255, 255, .1); border-radius: 6px; }
 .file-name { flex: 1; min-width: 0; margin-right: 8px; }
 
 /* Text colour, directly under Style: label, a dot of the colour, and its named menu. */
 .colour-row { display: flex; align-items: center; margin-top: 8px; }
-.colour-row label { flex: 1; color: #eeeef1; }
+.colour-row label { flex: 1; }
 .colour-dot { width: 12px; height: 12px; border-radius: 6px; margin-right: 8px; border: 1px solid rgba(255, 255, 255, .25);
               box-sizing: border-box; }
 .colour-row select { width: 150px; }
-.sample { position: relative; height: 52px; margin-top: 8px; background: #222225; border: 1px solid #38383f;
+.sample { position: relative; height: 56px; margin-top: 8px; background: #111111; border: 1px solid rgba(255, 255, 255, .1);
           border-radius: 6px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
 #sampleText { max-width: 92%; text-align: center; line-height: 1.15; padding: 1px 6px; overflow: hidden; }
 
 /* One list of settings: label left, control right, hairlines between rows. */
-.settings { background: #222225; border: 1px solid #38383f; border-radius: 6px; padding: 0 10px; }
-.row { display: flex; justify-content: space-between; align-items: center; min-height: 36px; }
-.settings .row { border-top: 1px solid #2f2f35; }
+.settings { padding: 0; }
+.row { display: flex; justify-content: space-between; align-items: center; min-height: 34px; }
+.settings .row { border-top: 1px solid rgba(255, 255, 255, .07); }
 .settings .row:first-child { border-top: 0; }
 .row select { width: 150px; }
-.row-note { color: #a5a5ae; font-size: 12px; margin-top: -4px; padding-bottom: 8px; }
-.check { display: flex; align-items: center; color: #eeeef1; }
+.row-note { color: rgba(255, 255, 255, .6); font-size: 12px; margin-top: -4px; padding-bottom: 8px; }
+.check { display: flex; align-items: center; }
 .settings .check { justify-content: flex-start; padding: 8px 0; }
 .check input { margin-right: 6px; }
 
-.warning { color: #eeeef1; background: #30364c; border-left: 3px solid #aebcf7; border-radius: 4px; padding: 6px 8px; margin-bottom: 16px; }
-.feedback { margin-top: 8px; padding: 8px 10px; border-radius: 6px; background: #222225; border: 1px solid #38383f; }
-.feedback.done { border-color: #aebcf7; }
-.feedback.error { border-color: #ef8a7d; }
-.feedback.error #feedbackText { color: #ef8a7d; }
+.warning { background: rgba(38, 128, 235, .12); border: 1px solid rgba(38, 128, 235, .4); border-radius: 8px;
+           padding: 8px 10px; margin-bottom: 10px; }
+.action { margin: 4px 0 10px; }
+.feedback { margin-top: 8px; padding: 10px 12px; border-radius: 8px; background: rgba(255, 255, 255, .03);
+            border: 1px solid rgba(255, 255, 255, .1); }
+.feedback.done { border-color: rgba(38, 128, 235, .6); background: rgba(38, 128, 235, .08); }
+.feedback.error { border-color: rgba(211, 21, 16, .5); background: rgba(211, 21, 16, .08); }
+.feedback.error #feedbackText { color: #ff7b72; }
 .feedback-actions { margin-top: 4px; }
 .feedback-actions button { margin-right: 6px; }
 
-.foot { border-top: 1px solid #2f2f35; padding-top: 8px; }
-button.quiet.disclosure { padding-left: 0; color: #8d8d96; }
-button.quiet.disclosure:hover { background: transparent; color: #eeeef1; }
-#testConfirm button { margin-right: 6px; margin-top: 6px; }
-#testInsert { margin-top: 6px; }
-pre { white-space: pre-wrap; font-size: 11px; color: #a5a5ae; margin: 6px 0; }
+/* Troubleshooting: reports as dark code boxes. */
+pre.log { white-space: pre-wrap; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+          color: rgba(255, 255, 255, .8); background: rgba(0, 0, 0, .25); border: 1px solid rgba(255, 255, 255, .07);
+          border-radius: 6px; padding: 8px; margin: 0 0 8px; max-height: 260px; overflow-y: auto; }
+pre.log:empty { display: none; }
+#sendLogs { margin-top: 4px; height: 32px; }
+#testInsert { margin: 8px 0; }
+.confirm { margin-bottom: 8px; }
+.confirm button { margin-right: 6px; margin-top: 6px; }

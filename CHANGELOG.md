@@ -2,6 +2,29 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.22.0: Premiere panel: exact Whisper timing, any Whisper JSON, new look, Send to GitHub
+
+**Import Styled Captions 2.4.0** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.4.0%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.4.0.ccx))
+
+- **Caption timing follows the Whisper word times.**
+  - A caption now appears on the frame its first word is spoken. Before, every caption came half a second
+    early (the reading lead meant for the SRT).
+  - A caption leaves half a second after its last word when there's a pause, instead of hanging until the next
+    caption.
+- **Reads any Whisper JSON, not just the Media Tools files:**
+  - Whisper's own `transcript.json` (openai-whisper, faster-whisper, stable-ts), WhisperX, Hugging Face chunks
+    and whisper.cpp. WebVTT captions too.
+  - Pieces of one word and stray punctuation are joined to their word.
+  - A word with no time gets one from its neighbours. Small timing slips are mended instead of refusing the file.
+- **White (one word) always splits**, even a file with only whole-caption timing, so every caption is one word.
+- **White first-graphic check:** the panel now gives Premiere up to 1.5 s to finish placing the graphic before
+  calling it misplaced. If it still fails, the report lists every video track's clip count and what Premiere
+  handed back.
+- **New look**, after The Anime Scripter: Captions and Troubleshooting tabs, cards, Spectrum blue, Adobe's font.
+- **Send to GitHub** (Troubleshooting): opens a new file in `docs/claude-prompts` on GitHub with the last import
+  and test reports filled in, names already taken out. It's saved when you click Commit changes there.
+- Checked in the browser: panel tests 57 of 57 and core tests, including the Whisper formats. Not yet run on the Mac.
+
 ## 1.21.1: Fixes for missing captions and the White style in the Premiere panel
 
 **Import Styled Captions 2.3.1** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.3.1%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.3.1.ccx))

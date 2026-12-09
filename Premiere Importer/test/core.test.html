@@ -107,6 +107,58 @@ test('A renamed file is read by its contents; the title falls back to the name w
   eq(C.readFile('anything.srt', F['02 - CAPTIONS SRT - Sunday Sermon.srt'].text).kind, 'srt');
 });
 
+test('Whisper’s own transcript.json (segments with words, a space before each) is read word by word', () => {
+  const json = JSON.stringify({text: ' Good morning, church. Hallelujah!', language: 'en', segments: [
+    {id: 0, start: 0.4, end: 1.3, text: ' Good morning, church.', words: [
+      {word: ' Good', start: 0.4, end: 0.64, probability: 0.9}, {word: ' morning,', start: 0.72, end: 0.96, probability: 0.9},
+      {word: ' church.', start: 1.04, end: 1.28, probability: 0.9}]},
+    {id: 1, start: 2, end: 3, text: ' Hallelujah!', words: [
+      {word: ' Hallel', start: 2, end: 2.3}, {word: 'ujah', start: 2.3, end: 2.6}, {word: '!', start: 2.6, end: 2.7}]}]});
+  const file = C.readFile('transcript.json', json);
+  eq([file.kind, file.timing, file.lead], ['whisper', 'word', 0]);
+  const words = [].concat(...file.cues.map(c => c.words));
+  eq(words.map(w => w.text), ['Good', 'morning,', 'church.', 'Hallelujah!'], 'pieces of a word and punctuation join it');
+  eq([words[3].start, words[3].end], [2, 2.7]);
+  const captions = C.buildCaptions(file, {maxWords: 4});
+  eq(captions.map(c => [c.start, c.text]), [[0.4, 'Good morning, church.'], [2, 'Hallelujah!']]);
+});
+
+test('WhisperX word_segments: a word with no time gets one from its neighbours; times never run backwards', () => {
+  const file = C.readFile('x.json', JSON.stringify({segments: [], word_segments: [
+    {word: 'Psalm', start: 1, end: 1.4, score: 0.9}, {word: '23'}, {word: 'says', start: 1.9, end: 2.1},
+    {word: 'the', start: 1.8, end: 1.7}, {word: 'Lord', start: 2.3, end: 2.6}]}));
+  eq(file.timing, 'word');
+  const w = file.cues[0].words;
+  eq(w.map(x => x.text).join(' '), 'Psalm 23 says the Lord');
+  eq([w[1].start, w[1].end], [1.4, 1.9], 'the untimed number sits between its neighbours');
+  for (let i = 1; i < w.length; i++) ok(w[i].start >= w[i - 1].start && w[i].end >= w[i].start, `word ${i + 1}`);
+});
+
+test('Hugging Face chunks and whisper.cpp segments are read too', () => {
+  const hf = C.readFile('hf.json', JSON.stringify({text: 'Amen and amen', chunks: [
+    {text: ' Amen', timestamp: [0.5, 0.9]}, {text: ' and', timestamp: [1, 1.2]}, {text: ' amen', timestamp: [1.3, null]}]}));
+  eq([hf.timing, hf.cues[0].words.length], ['word', 3]);
+  eq(hf.cues[0].words[2].end, 1.6, 'an open end gets a short length');
+  const cpp = C.readFile('cpp.json', JSON.stringify({transcription: [
+    {timestamps: {from: '00:00:00,000', to: '00:00:02,000'}, offsets: {from: 0, to: 2000}, text: ' Let us pray.'},
+    {timestamps: {from: '00:00:02,500', to: '00:00:03,000'}, offsets: {from: 2500, to: 3000}, text: ' Amen.'}]}));
+  eq(cpp.timing, 'cue');
+  eq(cpp.cues.map(c => [c.start, c.end, c.text]), [[0, 2, 'Let us pray.'], [2.5, 3, 'Amen.']]);
+});
+
+test('A Media Tools word with a slipped time is mended, not refused', () => {
+  const file = C.readFile('01 - PREMIERE CAPTIONS - X.json', JSON.stringify({schema: 'media-tools/transcript-for-shorts', schema_version: 1,
+    timing_precision: 'word', captions_srt_reading_lead_seconds: 0.5, cues: [{start: 0, end: 2, text: 'Grace and peace', words: [
+      {word: 'Grace', start: 0, end: 0.4}, {word: 'and', start: 0.5, end: 0.45}, {word: 'peace', start: 0.3, end: 1}]}]}));
+  const w = file.cues[0].words;
+  eq(w.map(x => [x.start, x.end]), [[0, 0.4], [0.5, 0.5], [0.5, 1]]);
+});
+
+test('WebVTT captions are read like an SRT', () => {
+  const file = C.readFile('talk.vtt', 'WEBVTT\n\n00:01.000 --> 00:02.500\n<v Pastor>Welcome home.\n\n1\n00:00:03.000 --> 00:00:04.000 align:start\nLet us pray.\n');
+  eq(file.cues, [{start: 1, end: 2.5, text: 'Welcome home.'}, {start: 3, end: 4, text: 'Let us pray.'}]);
+});
+
 test('Corrupt or foreign JSON gets a message naming the files to pick', () => {
   throws(() => C.readFile('01 - PREMIERE CAPTIONS - X.json', '{"cues": [ broken'), /.+/);
   throws(() => C.readFile('other.json', '{"cues": []}'), /01 - PREMIERE CAPTIONS/);
@@ -120,16 +172,24 @@ for (const max of [1, 2, 4, 7, 12]) test(`Regrouping word timings to at most ${m
   if (max === 1) eq(captions.length, spokenWords(file).length, 'one caption per word');
   captions.forEach((c, i) => {
     ok(c.end >= c.start, `caption ${i + 1} ends before it starts`);   // words spoken at once: frames join them
-    if (i) eq(c.start, captions[i - 1].end, `caption ${i + 1} starts where the one before ends`);
+    if (i) ok(captions[i - 1].end <= c.start + 1e-9, `caption ${i} runs into caption ${i + 1}`);
   });
 });
 
-test('Word captions show half a second early, never before zero', () => {
+test('Word captions start when their first word is spoken, and leave half a second after a pause', () => {
   const file = read('Sunday Sermon - SEND FOR SHORTS.json');
   const captions = C.buildCaptions(file, {maxWords: 4});
-  eq(captions[0].start, 0, 'first caption (spoken at 0.4 s)');
+  eq(captions[0].start, 0.4, 'first caption (spoken at 0.4 s)');
   eq(captions[0].text, 'Good morning, church.');
-  eq(+captions[1].start.toFixed(3), 1.46, 'second caption (spoken at 1.96 s)');
+  eq(+captions[0].end.toFixed(3), 1.78, 'gone 0.5 s after “church.” ends (1.28 s), before the pause is over');
+  eq(+captions[1].start.toFixed(3), 1.96, 'second caption (spoken at 1.96 s)');
+  const words = [].concat(...file.cues.map(c => c.words));
+  for (const c of captions) ok(words.some(w => Math.abs(w.start - c.start) < 1e-9), `“${c.text}” starts on a word`);
+});
+
+test('A one-word style splits a file without word times', () => {
+  const file = read('Sunday Welcome - SEND FOR SHORTS.json');
+  ok(C.buildCaptions(file, {preset: 'white', maxWords: 4, cueMode: 'keep'}).every(c => words(c.text) === 1));
 });
 
 test('Default of four words ends captions at sentences and pauses', () => {
@@ -138,10 +198,10 @@ test('Default of four words ends captions at sentences and pauses', () => {
   ok(!captions.slice(0, -1).some(c => /[.!?]\s\S/.test(c.text)), 'a caption runs across a sentence end');
 });
 
-test('Keep original timing: cues stay whole, moved early by the reading lead', () => {
+test('Keep original timing: cues stay whole, on their spoken times', () => {
   const file = read('Sunday Welcome - SEND FOR SHORTS.json');
   const captions = C.buildCaptions(file, {maxWords: 4, cueMode: 'keep'});
-  eq(captions.map(c => [c.start, c.end]), [[0.5, 5.5], [6, 7.5], [7.5, 7.5]]);
+  eq(captions.map(c => [c.start, c.end]), file.cues.map(c => [c.start, c.end]));
   eq(C.overLimit(captions, 4), 1);
   ok(captions.every(c => !c.estimated));
 });
@@ -153,7 +213,7 @@ test('Split approximately: within each cue only, marked estimated, no words lost
   eq(captions.map(c => c.text).join(' '), file.cues.map(c => c.text).join(' '));
   const first = captions.filter(c => c.start < 5.5);
   ok(first.length === 3 && first.every(c => c.estimated), 'the long cue becomes three estimated captions');
-  eq(first[0].start, 0.5); eq(+first[2].end.toFixed(6), 5.5, 'the split ends where the cue did');
+  eq(first[0].start, file.cues[0].start); eq(+first[2].end.toFixed(6), file.cues[0].end, 'the split ends where the cue did');
   ok(!captions.find(c => c.text === 'Let us pray.').estimated, 'a short cue is not marked estimated');
 });
 
@@ -168,7 +228,7 @@ for (const [rate, tpf] of [['29.97', TPF_2997], ['25', TPF_25], ['24', TPF_24]])
   const frames = C.toFrames(captions, tpf, 0);
   C.validate(frames);
   eq(frames.map(c => c.text).join(' '), captions.map(c => c.text).join(' '), 'words');
-  eq(frames[0].start, 0);
+  eq(frames[0].start, C.frameAt(0.4, tpf), 'the first word is spoken at 0.4 s');
 });
 
 test('Placement at the playhead moves every caption by the same number of frames', () => {
@@ -228,11 +288,11 @@ test('Ticks and timecode for Premiere', () => {
 });
 
 test('Clear messages for files and settings that can’t be used', () => {
-  throws(() => C.readFile('a.json', '{"hello": 1}'), /no captions/);
-  throws(() => C.readFile('a.json', '{"cues": [{"start": 1}]}'), /isn’t from Media Tools/);
-  throws(() => C.readFile('a.json', 'not json'), /isn’t an SRT/);
+  throws(() => C.readFile('a.json', '{"hello": 1}'), /no timed words or captions/);
+  throws(() => C.readFile('a.json', '{"cues": [{"start": 1}]}'), /no timed words or captions/);
+  throws(() => C.readFile('a.json', 'not json'), /isn’t a caption file/);
   throws(() => C.readFile('a.srt', 'hello'), /no captions/);
-  throws(() => C.readFile('a.srt', '1\n00:00:01 --> 00:00:02,000\nHi'), /isn’t an SRT time/);
+  throws(() => C.readFile('a.srt', '1\n00:00:01 --> 00:00:02,000\nHi'), /isn’t a caption time/);
   throws(() => C.readFile('a.json', '{"schema": "media-tools/transcript-for-shorts", "schema_version": 9, "cues": []}'), /newer/);
   const file = read('Sunday Sermon - SEND FOR SHORTS.json');
   for (const bad of [0, 13, 2.5, '4']) throws(() => C.buildCaptions(file, {maxWords: bad}), /1 to 12/);
@@ -260,7 +320,7 @@ test('Cue-only files with White single-word split to one word, marked estimated'
   const captions = C.buildCaptions(file, {preset: 'white', maxWords: 4, cueMode: 'split'});
   ok(captions.every(c => words(c.text) === 1));
   ok(captions.filter(c => c.start < 5.5).every(c => c.estimated));
-  eq(C.overLimit(C.buildCaptions(file, {preset: 'white', cueMode: 'keep'}), 1), 2, 'kept cues over one word are counted');
+  eq(C.overLimit(C.buildCaptions(file, {preset: 'white', cueMode: 'keep'}), 1), 0, 'White splits even when keep is asked for');
 });
 
 test('Presets: the exported templates, their 4:5 design and the TextLayer control', () => {

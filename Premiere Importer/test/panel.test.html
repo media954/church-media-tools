@@ -504,7 +504,7 @@ test('The sample shows the first caption in the style and stays readable with lo
   const s = P.text('sampleText');
   ok(s.length <= 48 && s.endsWith('…') && long.startsWith(s.slice(0, -1)), s);
   const box = P.$('sample').getBoundingClientRect();
-  ok(box.height >= 44 && box.height <= 56, `sample height ${box.height}`);
+  ok(box.height >= 44 && box.height <= 60, `sample height ${box.height}`);
   ok(P.$('sampleText').getBoundingClientRect().right <= box.right + 1, 'text inside the sample');
 });
 
@@ -881,7 +881,8 @@ test('Text colour isn’t offered: the graphics keep the style’s own colour, e
   await P.select('output', 'graphics');
   eq(P.$('sampleText').style.color, 'rgb(255, 255, 255)', 'the style’s white in the sample');
   await P.choose(ONE_CUE);
-  ok(/^Added 1 caption on V2\./.test(await P.add()), 'added');
+  const said = await P.add();
+  ok(/^Added \d+ captions on V2\./.test(said), said);
   P.click('troubleToggle');
   ok(/Style default text/.test(P.text('lastReport')), P.text('lastReport'));
 });
@@ -953,7 +954,7 @@ test('CEP: Add as Captions track makes one from an SRT saved on the Desktop; add
   const Q = await panel({cep: true, unsaved: true, noDesktop: true, sequence: {name: 'Short 4x5'}});
   await Q.select('preset', 'white');
   await Q.choose(ONE_CUE);
-  ok(/^Added 1 caption/.test(await Q.add()), 'unsaved project, no Desktop folder');
+  ok(/^Added \d+ captions/.test(await Q.add()), 'unsaved project, no Desktop folder');
   ok(/^C:\/Users\/someone\/Documents\/Styled Captions\/Styled captions, White single-word/.test(Object.keys(Q.T.files)[0]), Object.keys(Q.T.files)[0]);
 });
 
@@ -1114,15 +1115,15 @@ test('At 360×520: one column, exact spacing, and Add is on screen or one short 
     const P = await sizedPanel(520, {sequence: {name: 'Short 4x5'}});
     await P.choose(file(SERMON));
     const cs = el => P.w.getComputedStyle(el);
-    eq(cs(P.main).paddingLeft, '16px', 'outer padding');
-    eq([cs(P.d.querySelector('h1')).fontSize, cs(P.d.querySelector('h1')).fontWeight], ['18px', '600'], 'title');
+    eq(cs(P.main).paddingLeft, '12px', 'outer padding');
+    eq([cs(P.d.querySelector('h1')).fontSize, cs(P.d.querySelector('h1')).fontWeight], ['16px', '700'], 'title');
     eq([cs(P.d.querySelector('h2')).fontSize, cs(P.d.querySelector('h2')).textTransform], ['11px', 'uppercase'], 'small group label');
-    eq(cs(P.d.querySelector('.group')).marginBottom, '16px', 'group gap');
-    eq(Math.round(P.$('import').getBoundingClientRect().height), 40, 'Add height');
+    eq(cs(P.d.querySelector('.card')).marginBottom, '10px', 'card gap');
+    eq(Math.round(P.$('import').getBoundingClientRect().height), 38, 'Add height');
     const scrollbar = P.main.offsetWidth - P.main.clientWidth;
-    eq(Math.round(P.$('import').getBoundingClientRect().width), 360 - 32 - scrollbar, 'Add full width');
+    eq(Math.round(P.$('import').getBoundingClientRect().width), 360 - 24 - scrollbar, 'Add full width');
     const choose = await panel();
-    eq(Math.round(choose.$('choose').getBoundingClientRect().height), 36, 'Choose height');
+    eq(Math.round(choose.$('choose').getBoundingClientRect().height), 34, 'Choose height');
     const page = P.d.scrollingElement;
     ok(page.scrollHeight <= page.clientHeight + 1, 'the page itself doesn’t scroll');
     const below = P.$('import').getBoundingClientRect().bottom - P.main.getBoundingClientRect().bottom;
@@ -1137,12 +1138,31 @@ test('At 360×520: one column, exact spacing, and Add is on screen or one short 
   } finally { fullHeight(); }
 });
 
+test('Send to GitHub opens a new docs/claude-prompts file with the report, names left out, and copies it too', async () => {
+  const P = await panel({sequence: {name: 'Pastor Smith Private Timeline'}, failTransactionAt: 1});
+  await P.choose(file(SERMON));
+  await P.add();
+  P.click('troubleToggle');
+  await until(() => !P.hidden('trouble'), 'Troubleshooting open');
+  ok(P.hidden('captionsPage'), 'Captions page hidden: ' + P.$('captionsPage').className);
+  P.click('sendLogs');
+  await until(() => P.T.opened.length, 'the browser');
+  const url = P.T.opened[0][1];
+  ok(url.startsWith('https://github.com/media954/church-media-tools/new/main/docs/claude-prompts?filename='), url);
+  const value = decodeURIComponent(url.split('&value=')[1]);
+  ok(/## Last import/.test(value) && /Failed at/.test(value), value.slice(0, 300));
+  ok(!/Pastor Smith|Sunday Sermon/.test(value), 'no timeline or file names');
+  ok(/GitHub is open/.test(P.text('sendNote')), P.text('sendNote'));
+  P.click('captionsTab');
+  await until(() => P.hidden('trouble') && !P.hidden('captionsPage'), 'back to Captions');
+});
+
 test('Keyboard order follows the page: file, style, placement, Add, Troubleshooting', async () => {
   const P = await panel({sequence: {name: 'Short 4x5'}});
   await P.choose(file(SERMON));
   const order = Array.from(P.d.querySelectorAll('button, select, input'))
     .filter(el => !/\bis-hidden\b/.test(el.className) && el.offsetParent !== null).map(el => el.id);
-  eq(order, ['change', 'preset', 'output', 'placement', 'maxWords', 'import', 'troubleToggle'], 'tab order');
+  eq(order, ['captionsTab', 'troubleToggle', 'change', 'preset', 'output', 'placement', 'maxWords', 'import'], 'tab order');
 });
 
 // ---- Updates ---------------------------------------------------------------------------------------

@@ -9,7 +9,7 @@
   'use strict';
 
   const TICKS_PER_SECOND = 254016000000;   // Premiere's tick, the same at every frame rate
-  const PLUGIN_VERSION = '2.3.1';   // keep in step with manifest.json
+  const PLUGIN_VERSION = '2.4.0';   // keep in step with manifest.json
   const MAX_WORDS = 12;
   /* The two looks the editor designed in Premiere and exported as Motion Graphics templates (issue #3).
      Each template is 1080 × 1350 (4:5) and has one editable text control, TextLayer. The look (font,
@@ -62,14 +62,14 @@
   // ---- Reading the file ----------------------------------------------------------------------------
 
   function srtSeconds(stamp) {
-    const m = /^\s*(\d+):(\d{2}):(\d{2})[,.](\d{1,3})\s*$/.exec(stamp);
-    if (!m) fail(`“${stamp.trim()}” isn’t an SRT time (00:00:00,000).`);
-    return +m[1] * 3600 + +m[2] * 60 + +m[3] + +m[4].padEnd(3, '0') / 1000;
+    const m = /^\s*(?:(\d+):)?(\d{1,2}):(\d{2})[,.](\d{1,3})\s*$/.exec(stamp);
+    if (!m) fail(`“${stamp.trim()}” isn’t a caption time (00:00:00,000).`);
+    return +(m[1] || 0) * 3600 + +m[2] * 60 + +m[3] + +m[4].padEnd(3, '0') / 1000;
   }
 
   function parseSrt(text) {
     const cues = [];
-    const blocks = text.replace(/^﻿/, '').replace(/\r\n?/g, '\n').trim().split(/\n\s*\n/);
+    const blocks = text.replace(/^﻿/, '').replace(/\r\n?/g, '\n').replace(/<[^>\n]*>/g, '').trim().split(/\n\s*\n/);
     for (const block of blocks) {
       const lines = block.split('\n').map(l => l.trim()).filter(Boolean);
       const at = lines.findIndex(l => l.includes('-->'));
@@ -83,17 +83,109 @@
     return cues;
   }
 
-  function checkedWords(list, where) {
+  // Media Tools files: the words as saved, with any small timing slip mended (see mendWords).
+  function checkedWords(list) {
     if (!Array.isArray(list)) return null;
-    const words = [];
-    for (const w of list) {
-      const text = clean(w && w.word);
+    return mendWords(list.map(w => ({raw: ' ' + String(w && w.word != null ? w.word : ''), start: num(w && w.start), end: num(w && w.end)})), false);
+  }
+
+  const num = v => (typeof v === 'number' && isFinite(v) ? v : typeof v === 'string' && v.trim() !== '' && isFinite(+v) ? +v : null);
+  function pick(o, keys) {
+    for (const [key, scale] of keys) { const v = num(o && o[key]); if (v !== null) return v * scale; }
+    return null;
+  }
+  const START_KEYS = [['start', 1], ['start_time', 1], ['startTime', 1], ['begin', 1], ['start_ms', 0.001], ['startMs', 0.001]];
+  const END_KEYS = [['end', 1], ['end_time', 1], ['endTime', 1], ['stop', 1], ['end_ms', 0.001], ['endMs', 0.001]];
+  const PUNCTUATION = /^[.,!?;:…%'"’”)\]}-]+$/;
+
+  // One word or segment from any Whisper-style JSON: its text (spaces kept) and times in seconds, or null.
+  function piece(o) {
+    if (typeof o === 'string') return {raw: o, start: null, end: null};
+    if (!o || typeof o !== 'object') return {raw: '', start: null, end: null};
+    const raw = [o.word, o.punctuated_word, o.text, o.token, o.value].find(v => typeof v === 'string');
+    let start = pick(o, START_KEYS), end = pick(o, END_KEYS);
+    if (Array.isArray(o.timestamp)) { start = num(o.timestamp[0]); end = num(o.timestamp[1]); }
+    if (start === null && o.offsets) { start = pick(o.offsets, [['from', 0.001]]); end = pick(o.offsets, [['to', 0.001]]); }
+    return {raw: raw || '', start, end};
+  }
+
+  /* Whisper's words, made safe to time captions with:
+     - pieces of one word (no space before them, when the words otherwise come with a space before them, as
+       Whisper writes them) and lone punctuation join the word before;
+     - a word without a time gets one from its neighbours (WhisperX leaves numbers untimed);
+     - times never run backwards, and a word never ends before it starts.
+     Nothing is dropped except empty text. */
+  function mendWords(pieces, spaced) {
+    const joined = [];
+    for (const p of pieces) {
+      const text = clean(p.raw);
       if (!text) continue;
-      if (!finite(w.start) || !finite(w.end) || w.start < 0 || w.end < w.start)
-        fail(`The timing of “${text}” ${where} is broken.`);
-      words.push({text, start: w.start, end: w.end});
+      const prior = joined[joined.length - 1];
+      if (prior && (PUNCTUATION.test(text) || (spaced && !/^\s/.test(p.raw)))) {
+        prior.text += text;
+        if (p.end !== null) prior.end = Math.max(prior.end === null ? p.end : prior.end, p.end);
+        continue;
+      }
+      joined.push({text, start: p.start, end: p.end});
     }
-    return words;
+    joined.forEach((w, i) => {
+      if (w.start === null) {
+        const before = joined[i - 1];
+        w.start = before ? (before.end !== null ? before.end : before.start) : 0;
+      }
+    });
+    joined.forEach((w, i) => {
+      if (w.end === null) {
+        const next = joined.slice(i + 1).find(n => n.start !== null);
+        w.end = next ? next.start : w.start + 0.3;
+      }
+    });
+    let floor = 0;
+    for (const w of joined) {
+      w.start = Math.max(w.start, floor, 0);
+      w.end = Math.max(w.end, w.start);
+      floor = w.start;
+    }
+    return joined;
+  }
+
+  /* Any Whisper-style JSON: openai-whisper / faster-whisper / stable-ts (segments with words), WhisperX
+     (word_segments), Hugging Face (chunks), whisper.cpp (transcription with offsets), or a plain list of words
+     or segments. Words win over segments when every segment has them. Returns cues like the other readers. */
+  function readWhisper(data) {
+    const segments = Array.isArray(data) ? data
+      : [data.segments, data.transcription, data.chunks, data.results, data.utterances].find(Array.isArray) || null;
+    const loose = !Array.isArray(data) && [data.word_segments, data.words].find(Array.isArray);
+    const wordsOf = s => s && typeof s === 'object' && [s.words, s.tokens].find(Array.isArray);
+    const spacedIn = list => list.filter(p => /^\s/.test(p.raw)).length * 2 >= list.length;
+    let cues = [];
+    if (segments && segments.length && segments.every(s => { const w = wordsOf(s); return w && w.length; })) {
+      const all = [].concat(...segments.map(s => wordsOf(s).map(piece)));
+      const spaced = spacedIn(all);
+      cues = segments.map(s => {
+        const words = mendWords(wordsOf(s).map(piece), spaced);
+        return words.length ? {start: words[0].start, end: words[words.length - 1].end, text: words.map(w => w.text).join(' '), words} : null;
+      }).filter(Boolean);
+      // Mend across segments too: a segment's first word never starts before the last one ended.
+      let floor = 0;
+      for (const c of cues) for (const w of c.words) { w.start = Math.max(w.start, floor); w.end = Math.max(w.end, w.start); floor = w.start; }
+    } else if (loose && loose.length) {
+      const pieces = loose.map(piece);
+      const words = mendWords(pieces, spacedIn(pieces));
+      if (words.length) cues = [{start: words[0].start, end: words[words.length - 1].end, text: words.map(w => w.text).join(' '), words}];
+    } else if (segments && segments.length) {
+      const looksLikeWords = segments.every(s => !/\s/.test(clean(piece(s).raw)));
+      if (looksLikeWords) {
+        const pieces = segments.map(piece);
+        const words = mendWords(pieces, spacedIn(pieces));
+        if (words.length) cues = [{start: words[0].start, end: words[words.length - 1].end, text: words.map(w => w.text).join(' '), words}];
+      } else {
+        const parts = mendWords(segments.map(s => { const p = piece(s); return {raw: ' ' + p.raw, start: p.start, end: p.end}; }), false);
+        cues = parts.map(p => ({start: p.start, end: p.end, text: p.text}));
+      }
+    }
+    if (!cues.length) return null;
+    return cues;
   }
 
   /* What the editor picked, read and checked:
@@ -101,16 +193,16 @@
      Word-timed files keep spoken times and the reading lead apart; an SRT already has the lead in. */
   function readFile(name, text) {
     const file = String(name || '');
-    if (/\.srt$/i.test(file)) {
-      return {kind: 'srt', label: 'Captions SRT', title: file.replace(/\.srt$/i, '').replace(/ - Captions$/, '').replace(/^\d+ - CAPTIONS SRT - /, ''),
+    if (/\.(srt|vtt)$/i.test(file)) {
+      return {kind: 'srt', label: /\.vtt$/i.test(file) ? 'WebVTT captions' : 'Captions SRT', title: file.replace(/\.(srt|vtt)$/i, '').replace(/ - Captions$/, '').replace(/^\d+ - CAPTIONS SRT - /, ''),
               timing: 'cue', lead: 0, duration: null, cues: parseSrt(text)};
     }
     let data;
     try { data = JSON.parse(String(text).replace(/^﻿/, '')); }
-    catch (e) { fail('This file isn’t an SRT or a Media Tools JSON file.'); }
-    if (!data || typeof data !== 'object' || !Array.isArray(data.cues)) fail('This JSON file has no captions (cues) in it.');
+    catch (e) { fail('This file isn’t a caption file (SRT, VTT) or readable JSON.'); }
+    if (!data || typeof data !== 'object') fail('This JSON file has no captions in it.');
     let kind, label, lead, cues;
-    if (data.schema === SHORTS_SCHEMA) {
+    if (data.schema === SHORTS_SCHEMA && Array.isArray(data.cues)) {
       if ((data.schema_version || 0) > 1) fail('This transcript was made by a newer Media Tools. Update the importer.');
       kind = 'shorts'; label = 'Media Tools transcript';
       lead = finite(data.captions_srt_reading_lead_seconds) ? data.captions_srt_reading_lead_seconds : 0;
@@ -119,7 +211,7 @@
         const words = data.timing_precision === 'word' ? checkedWords(c.words, `in caption ${i + 1}`) : null;
         return {start: c.start, end: c.end, text: clean(c.text), words: words && words.length ? words : null};
       });
-    } else if ('lead_seconds' in data && data.cues.every(c => c && 'start_ms' in c)) {
+    } else if (Array.isArray(data.cues) && 'lead_seconds' in data && data.cues.every(c => c && 'start_ms' in c)) {
       kind = 'grouped'; label = 'grouped-timings.json';
       lead = finite(data.lead_seconds) ? data.lead_seconds : 0;
       cues = data.cues.map((c, i) => {
@@ -129,9 +221,11 @@
         return {start: c.start_ms / 1000 + lead, end: c.end_ms / 1000 + lead, text: clean(c.text),
                 words: words && words.length ? words : null};
       });
+    } else if ((cues = readWhisper(data))) {
+      kind = 'whisper'; label = 'Whisper transcript'; lead = 0;
     } else {
-      fail('This JSON file isn’t from Media Tools. Pick “01 - PREMIERE CAPTIONS” or “02 - CAPTIONS SRT” from a ' +
-           'Media Tools run (an older run’s SEND FOR SHORTS.json or Captions.srt works too).');
+      fail('This JSON file has no timed words or captions that the panel can read. Pick “01 - PREMIERE CAPTIONS” '
+        + 'or the transcript.json from a Media Tools run, or any Whisper JSON with segments or words.');
     }
     cues = cues.filter(c => c.text);
     if (!cues.length) fail('This file has no caption text in it.');
@@ -139,11 +233,12 @@
     const fileTitle = file.replace(/\.json$/i, '').replace(/^\d+ - (PREMIERE CAPTIONS|SEND FOR SHORTS) - /i, '')
       .replace(/ - SEND FOR SHORTS$/i, '');
     return {kind, label, title: clean(data.title) || fileTitle, timing, lead,
-            duration: finite(data.duration_seconds) ? data.duration_seconds : null, cues};
+            duration: finite(data.duration_seconds) ? data.duration_seconds : finite(data.duration) ? data.duration : null, cues};
   }
 
   // ---- Grouping ------------------------------------------------------------------------------------
 
+  const HOLD = 0.5;   // seconds a caption may stay after its last word
   const ENDS_SENTENCE = /[.!?]["'’”)]*$/;
   const ENDS_CLAUSE = /[,;:—]["'’”)]*$/;
 
@@ -201,27 +296,32 @@
     return maxWords;
   }
 
-  /* Captions in seconds, with the reading lead in: [{start, end, text, estimated}].
-     options: {maxWords, cueMode: 'keep'|'split'}. cueMode matters only for files without word times. */
+  /* Captions in seconds, on the spoken times: [{start, end, text, estimated}]. A caption appears on the frame
+     its first word is spoken (no reading lead: the transcript's word times are what the editor sees in the
+     audio). It stays until the next caption starts, but never more than HOLD after its last word, so it
+     doesn't hang over a pause.
+     options: {maxWords, cueMode: 'keep'|'split'}. cueMode matters only for files without word times; a style
+     that locks its word count (White: one word) always splits them. */
   function buildCaptions(file, options) {
     const maxWords = checkedLook(options);
     if (file.timing === 'word') {
       const words = [].concat(...file.cues.map(c => c.words));
       const groups = groupWords(words, maxWords);
-      const captions = groups.map(g => ({start: Math.max(0, g[0].start - file.lead), spokenEnd: g[g.length - 1].end,
+      const captions = groups.map(g => ({start: Math.max(0, g[0].start), spokenEnd: g[g.length - 1].end,
                                          text: g.map(w => w.text).join(' '), estimated: false}));
-      // Like the Captions SRT: each caption stays until the next begins; the last one a moment longer.
       captions.forEach((c, i) => {
         const next = captions[i + 1];
-        c.end = next ? next.start : Math.max(c.spokenEnd + 0.5, c.start + 0.5);
+        const held = Math.max(c.spokenEnd, c.start) + HOLD;
+        c.end = next ? Math.min(next.start, held) : held;
         if (!next && file.duration && file.duration > c.start) c.end = Math.min(c.end, file.duration);
         delete c.spokenEnd;
       });
       return captions;
     }
-    const shift = file.kind === 'shorts' ? file.lead : 0;   // an SRT already shows its captions early
-    const cues = file.cues.map(c => ({start: Math.max(0, c.start - shift), end: Math.max(0, c.end - shift), text: c.text}));
-    if (options.cueMode === 'split') return [].concat(...cues.map(c => splitCue(c, maxWords)));
+    // Transcript cues are spoken times; an SRT's are as it shows them. Either way they're used as they are.
+    const cues = file.cues.map(c => ({start: Math.max(0, c.start), end: Math.max(0, c.end), text: c.text}));
+    const locked = options.preset && preset(options.preset).lockedWords;
+    if (options.cueMode === 'split' || locked) return [].concat(...cues.map(c => splitCue(c, maxWords)));
     return cues.map(c => ({start: c.start, end: c.end, text: c.text, estimated: false}));
   }
 
