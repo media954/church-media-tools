@@ -2,6 +2,25 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.23.3: One-command tests and releases, and a CLAUDE.md
+
+Tooling only: the apps and the Premiere panel (still 2.5.2) are unchanged.
+
+- `python scripts/run_tests.py` runs the Premiere panel and core tests in headless Edge or Chrome and prints
+  one line per set (about 10 s, down from about 80 s in a visible browser tab). Failures show the test name and
+  reason. `all` adds Media Downloader's Python tests.
+- `python scripts/release.py X.Y.Z [--panel A.B.C] --body notes.txt` does a whole release. It checks the
+  CHANGELOG heading and runs the tests. It sets VERSION, and with --panel it bumps the panel's three version
+  numbers and the doc's download links, builds, swaps the release packages and updates this computer's CEP
+  copy. Then it checks line endings, commits and pushes.
+- `CLAUDE.md` holds the project's rules (Mac only, LF endings, a release on every push, no After Effects, the
+  shell gotcha), the commands and the layout, so each session starts with them.
+- `.claude/skills/mac-report` (`/mac-report`) is the loop for new reports in `docs/claude-prompts/`: find
+  what's new, trace each failure to the code, add a mock test, fix, release, and update ChatGPT's Mac
+  checklist.
+- `test_outputs.py` skips itself when the app's own FFmpeg isn't installed (it's set up on the Mac), so the
+  Python tests pass on this PC: 155 run, 6 skipped.
+
 ## 1.23.2: Premiere panel: every graphic found and checked on the timeline (Run 002 report)
 
 **Import Styled Captions 2.5.2** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.2%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.2.ccx))

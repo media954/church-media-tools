@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 import server
 
+@unittest.skipUnless(Path(server.FFMPEG).exists(),'needs the app\'s own FFmpeg (set up on the Mac)')
 class OutputTests(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
