@@ -9,7 +9,7 @@
   'use strict';
 
   const TICKS_PER_SECOND = 254016000000;   // Premiere's tick, the same at every frame rate
-  const PLUGIN_VERSION = '2.0.1';   // keep in step with manifest.json
+  const PLUGIN_VERSION = '2.1.0';   // keep in step with manifest.json
   const MAX_WORDS = 12;
   /* The two looks the editor designed in Premiere and exported as Motion Graphics templates (issue #3).
      Each template is 1080 × 1350 (4:5) and has one editable text control, TextLayer. The look (font,
@@ -31,7 +31,12 @@
     sky: {label: 'Sky Blue', hex: '#8BD4FF'},
     coral: {label: 'Soft Coral', hex: '#FF9C88'},
   };
-  const DEFAULTS = {preset: 'gold', maxWords: 4, cueMode: 'keep', placement: 'start', colour: 'style'};
+  const DEFAULTS = {preset: 'gold', maxWords: 4, cueMode: 'keep', placement: 'start', colour: 'style', output: 'captions'};
+  // What Add makes: Premiere's own captions track from an SRT (CEP panel only), or one graphic per caption.
+  const OUTPUTS = {
+    captions: {label: 'Captions track'},
+    graphics: {label: 'Graphics, one per caption'},
+  };
   const MAX_CAPTIONS = 3000;
   const SHORTS_SCHEMA = 'media-tools/transcript-for-shorts';
 
@@ -315,6 +320,22 @@
 
   function itemName(id, index) { return `Caption ${String(index + 1).padStart(4, '0')} [${id}]`; }
 
+  /* The captions as an SRT, for Premiere's own captions track. Times are the frames' own (from the
+     sequence start), in milliseconds, so Premiere lands each one back on its frame. */
+  function srtStamp(frame, ticksPerFrame) {
+    const ms = Math.round(frame * checkedTimebase(ticksPerFrame) / TICKS_PER_SECOND * 1000);
+    const pad = (n, w) => String(n).padStart(w || 2, '0');
+    return `${pad(Math.floor(ms / 3600000))}:${pad(Math.floor(ms / 60000) % 60)}:${pad(Math.floor(ms / 1000) % 60)},${pad(ms % 1000, 3)}`;
+  }
+
+  function toSrt(frames, ticksPerFrame) {
+    return frames.map((c, i) => `${i + 1}\r\n${srtStamp(c.start, ticksPerFrame)} --> ${srtStamp(c.end, ticksPerFrame)}\r\n${clean(c.text)}\r\n`)
+      .join('\r\n');
+  }
+
+  // The SRT's name, which is also its name in the Project panel; the id finds an earlier copy.
+  function srtName(id, look) { return `Styled captions, ${preset(look && look.preset).label} [${id}].srt`; }
+
   // The captions an earlier attempt with the same id hasn't made yet, so a retry never doubles one.
   function pending(frames, id, existingNames) {
     const made = new Set(existingNames || []);
@@ -500,7 +521,7 @@
   }
 
   return {PLUGIN_VERSION, TICKS_PER_SECOND, DEFAULTS, MAX_WORDS, PRESETS, DESIGN, TEXT_CONTROL, TEMPLATE_SOURCE, readFile, parseSrt, groupWords, splitCue,
-          buildCaptions, overLimit, frameAt, toFrames, ticks, framesPerSecond, timecode, validate, fit, importId, itemName,
-          pending, preset, wordsFor, textColour, rgb, COLOURS, designFit, setLegacyText, readTemplateText, errorInfo, scrub,
+          buildCaptions, overLimit, frameAt, toFrames, ticks, toSrt, srtName, framesPerSecond, timecode, validate, fit, importId, itemName,
+          pending, preset, wordsFor, textColour, rgb, COLOURS, OUTPUTS, designFit, setLegacyText, readTemplateText, errorInfo, scrub,
           textKind, unwrapValue, describeValue, textProblem, paramLine, newerVersion};
 }));

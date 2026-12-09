@@ -33,7 +33,7 @@
   <section class="group">
     <h2><label for="preset">Style</label></h2>
     <select id="preset" class="wide"></select>
-    <div class="colour-row">
+    <div id="colourRow" class="colour-row">
       <label for="colour">Text colour</label>
       <span id="colourDot" class="colour-dot"></span>
       <select id="colour"></select>
@@ -44,6 +44,8 @@
   <section class="group">
     <h2>Placement</h2>
     <div class="settings">
+      <div id="outputRow" class="row is-hidden"><label for="output">Add as</label><select id="output"></select></div>
+      <p id="outputNote" class="row-note is-hidden">Premiere’s own captions track. To style it, select the track and pick a Track Style in Properties.</p>
       <div class="row"><label for="placement">Start at</label>
         <select id="placement"><option value="start">Timeline start</option><option value="playhead">Playhead</option></select>
       </div>

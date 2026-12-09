@@ -251,6 +251,11 @@ const MOCK = String.raw`
       getPlayerPosition: () => ({ticks: String((spec.playhead || 0) * TPF)}),
       get videoTracks() { return coll(video.map(track), 'numTracks'); },
       get audioTracks() { return coll([track([], -1)], 'numTracks'); },
+      createCaptionTrack(item, start, format) {
+        if (T.captionTrackFails) return false;
+        T.captionTracks.push({item: String(item.name), start, format, srt: T.files[item.path]});
+        return true;
+      },
       importMGT(path, ticks, v) {
         T.inserts++;
         T.templates = (T.templates || []).concat(path);
@@ -265,12 +270,29 @@ const MOCK = String.raw`
     T._seq = s;
     return (T._seqs[spec.name] = s);
   }
-  const app = {get project() { return {name: 'Private Project Name', get activeSequence() { return sequence(); }}; },
+  // Project items, files and folders, for the captions track: an SRT written, imported and made into a track.
+  T.files = {}; T.folders = {}; T.captionTracks = []; T.projectItems = [];
+  const root = {get children() { return coll(T.projectItems, 'numItems'); }};
+  function Folder(p) { this.fsName = p; this.exists = !!T.folders[p]; }
+  Folder.prototype.create = function () { T.folders[this.fsName] = true; this.exists = true; return true; };
+  Folder.myDocuments = new Folder('C:/Users/someone/Documents');
+  function File(p) { this.fsName = p; this.parent = new Folder(p.slice(0, p.lastIndexOf('/'))); this.buf = ''; }
+  File.prototype.open = function () { return !T.writeFails; };
+  File.prototype.write = function (s) { this.buf += s; };
+  File.prototype.close = function () { T.files[this.fsName] = this.buf; };
+  const Sequence = {CAPTION_FORMAT_SUBTITLE: 'subtitle'};
+  const app = {get project() { return {name: 'Private Project Name', path: T.unsaved ? '' : 'C:/Users/someone/Projects/Sunday.prproj',
+                                       rootItem: root, get activeSequence() { return sequence(); },
+                                       importFiles(paths) {
+                                         if (!T.noImport) paths.forEach(p => T.projectItems.push({name: p.slice(p.lastIndexOf('/') + 1), path: p}));
+                                         return true;
+                                       }}; },
                version: '26.2.2', build: '', enableQE() {}};
   const qe = {project: {getActiveSequence: () => ({addTracks: () => sequence()._addTrack()})}};
   function Time() { this.ticks = '0'; }
   // (No dollar sign anywhere in this mock's code: String.replace would read it as a pattern.)
-  const evaluate = new Function('app', 'qe', 'Time', window.parent.__hostJsx + '\nreturn function (src) { return eval(src); };')(app, qe, Time);
+  const evaluate = new Function('app', 'qe', 'Time', 'File', 'Folder', 'Sequence',
+    window.parent.__hostJsx + '\nreturn function (src) { return eval(src); };')(app, qe, Time, File, Folder, Sequence);
   window.__adobe_cep__ = {
     getSystemPath: () => 'file:///C:/Users/someone/AppData/Roaming/Adobe/CEP/extensions/com.mediatools.styledcaptions.cep',
     evalScript(src, cb) {
@@ -807,6 +829,7 @@ test('UXP plugin: a chosen colour is refused before anything is added, and says 
 test('CEP: one cue placed with importMGT, its text, frames and name set and read back; nothing else changed', async () => {
   const P = await panel({cep: true, sequence: {name: 'Short 4x5'}});
   await until(() => P.text('timeline') === 'Timeline · Short 4x5', 'the header');
+  await P.select('output', 'graphics');
   await P.choose(ONE_CUE);
   eq(await P.add(), 'Added 1 caption on V2.', 'result');
   const [item] = P.T._seq._video[1];
@@ -822,6 +845,7 @@ test('CEP: one cue placed with importMGT, its text, frames and name set and read
 
 test('CEP: many cues, interrupted and resumed, never doubled; a new track when V2 has clips', async () => {
   const P = await panel({cep: true, sequence: {name: 'Short 4x5', tracks: [{clips: 1}, {clips: 1}]}});
+  await P.select('output', 'graphics');
   await P.choose(file(SERMON));
   const n = Number(P.text('import').match(/Add (\d+)/)[1]);
   ok(/^Added \d+ captions on V3\.$/.test(await P.add()), 'on a new V3');
@@ -833,6 +857,7 @@ test('CEP: many cues, interrupted and resumed, never doubled; a new track when V
 
 test('CEP: a chosen colour goes through the template’s colour control and is part of the import identity', async () => {
   const P = await panel({cep: true, colourControl: true, sequence: {name: 'Short 4x5'}});
+  await P.select('output', 'graphics');
   await P.choose(ONE_CUE);
   eq(await P.add(), 'Added 1 caption on V2.', 'style colour');
   eq(P.T.colourSet, null, 'not touched');
@@ -847,6 +872,7 @@ test('CEP: a chosen colour goes through the template’s colour control and is p
 
 test('CEP: no colour control: the first caption is taken out and the editor is told plainly', async () => {
   const P = await panel({cep: true, sequence: {name: 'Short 4x5'}});
+  await P.select('output', 'graphics');
   await P.choose(ONE_CUE);
   await P.select('colour', 'sky');
   const said = await P.add();
@@ -854,6 +880,46 @@ test('CEP: no colour control: the first caption is taken out and the editor is t
   eq(P.feedbackKind(), 'error');
   eq((P.T._seq._video[1] || []).length, 0, 'nothing left');
   eq(P.T.removed, 1, 'taken out');
+});
+
+test('CEP: by default Add makes a captions track from an SRT saved next to the project; adding again adds nothing', async () => {
+  const P = await panel({cep: true, sequence: {name: 'Short 4x5'}});
+  await until(() => P.text('timeline') === 'Timeline · Short 4x5', 'the header');
+  await P.choose(ONE_CUE);
+  eq([P.hidden('outputRow'), P.$('output').value, P.hidden('outputNote'), P.hidden('colourRow')], [false, 'captions', false, true], 'the choice');
+  eq(P.text('import'), 'Add 1 caption as a captions track', 'label');
+  const said = await P.add();
+  ok(/^Added 1 caption as a captions track, from “Styled captions, Gold with black box \[mt[0-9a-f]{8}\]\.srt”/.test(said) && /Track Style/.test(said), said);
+  eq(P.feedbackKind(), 'done');
+  eq(P.T.captionTracks.length, 1, 'one captions track');
+  const [made] = P.T.captionTracks;
+  eq([made.start, made.format], [0, 'subtitle'], 'from the sequence start, as subtitles');
+  eq(made.srt, '\uFEFF1\r\n00:00:01,001 --> 00:00:03,003\r\nGrace and peace "to you" \\ $1 $&\r\n', 'the SRT, on its frames');
+  const path = Object.keys(P.T.files)[0];
+  ok(/^C:\/Users\/someone\/Projects\/Styled Captions\/Styled captions, Gold with black box \[mt[0-9a-f]{8}\]\.srt$/.test(path), path);
+  eq([P.T.inserts, (P.T._seq._video[1] || []).length], [0, 0], 'no graphics');
+  P.$('feedback').className = 'feedback is-hidden';
+  ok(/already in the project/.test(await P.add()), 'adding again adds nothing');
+  eq(P.T.captionTracks.length, 1, 'still one');
+  P.click('troubleToggle');
+  ok(/captions track, 4 words/.test(P.text('lastReport')) && /ok captions/.test(P.text('lastReport')), P.text('lastReport'));
+  const Q = await panel({cep: true, unsaved: true, sequence: {name: 'Short 4x5'}});
+  await Q.select('preset', 'white');
+  await Q.choose(ONE_CUE);
+  ok(/^Added 1 caption/.test(await Q.add()), 'unsaved project');
+  ok(/^C:\/Users\/someone\/Documents\/Styled Captions\/Styled captions, White single-word/.test(Object.keys(Q.T.files)[0]), Object.keys(Q.T.files)[0]);
+});
+
+test('CEP: a captions track Premiere won’t make is a plain failure; the UXP plugin offers only graphics', async () => {
+  const P = await panel({cep: true, captionTrackFails: true, sequence: {name: 'Short 4x5'}});
+  await P.choose(ONE_CUE);
+  const said = await P.add();
+  ok(/^Stopped at captions: Premiere didn’t make a captions track/.test(said) && /Nothing was added/.test(said), said);
+  eq(P.feedbackKind(), 'error');
+  const Q = await panel({sequence: {name: 'Short 4x5'}});
+  eq([Q.hidden('outputRow'), Q.hidden('outputNote'), Q.hidden('colourRow')], [true, true, false], 'graphics only');
+  await Q.choose(ONE_CUE);
+  eq(Q.text('import'), 'Add 1 caption to timeline');
 });
 
 test('CEP: Insert test graphics names the CEP route and shows the text value as stored', async () => {

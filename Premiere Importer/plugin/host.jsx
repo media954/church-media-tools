@@ -261,6 +261,43 @@ MT.remove = function () {
   } catch (e) { return MT.fail(e); }
 };
 
+// A project item by name, in the project or any bin in it.
+MT.findItem = function (bin, name) {
+  var i, c, found;
+  for (i = 0; i < bin.children.numItems; i++) {
+    c = bin.children[i];
+    if (String(c.name) === name) return c;
+    if (c.children && c.children.numItems) { found = MT.findItem(c, name); if (found) return found; }
+  }
+  return null;
+};
+
+/* The captions as Premiere's own captions track: the SRT is saved in a "Styled Captions" folder next to
+   the project (or in Documents while the project is unsaved), imported, and turned into a captions
+   track on the open timeline. Its name carries the import id, so the same captions aren't made twice. */
+MT.captionTrack = function (a) {
+  try {
+    var s = MT.seq(), root = app.project.rootItem;
+    if (MT.findItem(root, a.name)) return MT.ok({already: true, name: a.name});
+    var base = app.project.path ? new File(app.project.path).parent : Folder.myDocuments;
+    var folder = new Folder(base.fsName + '/Styled Captions');
+    if (!folder.exists && !folder.create()) return MT.fail('Couldn’t make the Styled Captions folder next to the project.', 'srt');
+    var f = new File(folder.fsName + '/' + a.name);
+    f.encoding = 'UTF-8';
+    f.lineFeed = 'Unix';   // the SRT already has its CRLFs; written as they are
+    if (!f.open('w')) return MT.fail('Couldn’t write the captions file (' + f.fsName + ').', 'srt');
+    f.write('﻿' + a.srt);
+    f.close();
+    app.project.importFiles([f.fsName], true, root, false);
+    var item = MT.findItem(root, a.name);
+    if (!item) return MT.fail('Premiere didn’t import the captions file.', 'srt-import', {path: f.fsName});
+    var format = typeof Sequence !== 'undefined' && Sequence.CAPTION_FORMAT_SUBTITLE !== undefined ? Sequence.CAPTION_FORMAT_SUBTITLE : undefined;
+    var made = format === undefined ? s.createCaptionTrack(item, 0) : s.createCaptionTrack(item, 0, format);
+    if (made === false) return MT.fail('Premiere didn’t make a captions track from the file.', 'caption-track', {path: f.fsName});
+    return MT.ok({already: false, name: a.name, path: f.fsName, format: format === undefined ? '' : String(format)});
+  } catch (e) { return MT.fail(e); }
+};
+
 MT.about = function () {
   try { return MT.ok({host: 'Premiere ' + String(app.version) + (app.build ? ' (build ' + app.build + ')' : '')}); }
   catch (e) { return MT.fail(e); }

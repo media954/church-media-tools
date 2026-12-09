@@ -133,13 +133,18 @@ function savedLook() {
   if (look.cueMode !== 'split') look.cueMode = 'keep';
   if (look.placement !== 'playhead') look.placement = 'start';
   if (!C.COLOURS[look.colour]) look.colour = 'style';
+  if (!C.OUTPUTS[look.output]) look.output = C.DEFAULTS.output;
   return look;
 }
+
+// Only the CEP panel can make a captions track (ExtendScript's createCaptionTrack); the UXP plugin makes graphics.
+const canCaptionTrack = () => env.kind === 'cep';
 
 function currentLook() {
   return {preset: $('preset').value || C.DEFAULTS.preset, maxWords: chosenWords,
           cueMode: $('split').checked ? 'split' : 'keep', placement: $('placement').value === 'playhead' ? 'playhead' : 'start',
-          colour: C.COLOURS[$('colour').value] ? $('colour').value : 'style'};
+          colour: C.COLOURS[$('colour').value] ? $('colour').value : 'style',
+          output: canCaptionTrack() && $('output').value === 'captions' ? 'captions' : 'graphics'};
 }
 
 function rememberLook() {
@@ -154,6 +159,9 @@ function buildMenus(look) {
   clear($('colour'));
   for (const id of Object.keys(C.COLOURS)) addOption($('colour'), id, C.COLOURS[id].label);
   setSelect($('colour'), look.colour || 'style');
+  clear($('output'));
+  for (const id of Object.keys(C.OUTPUTS)) addOption($('output'), id, C.OUTPUTS[id].label);
+  setSelect($('output'), look.output || C.DEFAULTS.output);
   for (let n = 1; n <= C.MAX_WORDS; n++) addOption($('maxWords'), String(n), String(n));
   setSelect($('preset'), look.preset);
   chosenWords = look.maxWords;
@@ -234,7 +242,8 @@ function makePlan(info, look, captions, words) {
 
 function importIdFor(info, look, words, offset) {
   const settings = {preset: look.preset, words, cueMode: look.cueMode, offset, sequence: String(info.guid)};
-  if (look.colour && look.colour !== 'style') settings.colour = C.textColour(look).hex;   // older ids stay as they were
+  if (look.output === 'captions') settings.output = 'captions';   // older ids stay as they were
+  else if (look.colour && look.colour !== 'style') settings.colour = C.textColour(look).hex;
   return C.importId(picked.text, settings);
 }
 
@@ -272,6 +281,12 @@ function render() {
   setHidden($('splitRow'), !cueFile);
   sample(captions, look);
 
+  // What Add makes
+  const asTrack = look.output === 'captions';
+  setHidden($('outputRow'), !canCaptionTrack());
+  setHidden($('outputNote'), !asTrack);
+  setHidden($('colourRow'), asTrack);
+
   // Placement and plan
   if (seq && captions) {
     try { plan = makePlan(seq, look, captions, words); } catch (e) { reason = e.message; }
@@ -283,7 +298,8 @@ function render() {
   // Action
   const count = plan ? plan.frames.length : captions ? captions.length : 0;
   let label = count ? `Add ${plural(count, 'caption', 'captions')} to timeline` : 'Add captions to timeline';
-  if (plan && resume && resume.id === importIdFor(seq, look, words, plan.offset) && resume.done < resume.total) {
+  if (asTrack) label = count ? `Add ${plural(count, 'caption', 'captions')} as a captions track` : 'Add as a captions track';
+  else if (plan && resume && resume.id === importIdFor(seq, look, words, plan.offset) && resume.done < resume.total) {
     label = `Add the remaining ${plural(resume.total - resume.done, 'caption', 'captions')}`;
   }
   $('import').textContent = label;
@@ -291,7 +307,7 @@ function render() {
   if (busy) reason = busy === 'adding' ? 'Adding captions…' : 'Inserting test graphics…';
   $('import').disabled = !ready || !!busy;
   $('importReason').textContent = ready && !busy ? '' : reason;
-  for (const id of ['choose', 'change', 'preset', 'colour', 'maxWords', 'split', 'placement', 'testInsert', 'testGo']) $(id).disabled = !!busy;
+  for (const id of ['choose', 'change', 'preset', 'colour', 'output', 'maxWords', 'split', 'placement', 'testInsert', 'testGo']) $(id).disabled = !!busy;
   if (!busy) $('maxWords').disabled = false;
   return plan;
 }
@@ -384,6 +400,7 @@ const STAGES = {
   transaction: 'Premiere didn’t accept the change. Click Add again; captions already added are kept.',
   readback: 'A caption came out different from what was asked, so it was taken out again. Share Copy details.',
   cleanup: 'A half-made caption may be left on the timeline. Delete it by hand, then click Add again.',
+  captions: 'Save the project, then click Add again. If it still stops, share Copy details.',
 };
 
 function newAttempt(kind, look) {
@@ -441,7 +458,7 @@ function reportText(attempt) {
     lines.push(`Result: Done. Added and verified: ${attempt.committed} of ${attempt.total}.`);
   }
   if (look.preset) {
-    lines.push(`Settings: ${C.PRESETS[look.preset].label}, ${C.textColour(look).label} text, ${C.wordsFor(look)} words, ${picked ? `${picked.parsed.timing} timing` : 'no file'}`
+    lines.push(`Settings: ${C.PRESETS[look.preset].label}, ${look.output === 'captions' ? 'captions track' : `${C.textColour(look).label} text`}, ${C.wordsFor(look)} words, ${picked ? `${picked.parsed.timing} timing` : 'no file'}`
       + `${picked && picked.parsed.timing === 'cue' ? `, ${look.cueMode === 'split' ? 'split' : 'kept'}` : ''}, start at ${look.placement === 'playhead' ? 'playhead' : 'timeline start'}`);
   }
   if (attempt.seq) {
@@ -896,6 +913,21 @@ async function addCaptions() {
         + 'plugin can’t change a template’s colour. Set Text colour to Style default to add them here.', 'preflight');
     }
     id = importIdFor(info, look, words, plan.offset);
+    if (look.output === 'captions') {
+      const name = C.srtName(id, look);
+      const made = await step(attempt, 'captions', () => host('captionTrack', {name, srt: C.toSrt(plan.frames, info.tpf)}));
+      if (made.already) {
+        feedback(`These captions are already in the project as “${name}”. Nothing was added. To make them again, delete that item `
+          + 'from the Project panel first.', 'done');
+      } else {
+        attempt.committed = plan.frames.length;
+        noteStep(attempt, 'captions', true, `${plural(plan.frames.length, 'caption', 'captions')}${made.format ? `, format ${made.format}` : ''}`);
+        feedback(`Added ${plural(plan.frames.length, 'caption', 'captions')} as a captions track, from “${name}” (in a Styled Captions `
+          + 'folder next to the project). To style them, select the captions track and pick a Track Style in Properties.', 'done');
+      }
+      finished = true;
+      return;
+    }
     const tracks = await step(attempt, 'track', () => scanTracks(info));
     attempt.tracks = describeTracks(tracks);
     const earlier = await earlierImport(info, id);
@@ -1165,6 +1197,7 @@ function start() {
   on('maxWords', 'change', () => { chosenWords = Number($('maxWords').value) || chosenWords; rememberLook(); render(); });
   on('split', 'change', () => { rememberLook(); render(); });
   on('placement', 'change', () => { rememberLook(); render(); });
+  on('output', 'change', () => { rememberLook(); render(); });
   on('update', 'click', installUpdate);
   on('checkUpdate', 'click', () => checkUpdate(true));
   showVersion();

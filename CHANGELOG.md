@@ -2,6 +2,33 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.18.0: The Premiere panel can make a captions track, with no After Effects
+
+**Import Styled Captions 2.1.0** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.1.0%20(CEP).zip))
+
+- **A new Add as row, Captions track by default.** In 1.17.1 real Premiere showed that scripts can't write the words of templates made in Premiere. This is a way round that:
+  - the panel writes the captions as an SRT, on their exact frames, in a **Styled Captions** folder next to the project;
+  - it imports the SRT and makes a Premiere captions track from it on the open timeline.
+- **The style:** select the captions track and pick a saved **Track Style** in Properties, which styles every caption at once. Text colour is hidden in this mode, since it doesn't apply.
+- **One graphic per caption** is still possible from there, by hand, with Premiere's **Upgrade caption to graphic**.
+- Adding the same captions again adds nothing and says so: the SRT's name carries the import's code.
+- **Graphics, one per caption**, the template route, is still there as the other choice. The UXP plugin can only make graphics, so it doesn't show the row.
+
+### What was checked, and where
+
+**Mock tests** (browser, not Premiere): `core.test.html` 42 of 42 and `panel.test.html` 51 of 51. The new checks cover:
+
+- frame-exact SRT times at 25 and 29.97 fps;
+- the file written next to the project, or in Documents when the project is unsaved;
+- one captions track made, as subtitles, with no graphics placed;
+- adding again adds nothing;
+- a refused captions track ends in a plain failure;
+- the UXP plugin showing no Add as row.
+
+**Real Premiere:** **not run yet.** In Premiere 26.2.2 the panel showed the Add as row. The run stopped at Premiere's file dialog, which needs the owner's OK to use.
+
+**Fully automatic?** Not claimed until a real run. As designed, it's one click for all the words and times. Picking a Track Style is by hand, and so is Upgrade caption to graphic for a graphic per caption.
+
 ## 1.17.1: The Premiere panel, tried in real Premiere
 
 From the latest note on [issue #3](https://github.com/media954/church-media-tools/issues/3).
