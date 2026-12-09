@@ -2,6 +2,25 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.21.1: Fixes for missing captions and the White style in the Premiere panel
+
+**Import Styled Captions 2.3.1** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.3.1%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.3.1.ccx))
+
+From the Mac run of 2.3.0 (`docs/claude-prompts/2026-12-09-premiere-2.3.0-caption-error-logs.md`).
+
+- **Fixed: the White style didn't work at all.** Every White caption's template copy was damaged when its words
+  were written in. Four bytes just before the words only looked like a pointer to them, and they were changed too.
+  Now only the real pointer and the size change.
+- **Fixed: Gold captions going missing part way** (stopped at caption 9 or 14 of 21 on a 59.94 fps timeline, with
+  "A nullptr was dereferenced").
+  - Premiere sometimes hands back a graphic it hasn't finished making.
+  - The plugin now looks the graphic up again on the timeline and tries up to 4 times, with a short wait between.
+  - A retry is noted in Copy details.
+- When the first graphic lands in the wrong place, the message now says how many clips the track has and how many
+  items Premiere handed back, and the clean-up checks the count afterwards.
+- Checked in the browser: panel tests 56 of 56, including a nullptr on caption 9 being retried with every caption
+  added, and the White copy changing only the size and one pointer. Not yet run again on the Mac.
+
 ## 1.21.0: The Premiere panel puts the captions on as real text graphics
 
 **Import Styled Captions 2.3.0** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.3.0%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.3.0.ccx))

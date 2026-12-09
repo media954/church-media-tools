@@ -47,7 +47,8 @@ const TPF = 8475667200;   // 29.97 fps
    real host has, so double clicks really overlap. Options (the test's config, changeable on window.__test):
    sequence {name, guid, playhead, tracks: [{clips, locked}]}, noNewTracks (an insert past the last track
    lands on the last one, as a silent fallback would), failText (no TextLayer), legacyText (JSON text values),
-   failTransactionAt (that caption's transaction returns false), garbleText (the text reads back wrong),
+   failTransactionAt (that caption's transaction returns false, on all 4 tries), nullAt (that one call throws
+   Premiere 27's nullptr error once), garbleText (the text reads back wrong),
    returnNothing (insert returns no item), doubleInsert (one insert makes two clips), noClipboard. */
 const MOCK = String.raw`
 (function () {
@@ -154,7 +155,11 @@ const MOCK = String.raw`
     lockedAccess: fn => fn(),
     executeTransaction(fn, name) {
       T.transactions++;
-      if (name === 'Caption text and length' && ++T.captionTransactions === T.failTransactionAt) return false;
+      if (name === 'Caption text and length') {
+        const n = ++T.captionTransactions;
+        if (n === T.nullAt) throw new Error('A nullptr was dereferenced.');
+        if (T.failTransactionAt && n >= T.failTransactionAt && n < T.failTransactionAt + 4) return false;   // every try of that caption
+      }
       const actions = [];
       fn({addAction: a => actions.push(a)});
       actions.forEach(a => a.run && a.run());
@@ -744,6 +749,28 @@ test('Partial failure: honest count, retry adds only the rest, no doubles, selec
   eq(P.T._seq._video[1].length, n, 'all there');
   eq(new Set(await names(P.T._seq._video[1])).size, n, 'no doubles');
   eq(P.T._seq._selected(), [marker], 'the editor’s selection');
+});
+
+test('Premiere’s nullptr on a graphic it hasn’t finished making: tried again, and every caption is added', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, nullAt: 9});
+  await P.choose(file(SERMON));
+  const n = Number(P.text('import').match(/Add (\d+)/)[1]);
+  eq(await P.add(), `Added ${n} captions on V2.`, 'all of them');
+  eq(P.T._seq._video[1].length, n, 'none missing');
+  P.click('troubleToggle');
+  ok(/ok transaction \(caption 9 on try 2: A nullptr was dereferenced\.\)/.test(P.text('lastReport')), P.text('lastReport'));
+});
+
+test('The White style’s copy keeps the table just before its words; only the size and one pointer change', async () => {
+  const P = await panel();
+  const M = P.w.MTMogrt, kits = P.w.MTTemplateKits;
+  for (const style of ['White single-word.mogrt', 'Gold with black box.mogrt']) {
+    const old = M.fromBase64(kits[style].record), out = M.rewriteRecord(old, kits[style].old, 'Amen');
+    const changed = [];
+    for (let at = 0; at < old.length; at += 4) if (old.slice(at, at + 4).join() !== out.slice(at, at + 4).join()) changed.push(at);
+    eq(changed.length, 2, style + ': changed at ' + changed.join(', '));
+    eq(changed[0], 0, style + ': the size header');
+  }
 });
 
 test('Removing after a failure keeps the editor’s selection', async () => {

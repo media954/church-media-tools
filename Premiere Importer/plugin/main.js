@@ -864,10 +864,11 @@ async function insertCaption(run, index, frames, name) {
     if (after !== run.count + 1 || (run.before !== undefined && await snapshot(info, track.index) !== run.before)) {
       const err = staged(problem(after === -1
         ? `Premiere didn’t make a new video track V${track.index + 1} for the captions.`
-        : after !== run.count + 1 ? `The graphic didn’t land on V${track.index + 1} as expected.`
+        : after !== run.count + 1 ? `The graphic didn’t land on V${track.index + 1} as expected (it has ${after} `
+          + `clip${after === 1 ? '' : 's'}, not ${run.count + 1}; Premiere handed back ${items.length} item${items.length === 1 ? '' : 's'}).`
         : 'Adding a caption moved other clips.', 'track'), 'track', ctx);
       if (item) {
-        try { await removeItem(info, item, track.index); err.cleanup = 'the graphic was taken out again'; }
+        try { await removeItem(info, item, track.index, after - 1); err.cleanup = 'the graphic was taken out again'; }
         catch (c) { err.cleanup = `couldn’t take the graphic out: ${C.errorInfo(c).message}`; }
       } else err.cleanup = 'Premiere didn’t say which graphic it made, so nothing was removed';
       throw err;
@@ -882,15 +883,28 @@ async function insertCaption(run, index, frames, name) {
     const found = ctx.first || run.testing ? await step(attempt, 'text', () => templateParams(item), ctx)
       : {text: null, list: [], params: [], components: [], glow: false};
     found.text = {param: {displayName: 'Source Text'}, kind: 'baked', value: frames.text};
+    /* Length and name. Premiere 27 sometimes hands back a graphic it hasn't finished making (the Mac run at
+       59.94 fps stopped with "A nullptr was dereferenced" on caption 9 of 21). So the graphic is looked up again on
+       the timeline before each try, and a refused try is repeated after a short wait. */
     await step(attempt, 'transaction', async () => {
-      let done = false;
-      info.project.lockedAccess(() => {
-        done = info.project.executeTransaction(action => {
-          action.addAction(item.createSetEndAction(ppro.TickTime.createWithTicks(C.ticks(frames.end, info.tpf))));
-          action.addAction(item.createSetNameAction(name));
-        }, 'Caption text and length');
-      });
-      if (!(await Promise.resolve(done))) throw new Error('Premiere didn’t accept the caption’s length and name.');
+      let last = null;
+      for (let tryNo = 1; tryNo <= TRIES; tryNo++) {
+        if (tryNo > 1) await pause(200 * tryNo);
+        item = (await itemAt(info, track.index, frames.start, run.count + 1)) || item;
+        try {
+          let done = false;
+          info.project.lockedAccess(() => {
+            done = info.project.executeTransaction(action => {
+              action.addAction(item.createSetEndAction(ppro.TickTime.createWithTicks(C.ticks(frames.end, info.tpf))));
+              action.addAction(item.createSetNameAction(name));
+            }, 'Caption text and length');
+          });
+          if (!(await Promise.resolve(done))) throw new Error('Premiere didn’t accept the caption’s length and name.');
+          if (tryNo > 1) noteStep(attempt, 'transaction', true, `caption ${index + 1} on try ${tryNo}: ${C.errorInfo(last).message}`);
+          return;
+        } catch (e) { last = e; }
+      }
+      throw last;
     }, ctx);
     await step(attempt, 'readback', async () => {
       const start = Math.round(ticksOf(await item.getStartTime()) / info.tpf);
@@ -902,11 +916,18 @@ async function insertCaption(run, index, frames, name) {
     return {item, found};
   } catch (e) {
     const err = staged(e, 'text', ctx);
-    try { await removeItem(info, item, track.index, run.count); err.cleanup = 'the half-made graphic was taken out again'; }
+    try {
+      item = (await itemAt(info, track.index, frames.start, run.count + 1)) || item;
+      await removeItem(info, item, track.index, run.count);
+      err.cleanup = 'the half-made graphic was taken out again';
+    }
     catch (c) { err.cleanup = `couldn’t take the half-made graphic out: ${C.errorInfo(c).message}`; err.leftover = true; }
     throw err;
   }
 }
+
+const TRIES = 4;
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function failureText(attempt, e) {
   let text = `Stopped at ${e.stage}`;

@@ -114,8 +114,19 @@
   const u32 = (b, at) => (b[at] | b[at + 1] << 8 | b[at + 2] << 16 | b[at + 3] << 24) >>> 0;
   const put32 = (b, at, n) => { for (let i = 0; i < 4; i++) b[at + i] = (n >>> (8 * i)) & 0xff; };
 
-  /* The text record with new words: the words are a length-prefixed string that 4-byte offsets point at. The
-     new string goes at the end, those offsets point at it, and the size header grows. The old string stays
+  /* Whether the 4 bytes at `at` start a table rather than point at something: a table starts with the distance
+     back to its vtable, and here that vtable (its size, then the table's size) sits right before it. In the White
+     style an empty table's 4 sits just before the words, so it looks like a pointer to them; changing it broke
+     every White copy in 2.3.0. */
+  function tableStart(record, at) {
+    const back = u32(record, at), vt = at - back;
+    if (back < 4 || back > 128 || vt < 12) return false;
+    const size = record[vt] | record[vt + 1] << 8, object = record[vt + 2] | record[vt + 3] << 8;
+    return size === back && size % 2 === 0 && object >= 4;
+  }
+
+  /* The text record with new words: the words are a length-prefixed string that one 4-byte offset points at.
+     The new string goes at the end, that offset points at it, and the size header grows. The old string stays
      where it was, unreferenced, so nothing else in the record moves. */
   function rewriteRecord(record, oldText, newText) {
     if (record.length < 16 || u32(record, 8) !== MAGIC || u32(record, 0) !== record.length - 12) throw new Error('Not a text record.');
@@ -129,9 +140,8 @@
     }
     if (target < 0) throw new Error('The template’s words aren’t in its text record.');
     const refs = [];
-    for (let at = 12; at + 4 <= record.length; at += 4) if (at + u32(record, at) === target) refs.push(at);
-    // Premiere may share the string (the layer's name is its words): every reference moves to the new one.
-    if (!refs.length) throw new Error('Nothing in the template’s text record points at its words.');
+    for (let at = 12; at + 4 <= record.length; at += 4) if (at + u32(record, at) === target && !tableStart(record, at)) refs.push(at);
+    if (refs.length !== 1) throw new Error(`The template’s words are pointed at ${refs.length} times in its text record, not once.`);
     const words = utf8(newText);
     let size = record.length + ((4 - record.length % 4) % 4);
     const at = size;
@@ -141,7 +151,7 @@
     out.set(record);
     put32(out, at, words.length);
     out.set(words, at + 4);
-    for (const ref of refs) put32(out, ref, at - ref);
+    put32(out, refs[0], at - refs[0]);
     put32(out, 0, size - 12);
     return out;
   }
