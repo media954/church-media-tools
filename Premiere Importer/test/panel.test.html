@@ -183,6 +183,22 @@ const MOCK = String.raw`
   };
   T.opened = [];
   T.written = [];
+  /* Each caption's template copy, by file name. T.wordsOf(name) reads the words back from the copy's
+     definition.json (the copies are stored, not compressed, ZIPs). */
+  T.copies = {}; T.deletedCopies = [];
+  T.wordsOf = name => {
+    const bytes = T.copies[name];
+    if (!bytes) return null;
+    const found = new TextDecoder().decode(bytes).match(/"str":"(?:[^"\\]|\\.)*"/g) || [];
+    return found.length ? JSON.parse(found[found.length - 1].slice(6)) : null;
+  };
+  T.copyNames = () => Object.keys(T.copies).sort((a, b) => a.localeCompare(b, 'en', {numeric: true}));
+  const copyEntry = name => ({name, isFile: true, delete: async () => { delete T.copies[name]; T.deletedCopies.push(name); }});
+  const captionFolder = {
+    createFile: async name => ({name, nativePath: 'C:\\Users\\someone\\AppData\\data\\Caption graphics\\' + name,
+                                write: async (data, o) => { if (T.copyFails) throw new Error('Disk full'); T.copies[name] = new Uint8Array(data); T.copyFormat = o && o.format; }}),
+    getEntries: async () => Object.keys(T.copies).map(copyEntry),
+  };
   const uxp = {
     host: {version: '27.0.0', name: 'Premiere Pro'},
     shell: {
@@ -192,6 +208,10 @@ const MOCK = String.raw`
     storage: {
       formats: {utf8: 'utf8', binary: 'binary'},
       localFileSystem: {
+        async getDataFolder() {
+          return {getEntry: async n => { if (!T.dataFolderMade) throw new Error('Entry not found'); return captionFolder; },
+                  createFolder: async n => { T.dataFolderMade = n; return captionFolder; }};
+        },
         async getTemporaryFolder() {
           return {createFile: async name => ({nativePath: 'C:\\Temp\\' + name, write: async (data, o) => { T.written.push([name, data.byteLength, o.format]); }})};
         },
@@ -300,7 +320,7 @@ const MOCK = String.raw`
                                          if (T.switchTo) { T.sequence = {name: T.switchTo}; T.switchTo = null; }
                                          return true;
                                        }}; },
-               version: '26.2.2', build: '', enableQE() {}};
+               version: T.premiere || '27.0.1', build: '', enableQE() {}};
   const qe = {project: {getActiveSequence: () => ({addTracks: () => sequence()._addTrack()})}};
   function Time() { this.ticks = '0'; }
   // (No dollar sign anywhere in this mock's code: String.replace would read it as a pattern.)
@@ -321,7 +341,18 @@ const MOCK = String.raw`
         return {err: 0, data: T._next ? ['C:\\Users\\someone\\Captions\\' + T._next.name] : []};
       },
       readFile: () => ({err: 0, data: T._next.text}),
+      makedir: p => { T.madeDirs = (T.madeDirs || []).concat(p); return {err: 0}; },
+      writeFile(path, data, encoding) {
+        if (T.copyFails) return {err: 9};
+        const name = path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+        T.copies[name] = encoding === 'Base64' ? window.MTMogrt.fromBase64(data) : new TextEncoder().encode(data);
+        T.copyPaths = (T.copyPaths || []).concat(path);
+        return {err: 0};
+      },
+      readdir: () => ({err: 0, data: Object.keys(T.copies)}),
+      deleteFile: path => { const name = path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1); delete T.copies[name]; T.deletedCopies.push(name); return {err: 0}; },
     },
+    encoding: {Base64: 'Base64', UTF8: 'UTF-8'},
     util: {openURLInDefaultBrowser: u => { T.cepOpened.push(u); }},
   };
 })();`;
@@ -333,8 +364,9 @@ async function panel(config = {}) {
     localStorage.removeItem('mediaTools.styledCaptions.look');
     localStorage.removeItem('mediaTools.styledCaptions.lastImport');
     localStorage.removeItem('mediaTools.styledCaptions.lastTest');
-    // The UXP plugin's tests below were written for its graphics route; uxpDefaults starts it as an editor would.
-    if (!config.cep && !config.uxpDefaults) localStorage.setItem('mediaTools.styledCaptions.look', JSON.stringify({v: 2, output: 'graphics'}));
+    // Graphics is the default everywhere; the CEP panel's tests below were written for its captions track, so they
+    // start on it unless cepDefaults starts the panel as an editor would.
+    if (config.cep && !config.cepDefaults) localStorage.setItem('mediaTools.styledCaptions.look', JSON.stringify({v: 3, output: 'captions'}));
     if (config.look) localStorage.setItem('mediaTools.styledCaptions.look', JSON.stringify(config.look));
   }
   const frame = document.getElementById('frame');
@@ -528,28 +560,37 @@ test('If the timeline changed since the header named it, Add names the new one a
 
 // ---- Adding ---------------------------------------------------------------------------------------
 
-test('One cue: added, read back and named; quotes, backslashes and $ kept exactly', async () => {
+test('One cue: its words written into its own template copy, placed, timed and named; quotes, backslashes and $ kept', async () => {
   const P = await panel({sequence: {name: 'Short 4x5'}});
   await P.choose(ONE_CUE);
   eq(P.text('import'), 'Add 1 caption to timeline', 'label');
   eq(await P.add(), 'Added 1 caption on V2.', 'result');
   const [item] = P.T._seq._video[1];
-  ok(/^Caption 0001 \[mt[0-9a-f]{8}\]$/.test(await item.getName()), 'named');
-  const chain = await item.getComponentChain();
-  const value = await chain.getComponentAtIndex(0).getParam(0).getStartValue();
-  eq(value.value.getText(), 'Grace and peace "to you" \\ $1 $&', 'text');
+  const name = await item.getName();
+  ok(/^Caption 0001 \[mt[0-9a-f]{8}\]$/.test(name), 'named');
+  const id = name.match(/\[(mt[0-9a-f]{8})\]/)[1];
+  eq(P.T.copyNames(), [id + '-1.mogrt'], 'one copy, named for the import');
+  eq(P.T.wordsOf(id + '-1.mogrt'), 'Grace and peace "to you" \\ $1 $&', 'its words');
+  eq(P.T.templates, ['C:\\Users\\someone\\AppData\\data\\Caption graphics\\' + id + '-1.mogrt'], 'that copy placed');
+  eq([P.T.dataFolderMade, P.T.copyFormat], ['Caption graphics', 'binary'], 'in the plugin’s data folder, as bytes');
   eq(Number((await item.getStartTime()).ticks) / TPF, 30, 'starts at 1 s');
+  eq(Number((await item.getEndTime()).ticks) / TPF, 90, 'ends at 3 s');
 });
 
-test('One cue on an older Premiere (JSON text): replaced structurally, other fields untouched', async () => {
-  const P = await panel({sequence: {name: 'Short 4x5'}, legacyText: true});
-  await P.choose(ONE_CUE);
-  eq(await P.add(), 'Added 1 caption on V2.', 'result');
-  const [item] = P.T._seq._video[1];
-  const raw = (await (await item.getComponentChain()).getComponentAtIndex(0).getParam(0).getStartValue()).value;
-  const doc = JSON.parse(raw);
-  eq(doc.mTextParam.textEditValue, 'Grace and peace "to you" \\ $1 $&', 'text');
-  eq([doc.other, doc.mTextParam.mStyleSheet.mFontName], ['$1', 'Coolvetica'], 'the rest');
+test('A copy is a real template: stored ZIP with definition, thumbnail and project, its text record rewritten', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}});
+  const M = P.w.MTMogrt, kits = P.w.MTTemplateKits;
+  for (const style of ['Gold with black box.mogrt', 'White single-word.mogrt']) {
+    const bytes = M.mogrtWithWords(kits[style], 'Grace “and” peace — 2');
+    const text = new TextDecoder().decode(bytes);
+    ok(bytes[0] === 0x50 && bytes[1] === 0x4b, 'a ZIP');
+    ok(text.includes('definition.json') && text.includes('thumb.png') && text.includes('project.prgraphic'), style + ': every file');
+    ok(text.includes('"str":"Grace “and” peace — 2"') && !text.includes(kits[style].marker), style + ': definition holds the words');
+    const record = M.rewriteRecord(M.fromBase64(kits[style].record), kits[style].old, 'Amen');
+    eq(record.length % 4, 0, style + ': aligned');
+    eq(record[0] | record[1] << 8 | record[2] << 16, record.length - 12, style + ': size header');
+    ok(new TextDecoder().decode(record).endsWith('Amen\0\0\0\0'), style + ': new words last');
+  }
 });
 
 test('Many cues, double-clicked: each caption once; adding again adds nothing', async () => {
@@ -563,7 +604,10 @@ test('Many cues, double-clicked: each caption once; adding again adds nothing', 
   await until(() => P.feedbackKind() === 'done', 'the result', 10000);
   eq(P.text('feedbackText'), `Added ${n} captions on V2.`, 'result');
   eq(P.T.inserts, n, 'inserted once each');
-  ok(P.T.templates.every(p => /Gold with black box\.mogrt$/.test(p)), 'gold template');
+  ok(P.T.templates.every(p => /\\Caption graphics\\mt[0-9a-f]{8}-\d+\.mogrt$/.test(p)), 'a copy each');
+  eq(new Set(P.T.templates).size, n, 'all different');
+  const words = P.T.templates.map(p => P.T.wordsOf(p.slice(p.lastIndexOf('\\') + 1)));
+  ok(words.every(w => w && w.split(' ').length <= 4), 'each with its own words, 4 at most');
   ok(P.hidden('stop') && P.hidden('copy'), 'no Stop or Copy after success');
   const again = await P.add();
   eq(again, 'These captions are already on V2. Nothing was added.', 'second time');
@@ -581,6 +625,11 @@ test('Another words-per-caption or style goes on its own new track', async () =>
   ok(P.T._seq._video[2].length > four, 'more captions at 2 words');
   await P.select('preset', 'white');
   ok(/on V4\./.test(await P.add()), 'white on V4');
+  const white = P.T._seq._video[3];
+  const id = (await white[0].getName()).match(/\[(mt[0-9a-f]{8})\]/)[1];
+  ok(P.T.copyNames().every(n => n.startsWith(id + '-')), 'copies from earlier imports cleared');
+  eq(P.T.copyNames().length, white.length, 'one per white caption');
+  ok(P.T.deletedCopies.length > 0, 'old copies deleted');
 });
 
 test('Playhead placement: the start time is shown, and the first caption starts there', async () => {
@@ -645,47 +694,39 @@ test('An ambiguous match is never deleted: two unnamed clips and no item returne
   eq(await R.add(), 'Added 1 caption on V2.', 'a single certain match is used');
 });
 
-test('No editable TextLayer: the graphic is removed, nothing left, stage named', async () => {
-  const P = await panel({sequence: {name: 'Short 4x5'}, failText: true});
+test('Premiere 26: graphics are refused before anything is made, and the way on is named', async () => {
+  const P = await panel({cep: true, cepDefaults: true, premiere: '26.2.2', sequence: {name: 'Short 4x5'}});
+  await until(() => P.text('timeline') === 'Timeline · Short 4x5', 'the header');
+  await P.choose(ONE_CUE);
+  const said = await P.add();
+  ok(/made in Premiere 27, and Premiere 26 can’t place them/.test(said) && /Captions track/.test(said) && /Nothing was added/.test(said), said);
+  eq([P.T.inserts, P.T.copyNames().length], [0, 0], 'nothing placed or written');
+  await P.select('output', 'captions');
+  P.$('feedback').className = 'feedback is-hidden';
+  ok(/^Added 1 caption as a captions track/.test(await P.add()), 'the captions track still works there');
+});
+
+test('A template copy that can’t be saved stops before anything is placed', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, copyFails: true});
   await P.choose(file(SERMON));
   const said = await P.add();
-  ok(/^Stopped at text on caption 1 of \d+: Premiere couldn’t read the template’s text control \(TextLayer in Graphic Parameters\): it returned null\./.test(said), said);
-  eq([P.T.inserts, P.T.removed, P.T._seq._video[1].length], [1, 1, 0], 'inserted, removed, none left');
+  ok(/^Stopped at template on caption 1 of \d+: Disk full/.test(said) && /Nothing was added\./.test(said), said);
+  eq([P.T.inserts, (P.T._seq._video[1] || []).length], [0, 0], 'nothing placed');
 });
 
-test('Text problems are told apart, and Copy details keeps the host’s own error and every control', async () => {
-  const cases = [
-    [{textThrows: true}, /couldn’t read the template’s text control \(TextLayer in Graphic Parameters\): Unable to get the parameter value/, 'text-read'],
-    [{textObject: true}, /text control \(TextLayer\) came back as object; keys fontRef,styleRuns, which this plugin can’t set yet/, 'text-format'],
-    [{noTextControl: true}, /has no editable text control \(TextLayer\); 1 other control checked/, 'text-missing'],
-  ];
-  for (const [config, message, code] of cases) {
-    const P = await panel(Object.assign({sequence: {name: 'Short 4x5'}}, config));
-    await P.choose(ONE_CUE);
-    const said = await P.add();
-    ok(message.test(said), said);
-    eq(P.T._seq._video[1].length, 0, 'nothing left behind');
-    P.click('copy');
-    await until(() => P.T.clipboard, 'the clipboard');
-    const report = P.T.clipboard;
-    ok(report.includes(`[${code}]`), report);
-    ok(/Template controls \(1\):\n  Graphic Parameters \[AE\.ADBE Capsule\] › (TextLayer|Opacity) \[ADBE Capsule Param 1\]: /.test(report), report);
-  }
-});
-
-test('A text value wrapped twice is still found and set', async () => {
-  const P = await panel({sequence: {name: 'Short 4x5'}, nestedText: true});
-  await P.choose(ONE_CUE);
-  eq(await P.add(), 'Added 1 caption on V2.');
-});
-
-test('Text that reads back wrong is caught at readback and taken out', async () => {
-  const P = await panel({sequence: {name: 'Short 4x5'}, garbleText: true});
+test('A broken prepared template is named, and nothing is placed', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}});
+  P.w.MTTemplateKits['Gold with black box.mogrt'] = Object.assign({}, P.w.MTTemplateKits['Gold with black box.mogrt'], {old: 'Not in it'});
   await P.choose(ONE_CUE);
   const said = await P.add();
-  ok(/^Stopped at readback on caption 1 of 1/.test(said), said);
-  eq(P.T._seq._video[1].length, 0, 'none left');
+  ok(/^Stopped at template on caption 1 of 1: The words couldn’t be written into a copy of the Gold with black box template: The template’s words aren’t in its text record\./.test(said), said);
+  eq(P.T.inserts, 0, 'nothing placed');
+  delete P.w.MTTemplateKits['Gold with black box.mogrt'];
+  P.$('feedback').className = 'feedback is-hidden';
+  ok(/missing the prepared template for Gold with black box/.test(await P.add()), 'a missing one too');
 });
+
+
 
 test('Partial failure: honest count, retry adds only the rest, no doubles, selection kept', async () => {
   const P = await panel({sequence: {name: 'Short 4x5'}, failTransactionAt: 3});
@@ -706,7 +747,7 @@ test('Partial failure: honest count, retry adds only the rest, no doubles, selec
 });
 
 test('Removing after a failure keeps the editor’s selection', async () => {
-  const P = await panel({sequence: {name: 'Short 4x5'}, failText: true});
+  const P = await panel({sequence: {name: 'Short 4x5'}, failTransactionAt: 1});
   await P.choose(ONE_CUE);
   await P.wait;
   await P.refresh();
@@ -736,7 +777,7 @@ test('Copy details: stage, counts, settings and steps, with no file, timeline or
 });
 
 test('The last report survives closing the panel and opens first in Troubleshooting', async () => {
-  const P = await panel({sequence: {name: 'Short 4x5'}, failText: true});
+  const P = await panel({sequence: {name: 'Short 4x5'}, failTransactionAt: 1});
   await P.choose(ONE_CUE);
   await P.add();
   const Q = await panel({sequence: {name: 'Short 4x5'}, keepSettings: true});
@@ -744,19 +785,19 @@ test('The last report survives closing the panel and opens first in Troubleshoot
   Q.click('troubleToggle');
   await tick(); await tick();
   ok(!Q.hidden('trouble') && Q.$('troubleToggle').getAttribute('aria-expanded') === 'true', 'opened');
-  ok(/Failed at text on caption 1 of 1/.test(Q.text('lastReport')), Q.text('lastReport'));
+  ok(/Failed at transaction on caption 1 of 1/.test(Q.text('lastReport')), Q.text('lastReport'));
   Q.click('copyLast');
   await until(() => Q.T.clipboard, 'copied');
-  ok(/Failed at text/.test(Q.T.clipboard), 'copied from the stored report');
+  ok(/Failed at transaction/.test(Q.T.clipboard), 'copied from the stored report');
 });
 
 test('Without a clipboard, Copy details opens the report to select by hand', async () => {
-  const P = await panel({sequence: {name: 'Short 4x5'}, failText: true, noClipboard: true});
+  const P = await panel({sequence: {name: 'Short 4x5'}, copyFails: true, noClipboard: true});
   await P.choose(ONE_CUE);
   await P.add();
   P.click('copy');
   await until(() => !P.hidden('copyNote'), 'the note');
-  ok(!P.hidden('trouble') && /Failed at text/.test(P.text('lastReport')), 'report shown');
+  ok(!P.hidden('trouble') && /Failed at template/.test(P.text('lastReport')), 'report shown');
 });
 
 test('Insert test graphics: never automatic, asks first naming the timeline, Cancel does nothing', async () => {
@@ -776,11 +817,12 @@ test('Insert test graphics: never automatic, asks first naming the timeline, Can
   await until(() => /Other clips moved: no ✓/.test(P.text('checkReport')), 'the report', 8000);
   eq(P.T.inserts, 2, 'one per style');
   ok(!/FAILED/.test(P.text('checkReport')), P.text('checkReport'));
+  eq([P.T.wordsOf('test-gold-1.mogrt'), P.T.wordsOf('test-white-2.mogrt')], ['Media Tools "test" \\ $1 $&', 'Testing'], 'their words');
   ok(/Frames: asked \d+–\d+, got \d+–\d+ ✓/.test(P.text('checkReport')), 'frames checked');
 });
 
 test('The test report is saved apart from the last import, survives reopening, and copies without names', async () => {
-  const P = await panel({sequence: {name: 'Pastor Private Spare'}, noTextControl: true});
+  const P = await panel({sequence: {name: 'Pastor Private Spare'}, failTransactionAt: 1});
   P.click('troubleToggle');
   P.click('testInsert');
   await until(() => !P.hidden('testConfirm'), 'confirm');
@@ -788,8 +830,8 @@ test('The test report is saved apart from the last import, survives reopening, a
   await until(() => !P.hidden('copyTest'), 'the saved report', 8000);
   const shown = P.text('checkReport');
   ok(/Premiere Pro 27\.0\.0; plugin /.test(shown) && /Templates: Premiere-authored MOGRTs/.test(shown), shown);
-  ok(/FAILED at text ✗ .*\[text-missing\]\nCleanup: the half-made graphic was taken out again\nTemplate controls:\n  Graphic Parameters/.test(shown), shown);
-  eq(P.T._seq._video[1].length, 0, 'no stray graphics');
+  ok(/FAILED at transaction ✗ Premiere didn’t accept the caption’s length and name\.\nCleanup: the half-made graphic was taken out again/.test(shown), shown);
+  eq(P.T._seq._video[1].length, 1, 'only the white test, which worked');
   const Q = await panel({sequence: {name: 'Other'}, keepSettings: true});
   eq([Q.text('checkReport'), Q.hidden('copyTest')], [shown, false], 'kept after reopening');
   Q.click('troubleToggle');
@@ -800,105 +842,63 @@ test('The test report is saved apart from the last import, survives reopening, a
   ok(!/Pastor Private/.test(Q.T.clipboard), 'timeline name kept out');
 });
 
-test('Insert test graphics on JSON text (older Premiere): quotes, backslash and $ read back exactly', async () => {
-  const P = await panel({sequence: {name: 'Spare'}, legacyText: true});
-  P.click('troubleToggle');
-  P.click('testInsert');
-  await until(() => !P.hidden('testConfirm'), 'confirm');
-  P.click('testGo');
-  await until(() => /Other clips moved/.test(P.text('checkReport')), 'the report', 8000);
-  ok(!/FAILED/.test(P.text('checkReport')), P.text('checkReport'));
-});
 
 // ---- Text colour --------------------------------------------------------------------------------------
 
-test('Text colour: under Style, named, in the preview and its glow, remembered', async () => {
-  const P = await panel();
-  const sel = P.$('colour');
-  eq(Array.from(sel.options).map(o => [o.value, o.textContent]), [['style', 'Style default'], ['sky', 'Sky Blue'], ['coral', 'Soft Coral']]);
-  eq(sel.value, 'style', 'default');
-  ok(P.$('preset').compareDocumentPosition(sel) & 4, 'after Style');
-  ok(sel.compareDocumentPosition(P.$('sample')) & 4, 'before the sample');
-  eq(P.$('sampleText').style.color, 'rgb(232, 184, 74)', 'gold by default');
-  await P.select('colour', 'sky');
-  eq([P.$('sampleText').style.color, P.$('colourDot').style.backgroundColor], ['rgb(139, 212, 255)', 'rgb(139, 212, 255)'], 'sky');
-  ok(/Sky Blue/.test(sel.title), sel.title);
-  await P.select('preset', 'white');
-  ok(/139, 212, 255/.test(P.$('sampleText').style.textShadow), `glow in the text colour: ${P.$('sampleText').style.textShadow}`);
-  await P.select('colour', 'coral');
-  eq(P.$('sampleText').style.color, 'rgb(255, 156, 136)', 'coral');
-  const Q = await panel({keepSettings: true});
-  eq([Q.$('colour').value, Q.$('preset').value], ['coral', 'white'], 'remembered');
+test('Text colour isn’t offered: the graphics keep the style’s own colour, even with a colour saved before', async () => {
+  const P = await panel({look: {v: 3, preset: 'white', colour: 'sky', output: 'graphics'}, sequence: {name: 'Short 4x5'}});
+  for (const output of ['graphics', 'srt']) {
+    await P.select('output', output);
+    ok(P.hidden('colourRow') && P.$('colourRow').style.display === 'none', output + ': hidden');
+  }
+  await P.select('output', 'graphics');
+  eq(P.$('sampleText').style.color, 'rgb(255, 255, 255)', 'the style’s white in the sample');
+  await P.choose(ONE_CUE);
+  ok(/^Added 1 caption on V2\./.test(await P.add()), 'added');
+  P.click('troubleToggle');
+  ok(/Style default text/.test(P.text('lastReport')), P.text('lastReport'));
 });
 
-test('UXP plugin: a chosen colour is refused before anything is added, and says how to go on', async () => {
-  const P = await panel({sequence: {name: 'Short 4x5'}});
-  await P.choose(ONE_CUE);
-  await P.select('colour', 'sky');
-  const said = await P.add();
-  ok(/needs the CEP panel/.test(said) && /Style default/.test(said), said);
-  eq(P.T.inserts, 0, 'nothing inserted');
-});
 
 // ---- The CEP panel (ExtendScript through host.jsx) -----------------------------------------------------
 
-test('CEP: one cue placed with importMGT, its text, frames and name set and read back; nothing else changed', async () => {
-  const P = await panel({cep: true, sequence: {name: 'Short 4x5'}});
+test('CEP: graphics by default; one cue’s template copy saved with cep.fs, placed with importMGT, timed and named', async () => {
+  const P = await panel({cep: true, cepDefaults: true, sequence: {name: 'Short 4x5'}});
   await until(() => P.text('timeline') === 'Timeline · Short 4x5', 'the header');
-  await P.select('output', 'graphics');
+  eq([...P.$('output').options].map(o => o.value), ['graphics', 'captions'], 'graphics first');
+  eq(P.$('output').value, 'graphics', 'the default');
+  ok(/ordinary Premiere text/.test(P.text('outputNote')) && /Premiere 27/.test(P.text('outputNote')), P.text('outputNote'));
   await P.choose(ONE_CUE);
   eq(await P.add(), 'Added 1 caption on V2.', 'result');
   const [item] = P.T._seq._video[1];
-  const value = item._value();
-  eq(value.textEditValue, 'Grace and peace "to you" \\ $1 $&', 'text');
-  eq([value.fontTextRunLength, value.fontEditValue, value.other], [[value.textEditValue.length], ['Coolvetica'], '$1'], 'the rest');
   ok(/^Caption 0001 \[mt[0-9a-f]{8}\]$/.test(item.name), item.name);
+  const id = item.name.match(/\[(mt[0-9a-f]{8})\]/)[1];
+  eq(P.T.wordsOf(id + '-1.mogrt'), 'Grace and peace "to you" \\ $1 $&', 'its words, in its copy');
+  ok(/[\\/]Media Tools[\\/]Caption graphics[\\/]mt[0-9a-f]{8}-1\.mogrt$/.test(P.T.templates[0]), P.T.templates[0]);
+  eq(P.T.templates[0], P.T.copyPaths[0], 'the copy is what was placed');
+  eq(item._value().textEditValue, 'Template text', 'no text written after placing');
   eq([Number(item.start.ticks) / TPF, Number(item.end.ticks) / TPF], [30, 90], 'frames');
   eq(P.T._seq._video[0].length, 1, 'the video untouched');
-  ok(P.T.scripts.some(s => /^MT\.insert\(/.test(s)) && P.T.scripts.some(s => /^MT\.fill\(/.test(s)), 'through host.jsx');
-  eq(P.T.colourSet, null, 'style colour left alone');
+  ok(P.T.scripts.some(s => /^MT\.insert\(/.test(s)) && P.T.scripts.some(s => /^MT\.fill\(\{"baked":true/.test(s)), 'through host.jsx');
 });
 
 test('CEP: many cues, interrupted and resumed, never doubled; a new track when V2 has clips', async () => {
   const P = await panel({cep: true, sequence: {name: 'Short 4x5', tracks: [{clips: 1}, {clips: 1}]}});
+  P.T.copies['mt00000000-1.mogrt'] = new Uint8Array(4);   // left by an earlier import
   await P.select('output', 'graphics');
   await P.choose(file(SERMON));
   const n = Number(P.text('import').match(/Add (\d+)/)[1]);
   ok(/^Added \d+ captions on V3\.$/.test(await P.add()), 'on a new V3');
   eq(P.T._seq._video[2].length, n, 'each once');
+  eq([P.T.copyNames().length, 'mt00000000-1.mogrt' in P.T.copies], [n, false], 'a copy each; the old one cleared');
   P.$('feedback').className = 'feedback is-hidden';
   ok(/already on V3/.test(await P.add()), 'adding again adds nothing');
   eq(P.T._seq._video[2].length, n, 'still each once');
 });
 
-test('CEP: a chosen colour goes through the template’s colour control and is part of the import identity', async () => {
-  const P = await panel({cep: true, colourControl: true, sequence: {name: 'Short 4x5'}});
-  await P.select('output', 'graphics');
-  await P.choose(ONE_CUE);
-  eq(await P.add(), 'Added 1 caption on V2.', 'style colour');
-  eq(P.T.colourSet, null, 'not touched');
-  await P.select('colour', 'coral');
-  P.$('feedback').className = 'feedback is-hidden';
-  eq(await P.add(), 'Added 1 caption on V3.', 'a different import: its own track');
-  eq(P.T.colourSet, [255, 255, 156, 136], 'Soft Coral');
-  ok(P.T._seq._video[1][0].name !== P.T._seq._video[2][0].name, 'different ids');
-  P.click('troubleToggle');
-  ok(/Soft Coral text/.test(P.text('lastReport')) && /ok colour \(Soft Coral through Fill Color\)/.test(P.text('lastReport')), P.text('lastReport'));
-});
 
-test('CEP: no colour control: the first caption is taken out and the editor is told plainly', async () => {
-  const P = await panel({cep: true, sequence: {name: 'Short 4x5'}});
-  await P.select('output', 'graphics');
-  await P.choose(ONE_CUE);
-  await P.select('colour', 'sky');
-  const said = await P.add();
-  ok(/no colour control/.test(said) && /Style default/.test(said) && /Nothing was added/.test(said), said);
-  eq(P.feedbackKind(), 'error');
-  eq((P.T._seq._video[1] || []).length, 0, 'nothing left');
-  eq(P.T.removed, 1, 'taken out');
-});
 
-test('CEP: by default Add makes a captions track from an SRT saved next to the project; adding again adds nothing', async () => {
+test('CEP: Add as Captions track makes one from an SRT saved on the Desktop; adding again adds nothing', async () => {
   const P = await panel({cep: true, sequence: {name: 'Short 4x5'}});
   await until(() => P.text('timeline') === 'Timeline · Short 4x5', 'the header');
   await P.choose(ONE_CUE);
@@ -968,26 +968,23 @@ test('CEP: an unrelated item with the same name isn’t taken for the captions; 
   eq(Q.T.captionTracks.length, 0, 'no track on either timeline');
 });
 
-test('Settings saved by 2.2.0 or earlier start on the route that works; a later choice is kept', async () => {
-  const legacy = {preset: 'gold', maxWords: 4, cueMode: 'keep', placement: 'start', colour: 'style', output: 'graphics'};
+test('Settings saved by 2.3.0 or earlier start on graphics; a later choice is kept', async () => {
+  const legacy = {v: 2, preset: 'white', maxWords: 4, cueMode: 'keep', placement: 'playhead', colour: 'sky', output: 'srt'};
   const U = await panel({look: legacy, sequence: {name: 'Short 4x5'}});
-  eq([U.$('output').value, U.$('preset').value, U.$('placement').value], ['srt', 'gold', 'start'], 'UXP: SRT, the rest kept');
-  await U.choose(ONE_CUE);
-  eq(U.text('import'), 'Save 1 caption as an SRT', 'the action shows at once');
-  const C2 = await panel({cep: true, look: legacy, sequence: {name: 'Short 4x5'}});
-  eq(C2.$('output').value, 'captions', 'CEP: captions track');
-  const V = await panel({look: legacy, sequence: {name: 'Short 4x5'}});
-  await V.select('output', 'graphics');
-  const again = await panel({keepSettings: true, sequence: {name: 'Short 4x5'}});
-  eq(again.$('output').value, 'graphics', 'a choice made after the upgrade is kept');
+  eq([U.$('output').value, U.$('preset').value, U.$('placement').value], ['graphics', 'white', 'playhead'], 'UXP: graphics, the rest kept');
+  const C2 = await panel({cep: true, look: Object.assign({}, legacy, {output: 'captions'}), sequence: {name: 'Short 4x5'}});
+  eq(C2.$('output').value, 'graphics', 'CEP: graphics');
+  await C2.select('output', 'captions');
+  const again = await panel({cep: true, keepSettings: true, sequence: {name: 'Short 4x5'}});
+  eq(again.$('output').value, 'captions', 'a choice made after the upgrade is kept');
 });
 
 test('Hidden rows are hidden by display too, not only by the class (the Mac UXP host)', async () => {
-  const Q = await panel({uxpDefaults: true, sequence: {name: 'Short 4x5'}});
+  const Q = await panel({sequence: {name: 'Short 4x5'}});
   await Q.choose(ONE_CUE);
-  eq([Q.$('colourRow').style.display, Q.$('outputRow').style.display], ['none', ''], 'colour hidden for SRT, Add as shown');
-  await Q.select('output', 'graphics');
-  eq(Q.$('colourRow').style.display, '', 'colour back for graphics');
+  eq([Q.$('colourRow').style.display, Q.$('outputRow').style.display, Q.$('splitRow').style.display], ['none', '', ''], 'colour hidden, Add as and Split shown');
+  await Q.select('preset', 'white');
+  eq(Q.$('wordsRow').style.display, 'none', 'words per caption hidden for the one-word style');
 });
 
 test('CEP: the second Add is an explicit choice, cleared by any change', async () => {
@@ -1019,10 +1016,11 @@ test('CEP on a Mac: a project item whose path differs only in case is another fi
   eq(P.T.imports, 1, 'its own SRT imported');
 });
 
-test('UXP plugin: Add as offers an SRT file (the default) or graphics; Save asks where and explains the import', async () => {
-  const Q = await panel({uxpDefaults: true, sequence: {name: 'Short 4x5', playhead: 30}});
-  eq([Q.hidden('outputRow'), Q.$('output').value, Q.hidden('outputNote'), Q.hidden('colourRow')], [false, 'srt', false, true], 'SRT by default');
-  eq([...Q.$('output').options].map(o => o.value), ['srt', 'graphics'], 'no captions track here');
+test('UXP plugin: Add as offers graphics (the default) or an SRT file; Save asks where and explains the import', async () => {
+  const Q = await panel({sequence: {name: 'Short 4x5', playhead: 30}});
+  eq([Q.hidden('outputRow'), Q.$('output').value, Q.hidden('outputNote'), Q.hidden('colourRow')], [false, 'graphics', false, true], 'graphics by default');
+  eq([...Q.$('output').options].map(o => o.value), ['graphics', 'srt'], 'no captions track here');
+  await Q.select('output', 'srt');
   await Q.choose(ONE_CUE);
   eq(Q.text('import'), 'Save 1 caption as an SRT');
   const said = await Q.add();
@@ -1038,15 +1036,15 @@ test('UXP plugin: Add as offers an SRT file (the default) or graphics; Save asks
   const later = await Q.add();
   ok(/playhead start is already in the SRT’s times/.test(later), later);
   ok(/^\uFEFF1\r\n00:00:02,002 --> /.test(Q.T.saved[1]), 'the playhead offset applied once, in the times: ' + JSON.stringify(Q.T.saved[1].slice(0, 40)));
-  const R = await panel({uxpDefaults: true, saveCancel: true, sequence: {name: 'Short 4x5'}});
+  const R = await panel({saveCancel: true, look: {v: 3, output: 'srt'}, sequence: {name: 'Short 4x5'}});
   await R.choose(ONE_CUE);
   eq(await R.add(), 'Nothing was saved.');
   await R.select('output', 'graphics');
-  ok(/stops at the first caption/.test(R.text('outputNote')), R.text('outputNote'));
+  ok(/retype one with the Type tool/.test(R.text('outputNote')), R.text('outputNote'));
   eq(R.text('import'), 'Add 1 caption to timeline');
 });
 
-test('CEP: Insert test graphics names the CEP route and shows the text value as stored', async () => {
+test('CEP: Insert test graphics names the CEP route and writes each test’s words into its copy', async () => {
   const P = await panel({cep: true, sequence: {name: 'Spare'}});
   await until(() => P.text('timeline') === 'Timeline · Spare', 'the header');
   P.click('troubleToggle');
@@ -1056,9 +1054,9 @@ test('CEP: Insert test graphics names the CEP route and shows the text value as 
   await until(() => /Other clips moved: no ✓/.test(P.text('checkReport')), 'the report', 8000);
   const shown = P.text('checkReport');
   ok(!/FAILED/.test(shown), shown);
-  ok(/Premiere 26\.2\.2; plugin /.test(shown) && /CEP panel/.test(shown), shown);
-  ok(/Text value as the template stores it: \{"textEditValue"/.test(shown), shown);
+  ok(/Premiere 27\.0\.1; plugin /.test(shown) && /CEP panel/.test(shown) && /a copy per caption with its words written in/.test(shown), shown);
   ok(/Text colour: Style default/.test(shown), shown);
+  eq(P.T.wordsOf('test-white-2.mogrt'), 'Testing', 'the white test’s words');
 });
 
 test('CEP: an update opens the CEP package in the browser', async () => {
@@ -1117,7 +1115,7 @@ test('Keyboard order follows the page: file, style, placement, Add, Troubleshoot
   await P.choose(file(SERMON));
   const order = Array.from(P.d.querySelectorAll('button, select, input'))
     .filter(el => !/\bis-hidden\b/.test(el.className) && el.offsetParent !== null).map(el => el.id);
-  eq(order, ['change', 'preset', 'colour', 'output', 'placement', 'maxWords', 'import', 'troubleToggle'], 'tab order');
+  eq(order, ['change', 'preset', 'output', 'placement', 'maxWords', 'import', 'troubleToggle'], 'tab order');
 });
 
 // ---- Updates ---------------------------------------------------------------------------------------
@@ -1168,7 +1166,7 @@ test('Update fallbacks: no installer opens the browser; a bad download is refuse
 
 test('Long names, a long report and a warning: nothing widens the panel, a refresh doesn’t jump', async () => {
   try {
-    const P = await sizedPanel(420, {sequence: {name: 'A timeline with a very long name that goes on and on and on and on'}, failText: true});
+    const P = await sizedPanel(420, {sequence: {name: 'A timeline with a very long name that goes on and on and on and on'}, copyFails: true});
     await P.choose({name: '01 - PREMIERE CAPTIONS - ' + 'A really long service title '.repeat(6) + '.json',
                     text: FIX['01 - PREMIERE CAPTIONS - Sunday Welcome.json']});
     await P.check('split', false);

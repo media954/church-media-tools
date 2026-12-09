@@ -18,12 +18,13 @@
 'use strict';
 
 const C = window.MTCaptions;
+const M = window.MTMogrt;
 const $ = id => document.getElementById(id);
 const LOOK_KEY = 'mediaTools.styledCaptions.look';
-/* The version of the saved look. Looks saved before it (2.2.0 and earlier) had Graphics as the UXP plugin's only
-   output, and Graphics can't fill the shipped templates; so their output is dropped and the panel starts on the
-   route that works here. An output picked after that is kept. */
-const LOOK_VERSION = 2;
+/* The version of the saved look. Looks saved before it chose an output when Graphics couldn't write the words
+   (2.3.0 and earlier); their output is dropped, so the panel starts on Graphics, which now can. An output picked
+   after that is kept. */
+const LOOK_VERSION = 3;
 const REPORT_KEY = 'mediaTools.styledCaptions.lastImport';
 const TEST_KEY = 'mediaTools.styledCaptions.lastTest';
 const REPORT_LIMIT = 8000;
@@ -144,16 +145,18 @@ function savedLook() {
   return look;
 }
 
-/* What Add can make here, the first being the default. Only the CEP panel can make a captions track
-   (ExtendScript's createCaptionTrack). The UXP plugin saves an SRT to import by hand instead: its graphics
-   route can't write the words into the shipped templates (made in Premiere), so it is the second choice. */
-const outputsHere = () => env.kind === 'cep' ? ['captions', 'graphics'] : ['srt', 'graphics'];
+/* What Add can make here, the first being the default: a text graphic per caption, each from a copy of the
+   style's template with its words written in (mogrt-words.js). Only the CEP panel can also make a captions
+   track (ExtendScript's createCaptionTrack); the UXP plugin can save an SRT to import by hand instead. */
+const outputsHere = () => env.kind === 'cep' ? ['graphics', 'captions'] : ['graphics', 'srt'];
 const outputOf = id => outputsHere().includes(id) ? id : outputsHere()[0];
 
 function currentLook() {
   return {preset: $('preset').value || C.DEFAULTS.preset, maxWords: chosenWords,
           cueMode: $('split').checked ? 'split' : 'keep', placement: $('placement').value === 'playhead' ? 'playhead' : 'start',
-          colour: C.COLOURS[$('colour').value] ? $('colour').value : 'style',
+          // The styles' own colour: Premiere-made text graphics have no colour control scripts can reach, so the
+          // Text colour menu stays hidden (it worked only with After Effects-made templates).
+          colour: 'style',
           output: outputOf($('output').value)};
 }
 
@@ -297,7 +300,7 @@ function render() {
   const asTrack = look.output === 'captions', asSrt = look.output === 'srt';
   setHidden($('outputRow'), false);
   show('outputNote', OUTPUT_NOTES[look.output] || '');
-  setHidden($('colourRow'), asTrack || asSrt);
+  setHidden($('colourRow'), true);
 
   // Placement and plan
   if (seq && captions) {
@@ -408,10 +411,11 @@ const STAGES = {
   preflight: 'Check the caption file and style, then click Add again.',
   sequence: 'Click in the timeline you want, then click Add again.',
   track: 'Add an empty video track above your clips (Sequence › Add Tracks…), then click Add again.',
-  template: 'The plugin’s templates couldn’t be read. Reinstall Import Styled Captions.',
-  insert: 'Check that the caption track isn’t locked, then click Add again.',
-  text: 'Scripts can’t write the words of the templates that come with the panel (they were made in Premiere). Set Add as '
-    + 'to Captions track (CEP panel) or SRT file to import (this plugin), then click again.',
+  template: 'The caption’s copy of the style’s template couldn’t be made or saved. Reinstall Import Styled Captions; '
+    + 'if it still stops, share Copy details.',
+  insert: 'Check that the caption track isn’t locked, then click Add again. The styles were made in Premiere 27, so '
+    + 'Premiere 26 and earlier can’t place them; there, set Add as to Captions track or SRT file to import.',
+  text: 'Premiere didn’t accept the caption’s length or name. Click Add again; captions already added are kept.',
   transaction: 'Premiere didn’t accept the change. Click Add again; captions already added are kept.',
   readback: 'A caption came out different from what was asked, so it was taken out again. Share Copy details.',
   cleanup: 'A half-made caption may be left on the timeline. Delete it by hand, then click Add again.',
@@ -426,8 +430,8 @@ const OUTPUT_NOTES = {
     + '(Edit › Undo brings those back).',
   srt: 'Saves the captions, grouped and timed as set here, as an SRT. You import it into Premiere and drop it on the '
     + 'timeline yourself; the panel says how when it’s saved.',
-  graphics: 'One graphic per caption, from the style’s template. With the templates that come with the panel this '
-    + 'stops at the first caption: Premiere doesn’t let scripts write the words of templates made in Premiere.',
+  graphics: 'One text graphic per caption on a new video track, in the style’s font, size and box, each timed to its '
+    + 'words. They are ordinary Premiere text: retype one with the Type tool. Needs Premiere 27 or later.',
 };
 
 function newAttempt(kind, look) {
@@ -559,23 +563,54 @@ async function chooseFile() {
 
 // ---- Talking to Premiere -----------------------------------------------------------------------------
 
-async function templatePath(presetId) {
-  const name = C.preset(presetId).template;
+/* The style's template with one caption's words in it, saved as its own .mogrt for Premiere to place: in the
+   panel's own data folder (Caption graphics), where each import first clears the copies an earlier one left.
+   Premiere keeps nothing from the file once the graphic is placed. */
+async function captionFile(run, text, index) {
+  const style = C.preset(run.preset);
+  const kits = window.MTTemplateKits || {};
+  if (!M || !kits[style.template]) throw problem(`The plugin is missing the prepared template for ${style.label}.`, 'template');
+  let bytes;
+  try { bytes = M.mogrtWithWords(kits[style.template], text); }
+  catch (e) { throw problem(`The words couldn’t be written into a copy of the ${style.label} template: ${C.errorInfo(e).message}`, 'template'); }
+  const name = `${run.fileId || 'test'}-${index + 1}.mogrt`;
   if (env.kind === 'cep') {
-    const root = cepPath('extension');
-    return root + (/^[A-Za-z]:/.test(root) ? '\\templates\\' : '/templates/') + name;
+    if (!run.folder) run.folder = cepCaptionFolder(run.fileId || 'test');
+    const path = run.folder + (/^[A-Za-z]:/.test(run.folder) ? '\\' : '/') + name;
+    const written = window.cep.fs.writeFile(path, M.toBase64(bytes), window.cep.encoding.Base64);
+    if (written.err) throw problem(`The caption’s template copy couldn’t be saved (error ${written.err}).`, 'template');
+    return path;
   }
-  const folder = await uxp.storage.localFileSystem.getPluginFolder();
-  let entry;
-  try { entry = await folder.getEntry(`templates/${name}`); }
-  catch (e) {
-    const err = new Error(`The template “${name}” is missing from the plugin: ${C.errorInfo(e).message}`);
-    err.code = C.errorInfo(e).code;
-    throw err;
+  if (!run.folder) run.folder = await uxpCaptionFolder(run.fileId || 'test');
+  const file = await run.folder.createFile(name, {overwrite: true});
+  await file.write(bytes.buffer, {format: uxp.storage.formats.binary});
+  return file.nativePath;
+}
+
+function cepCaptionFolder(keep) {
+  const fs = window.cep.fs, root = cepPath('userData');
+  const sep = /^[A-Za-z]:/.test(root) ? '\\' : '/';
+  const folder = root + sep + 'Media Tools' + sep + 'Caption graphics';
+  fs.makedir(root + sep + 'Media Tools');
+  fs.makedir(folder);
+  const listed = typeof fs.readdir === 'function' ? fs.readdir(folder) : null;
+  for (const old of (listed && !listed.err && listed.data) || []) {
+    if (/\.mogrt$/i.test(old) && old.indexOf(keep + '-') !== 0) fs.deleteFile(folder + sep + old);
   }
-  if (!entry || !entry.nativePath) throw new Error(`The template “${name}” has no file path.`);
-  if (entry.isFile === false) throw new Error(`The template “${name}” isn’t a file.`);
-  return entry.nativePath;
+  return folder;
+}
+
+async function uxpCaptionFolder(keep) {
+  const data = await uxp.storage.localFileSystem.getDataFolder();
+  let folder = null;
+  try { folder = await data.getEntry('Caption graphics'); } catch (e) { folder = null; }
+  if (!folder) folder = await data.createFolder('Caption graphics');
+  try {
+    for (const old of await folder.getEntries()) {
+      if (/\.mogrt$/i.test(old.name) && old.name.indexOf(keep + '-') !== 0) await old.delete();
+    }
+  } catch (e) { /* old copies stay; they are only taking space */ }
+  return folder;
 }
 
 async function trackItems(track) {
@@ -704,15 +739,6 @@ async function nameOf(obj, method, prop) {
 
 const scrubbed = info => `${info.message}${info.code ? ` [${info.code}]` : ''}`;
 
-function textKeyframe(found, text) {
-  const {param, kind, value} = found.text;
-  if (kind === 'text') {   // Premiere 27.0 and later: MogrtText keeps the template's font and size
-    value.setText(text);
-    return param.createKeyframe(value);
-  }
-  return param.createKeyframe(C.setLegacyText(value, text));   // earlier versions: JSON, set structurally
-}
-
 // The documented return is an array of track items; anything array-like, a single item or a promise works too.
 async function insertedItems(result) {
   const value = await Promise.resolve(result);
@@ -776,7 +802,7 @@ async function removeItem(info, item, trackIndex, expectedAfter) {
 /* The same caption, through ExtendScript (CEP): insert, prove the track on the first, then words, length and
    name in one call, then read back. Any failure after the insert takes that graphic out again. */
 async function insertCaptionCep(run, index, frames, name) {
-  const {info, template, attempt, track} = run;
+  const {info, attempt, track} = run;
   const ctx = {index, frames: [frames.start, frames.end], first: run.count === run.startCount};
   if (ctx.first && track.isNew && await countOn(info, track.index) === -1) {
     await step(attempt, 'track', async () => {
@@ -784,7 +810,8 @@ async function insertCaptionCep(run, index, frames, name) {
       if (made.after <= track.index) throw new Error(`Premiere didn’t make a new video track V${track.index + 1} for the captions.`);
     }, ctx);
   }
-  const placed = await step(attempt, 'insert', () => host('insert', {path: template, ticks: String(C.ticks(frames.start, info.tpf)), track: track.index}), ctx);
+  const path = await step(attempt, 'template', () => captionFile(run, frames.text, index), ctx);
+  const placed = await step(attempt, 'insert', () => host('insert', {path, ticks: String(C.ticks(frames.start, info.tpf)), track: track.index}), ctx);
   const takeOut = async err => {
     try { await host('remove'); err.cleanup = 'the half-made graphic was taken out again'; }
     catch (c) { err.cleanup = `couldn’t take the half-made graphic out: ${C.errorInfo(c).message}`; err.leftover = true; }
@@ -798,8 +825,8 @@ async function insertCaptionCep(run, index, frames, name) {
     noteStep(attempt, 'track', true, `V${track.index + 1} gained the graphic`);
   }
   try {
-    const set = await step(attempt, 'text', () => host('fill', {control: C.TEXT_CONTROL, encoded: JSON.stringify(frames.text),
-      length: frames.text.length, end: String(C.ticks(frames.end, info.tpf)), name, first: ctx.first || !!run.testing,
+    const set = await step(attempt, 'text', () => host('fill', {baked: true, end: String(C.ticks(frames.end, info.tpf)), name,
+      first: ctx.first || !!run.testing,
       colour: run.colour && run.colour.custom ? C.rgb(run.colour.hex) : null}), ctx);
     if (set.raw) run.sample = set.raw;
     if (ctx.first && set.colour) noteStep(attempt, 'colour', true, `${run.colour.label} through ${set.colour}`);
@@ -807,13 +834,11 @@ async function insertCaptionCep(run, index, frames, name) {
       const start = Math.round(Number(set.start) / info.tpf), end = Math.round(Number(set.end) / info.tpf);
       if (start !== frames.start || end !== frames.end) throw new Error(`Asked for frames ${frames.start}–${frames.end}, got ${start}–${end}.`);
       if (set.name !== name) throw new Error('The caption’s name didn’t stick.');
-      const text = C.readTemplateText(set.value);
-      if (text === null) { if (ctx.first) noteStep(attempt, 'readback', true, 'text couldn’t be read back; times and name checked'); }
-      else if (text !== frames.text) throw new Error('The caption’s text read back differently from what was written.');
+      if (ctx.first) noteStep(attempt, 'readback', true, 'times and name checked; the words are in the caption’s template copy');
     }, ctx);
     const components = set.components || [];
     return {item: {getStartTime: async () => ({ticks: set.start}), getEndTime: async () => ({ticks: set.end})},
-            found: {text: {param: {displayName: set.control}, kind: 'text-json', value: set.value}, components, colour: set.colour || null,
+            found: {text: {param: {displayName: set.control}, kind: 'baked', value: frames.text}, components, colour: set.colour || null,
                     glow: components.some(c => /glow/i.test(c)), list: set.params || []}};
   } catch (e) {
     throw await takeOut(staged(e, 'text', ctx));
@@ -822,8 +847,9 @@ async function insertCaptionCep(run, index, frames, name) {
 
 async function insertCaption(run, index, frames, name) {
   if (run.info.cep) return insertCaptionCep(run, index, frames, name);
-  const {info, template, attempt, track} = run;
+  const {info, attempt, track} = run;
   const ctx = {index, frames: [frames.start, frames.end], first: run.count === run.startCount};
+  const template = await step(attempt, 'template', () => captionFile(run, frames.text, index), ctx);
   const items = await step(attempt, 'insert', async () => {
     let result;
     info.project.lockedAccess(() => {
@@ -852,38 +878,26 @@ async function insertCaption(run, index, frames, name) {
   if (!item) throw staged(problem('Premiere didn’t hand back the caption graphic, and it couldn’t be found for certain.', 'insert'), 'insert', ctx);
 
   try {
-    const found = await step(attempt, 'text', async () => {
-      const f = await templateParams(item);
-      if (!f.text) {
-        const e = new Error(f.problem.message);
-        e.code = f.problem.code;
-        e.params = f.list;
-        throw e;
-      }
-      f.frame = textKeyframe(f, frames.text);
-      return f;
-    }, ctx);
+    // The words are already in the graphic; the first one's controls go in the report (and show a glow).
+    const found = ctx.first || run.testing ? await step(attempt, 'text', () => templateParams(item), ctx)
+      : {text: null, list: [], params: [], components: [], glow: false};
+    found.text = {param: {displayName: 'Source Text'}, kind: 'baked', value: frames.text};
     await step(attempt, 'transaction', async () => {
       let done = false;
       info.project.lockedAccess(() => {
         done = info.project.executeTransaction(action => {
           action.addAction(item.createSetEndAction(ppro.TickTime.createWithTicks(C.ticks(frames.end, info.tpf))));
           action.addAction(item.createSetNameAction(name));
-          action.addAction(found.text.param.createSetValueAction(found.frame, true));
         }, 'Caption text and length');
       });
-      if (!(await Promise.resolve(done))) throw new Error('Premiere didn’t accept the caption’s text, length and name.');
+      if (!(await Promise.resolve(done))) throw new Error('Premiere didn’t accept the caption’s length and name.');
     }, ctx);
     await step(attempt, 'readback', async () => {
       const start = Math.round(ticksOf(await item.getStartTime()) / info.tpf);
       const end = Math.round(ticksOf(await item.getEndTime()) / info.tpf);
       if (start !== frames.start || end !== frames.end) throw new Error(`Asked for frames ${frames.start}–${frames.end}, got ${start}–${end}.`);
       if (await item.getName() !== name) throw new Error('The caption’s name didn’t stick.');
-      let value = null;
-      try { value = await found.text.param.getStartValue(); } catch (e) { value = null; }
-      const text = C.readTemplateText(value, typeof ppro.MogrtText === 'function' ? ppro.MogrtText : null);
-      if (text === null) { if (ctx.first) noteStep(attempt, 'readback', true, 'text couldn’t be read back; times and name checked'); }
-      else if (text !== frames.text) throw new Error('The caption’s text read back differently from what was written.');
+      if (ctx.first) noteStep(attempt, 'readback', true, 'times and name checked; the words are in the caption’s template copy');
     }, ctx);
     return {item, found};
   } catch (e) {
@@ -903,6 +917,12 @@ function failureText(attempt, e) {
     : e.code === 'colour-missing' ? 'Set Text colour to Style default to add the captions in the style’s own colour.'
     : STAGES[e.stage] || '';
   return text.trim();
+}
+
+// Premiere's major version (26, 27, …), or 0 when it isn't known.
+function premiereMajor() {
+  const found = /(\d+)\.\d+/.exec(hostName || '');
+  return found ? Number(found[1]) : 0;
 }
 
 // Saves an SRT where the editor picks (UXP plugin): returns its path, or '' when the save was cancelled.
@@ -945,9 +965,10 @@ async function addCaptions() {
       finished = true;
       return;
     }
-    if (!info.cep && look.output === 'graphics' && C.textColour(look).custom) {
-      throw problem(`${C.textColour(look).label} text needs the CEP panel (Window › Extensions › Import Styled Captions); this UXP `
-        + 'plugin can’t change a template’s colour. Set Text colour to Style default to add them here.', 'preflight');
+    const major = premiereMajor();
+    if (look.output === 'graphics' && major && major < 27) {
+      throw problem(`The two styles were made in Premiere 27, and Premiere ${major} can’t place them. Update Premiere, or set `
+        + `Add as to ${env.kind === 'cep' ? 'Captions track' : 'SRT file to import'} to add the captions here.`, 'preflight');
     }
     id = importIdFor(info, look, words, plan.offset);
     if (look.output === 'srt') {
@@ -1015,9 +1036,8 @@ async function addCaptions() {
       finished = true;
       return;
     }
-    const template = await step(attempt, 'template', () => templatePath(look.preset));
     const startCount = await countOn(info, track.index);
-    const run = {info, template, attempt, track, startCount: Math.max(0, startCount), count: Math.max(0, startCount),
+    const run = {info, preset: look.preset, fileId: id, attempt, track, startCount: Math.max(0, startCount), count: Math.max(0, startCount),
                  before: await snapshot(info, track.index), colour: C.textColour(look)};
     let added = 0, glow = false;
     for (const index of todo) {
@@ -1094,8 +1114,8 @@ async function testGraphics() {
     info = await readSequence();
     say(`${hostName || 'Premiere'}; plugin ${C.PLUGIN_VERSION}`);
     say(env.kind === 'cep'
-      ? `Templates: ${C.TEMPLATE_SOURCE}, inserted with ExtendScript importMGT; text set through getMGTComponent (CEP panel)`
-      : `Templates: ${C.TEMPLATE_SOURCE}, inserted with insertMogrtFromPath; text read through the graphic’s component parameters (UXP plugin)`);
+      ? `Templates: ${C.TEMPLATE_SOURCE}, a copy per caption with its words written in, inserted with ExtendScript importMGT (CEP panel)`
+      : `Templates: ${C.TEMPLATE_SOURCE}, a copy per caption with its words written in, inserted with insertMogrtFromPath (UXP plugin)`);
     seq = info;
     const shape = C.designFit(info.width, info.height, 'gold');
     say(`Timeline: ${info.width}×${info.height}${shape.exact ? ' (the templates’ own size ✓)' : shape.sameShape ? ' (4:5 ✓)' : ' (not 4:5 ✗)'}, `
@@ -1114,8 +1134,9 @@ async function testGraphics() {
       const style = C.PRESETS[id];
       const frames = {start: at, end: at + 2 * fps, text: style.lockedWords ? 'Testing' : 'Media Tools "test" \\ $1 $&'};
       try {
-        run.template = await templatePath(id);
-        say(`\n${style.label}: template found ✓`);
+        run.preset = id;
+        run.fileId = 'test-' + id;
+        say(`\n${style.label}: prepared template found ✓`);
         const {item, found} = await insertCaption(run, run.count, frames, `Test graphic [${id}]`);
         run.count++;
         const start = Math.round(ticksOf(await item.getStartTime()) / info.tpf), end = Math.round(ticksOf(await item.getEndTime()) / info.tpf);

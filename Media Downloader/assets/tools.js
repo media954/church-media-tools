@@ -432,7 +432,7 @@
   function resultPlan(result) {
     const files = result?.files || {};
     const how = 'In Premiere, open Window › Extensions › Import Styled Captions (the CEP panel) and choose this file; '
-      + 'Add makes a captions track from it.';
+      + 'Add puts one styled, editable text graphic per caption on a new video track.';
     let main = null;
     if (files.premiere) main = {path: files.premiere, button: 'Show Premiere caption file', how};
     else if (files.share) main = {path: files.share, button: 'Show caption file for Premiere', how};

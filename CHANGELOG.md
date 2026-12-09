@@ -2,6 +2,31 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.21.0: The Premiere panel puts the captions on as real text graphics
+
+**Import Styled Captions 2.3.0** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.3.0%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.3.0.ccx))
+
+- **New: one styled, editable text graphic per caption, in one Add.** This was the plan from the start (issue #3):
+  the words in the editor's own Gold or White style, each timed to the speech, on its own video track.
+  - Until now a script couldn't write the words into the two styles, because they were made in Premiere.
+  - The panel now writes a copy of the style's template for each caption, with that caption's words already in it,
+    and places the copies one by one.
+  - Each caption is an ordinary Premiere text graphic: retype it with the Type tool. Font, size and box are the
+    editor's own.
+- **Graphics is now the default** in both the CEP panel and the UXP plugin. Captions track (CEP) and SRT file (UXP)
+  are still there as the second choice. Settings saved by an older version start on Graphics once.
+- **The styles need Premiere 27.** On Premiere 26 or earlier the panel says so before adding anything and points to
+  Captions track or SRT.
+- **Text colour is hidden.** Premiere-made text has no colour control a script can reach, so the captions keep the
+  style's own colour.
+- The Captions screen's note for Premiere now says Add makes the graphics.
+- Checked:
+  - in real Premiere 26 on Windows, through the panel: 3 captions came out with their own words, times and names,
+    with a template made in 26 standing in for the styles;
+  - in the browser: core tests 42 of 42, panel tests 54 of 54.
+- Still to check on the Mac with Premiere 27: the two real styles
+  (`docs/claude-prompts/2026-12-09-mac-check-2.3.0.md`).
+
 ## 1.20.0: Fixes from the Mac test of the Premiere panel
 
 **Import Styled Captions 2.2.1** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.2.1%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.2.1.ccx))

@@ -1,20 +1,34 @@
 # Import Styled Captions (Premiere plugin)
 
-**What works today (2.2.1), shortest route first:**
+One panel in Premiere that turns a Media Tools captions file into timed, editable caption graphics on their own video
+track, in one of the editor's two styles. From [issue #3](https://github.com/media954/church-media-tools/issues/3).
+
+**What works today (2.3.0), shortest route first:**
 
 | Package | Add as | What you get | Checked on |
 | --- | --- | --- | --- |
-| CEP panel (`Import Styled Captions 2.2.1 (CEP).zip`, Window › Extensions) | **Captions track** (default) | every caption, timed, on a Subtitle captions track; the SRT is in Desktop › Styled Captions | Premiere 26.2.2 Windows: panel buttons with 2.1.2, host step with 2.2.0; not yet on the Mac |
-| UXP plugin (`.ccx`, Window › UXP Plugins) | **SRT file to import** (default) | an SRT you save, then File › Import and drag onto the timeline at the start | Premiere 27 Mac with 2.2.0: save and import pass; the drop onto the timeline is not yet confirmed |
-| either | Graphics, one per caption | stops at the first caption with the templates that come with the panel | fails on Premiere 26 and 27 (see below) |
+| CEP panel (`Import Styled Captions 2.3.0 (CEP).zip`, Window › Extensions) or UXP plugin (`.ccx`) | **Graphics, one per caption** (default) | a Premiere text graphic per caption on a new video track, in the style's font, size and box, timed to its words; retype any of them with the Type tool | Premiere 26.2.2 Windows, CEP panel: 3 captions placed, timed, named and shown, with a template made in 26 standing in for the styles. The styles themselves need Premiere 27: not yet run on the Mac |
+| CEP panel | Captions track | every caption, timed, on a Subtitle captions track; the SRT is in Desktop › Styled Captions | Premiere 26.2.2 Windows (2.1.2, 2.2.0) |
+| UXP plugin | SRT file to import | an SRT you save, then File › Import and drag onto the timeline at the start | Premiere 27 Mac (2.2.0): save and import |
 
-After the captions are on a captions track, two steps stay by hand: pick a **Track Style** in Properties for the look,
-and, for a graphic per caption, select the captions and choose **Upgrade caption to graphic**. No script call for
-either was found. Mac (Premiere 27) checks of the 2.2.0 routes are pending.
+**How the graphics get their words (from 2.3.0).** A script can't change the words of a template made in Premiere once
+it is on the timeline: its Source Text comes back as stored data, not text (see "What was checked"). But Premiere
+places a template file with whatever words are stored in it. So the panel writes **a copy of the style's template for
+each caption, with that caption's words in it**, and places the copies one by one. Nothing else in the template
+changes: the font, size, colour, box and position are the editor's own. Each graphic on the timeline is an ordinary
+Premiere text graphic.
 
-
-One panel in Premiere that turns a Media Tools captions file into timed, editable caption graphics on their own video
-track, in one of the editor's two styles. From [issue #3](https://github.com/media954/church-media-tools/issues/3).
+- The copies go in the panel's own data folder (`Media Tools/Caption graphics` in the user's Application Support or
+  AppData folder for the CEP panel; the plugin's data folder for UXP). Each import clears the copies of earlier ones.
+  Premiere keeps nothing from the file once the graphic is placed: the project gets no extra items.
+- `build.py` prepares each template for this (`plugin/templates/kits.js`): every file in it, and its project file
+  split around the one text record that holds the template's sample words. The panel (`plugin/mogrt-words.js`)
+  writes the new words into that record, then stores the files again as ZIP and gzip without compression. No
+  unzipping is needed when the panel runs.
+- The two styles were exported from **Premiere 27**. Premiere 26 can't place them (it stops with "Unknown exception"),
+  so on Premiere 26 the panel says so before adding anything and points to Captions track or SRT file.
+- **Text colour** is hidden from 2.3.0: Premiere-made text graphics have no colour control a script can reach, so
+  the graphics keep the style's own colour. Change it afterwards in Properties if needed.
 
 Each Media Tools caption run (from 1.13.0) holds three files, named by what they're for. **Show Premiere caption file** on the finished Captions
 screen selects the first one in Finder:
@@ -40,52 +54,42 @@ same file can be added again at another setting without transcribing again. Each
 
 **Two ways to run it (from 2.0.0).** The same panel comes as:
 
-- **the CEP panel** (`Import Styled Captions 2.2.1 (CEP).zip`, **use this one**). It works in Premiere 2022 (22.0) or
-  later, including 2026 and 2027. Its default, **Captions track**, writes an SRT, imports it and puts the captions on
-  a Subtitle captions track (ExtendScript `createCaptionTrack`). Its other choice, Graphics, places each caption from
-  the style's template (`importMGT`) but can't write the words: the shipped templates were made in Premiere, and on
-  real Premiere 26 the first graphic's text couldn't be set, so it was taken out again.
-- **the UXP plugin** (`.ccx`). It can't make a captions track. Its default, **SRT file to import**, saves the SRT
-  for you to import and drop on the timeline by hand. Its Graphics choice stops at the first caption for the same
-  reason as above (three runs on the Mac, `text-missing`), and the failed graphic is taken out again.
-
-The look (a Track Style) and, for a graphic per caption, **Upgrade caption to graphic** are separate steps by hand
-after either route.
+- **the CEP panel** (`Import Styled Captions 2.3.0 (CEP).zip`, **use this one**). It works in Premiere 2022 (22.0) or
+  later, including 2026 and 2027 (the styles need 27). Add as: **Graphics** (the default) or **Captions track**, which
+  writes an SRT, imports it and puts the captions on a Subtitle captions track (ExtendScript `createCaptionTrack`).
+- **the UXP plugin** (`.ccx`). Add as: **Graphics** (the default) or **SRT file to import**, which saves the SRT for
+  you to import and drop on the timeline by hand. It can't make a captions track.
 
 CEP panels still load in Premiere 2026 and 2027; Adobe's reported plan is not to remove CEP before about 2029.
 
-**Add as (CEP panel from 2.1.0, UXP plugin from 2.2.0).** A row at the top of Placement picks what Add makes:
+**Add as (CEP panel from 2.1.0, UXP plugin from 2.2.0; Graphics the default from 2.3.0).** A row at the top of
+Placement picks what Add makes:
 
-- **Captions track** (the default). The panel writes the captions as an SRT, on the captions' own frames. It saves
-  the SRT in a **Styled Captions** folder on the Desktop (in Documents if there is no Desktop folder; next to the project before 2.1.2), imports it,
+- **Graphics, one per caption** (the default). A template copy per caption, as above, on a new video track above
+  your clips. Each graphic is named *Caption 0001 [mt…]*, so an import that stopped part way carries on with only the
+  rest, and the same import isn't added twice.
+- **Captions track** (CEP panel only). The panel writes the captions as an SRT, on the captions' own frames. It saves
+  the SRT in a **Styled Captions** folder on the Desktop (in Documents if there is no Desktop folder), imports it,
   and makes a Premiere captions track from it on the open timeline (ExtendScript `createCaptionTrack`, as
-  subtitles). It needs no After Effects and doesn't use the templates' text, so it isn't stopped by the templates
-  being made in Premiere.
-  - Words per caption, splitting, timeline start or playhead all apply as before.
-  - Text colour doesn't apply and is hidden.
+  subtitles).
   - The look comes from Premiere: select the captions track and pick a saved **Track Style** in Properties, which
     styles every caption at once.
   - The SRT's name carries the import's code (*Styled captions, Gold with black box [mt…].srt*). Its project item is
     found by its file, not its name. When it's already in the project, the panel can't tell whether those captions
-    are still on the timeline (scripts can't see captions tracks), so it adds nothing and says so; the next Add puts
-    them on again from the same item. A captions track Premiere refused is made on the next Add.
+    are still on the timeline (scripts can't see captions tracks), so it adds nothing and says so; **Add again
+    anyway** puts them on again from the same item. A captions track Premiere refused is made on the next Add.
   - The open timeline is checked again just before; if it changed, the panel stops.
   - If the timeline already has a Subtitle captions track, Premiere puts the captions on it and replaces captions at
     the same times (History: Overwrite). Edit › Undo brings them back.
-  - To get one graphic per caption from it, select the captions and use Premiere's **Upgrade caption to graphic**.
-    That step is by hand.
-- **Graphics, one per caption.** The template route described below. With the current templates, made in
-  Premiere, it can't write the words (see "What was checked").
-
-- **SRT file to import** (UXP plugin only, its default from 2.2.0). The UXP plugin can't make a captions track, so it
-  saves the SRT where you pick and says how to put it on: File › Import, then drag it onto the timeline at the very
-  start. With Start at Playhead the playhead is already in the times, so it still goes at the start.
+- **SRT file to import** (UXP plugin only). It saves the SRT where you pick and says how to put it on: File › Import,
+  then drag it onto the timeline at the very start. With Start at Playhead the playhead is already in the times, so it
+  still goes at the start.
 
 ## The two styles
 
-The editor designed both in Premiere and exported them as Motion Graphics templates: 1080 × 1350 (4:5), each with
-one editable text control named `TextLayer`. The plugin places one copy per caption and writes the words into
-`TextLayer`; the font, colour, box and position stay exactly as exported.
+The editor designed both in Premiere 27 and exported them as Motion Graphics templates: 1080 × 1350 (4:5), each with
+one editable text control named `TextLayer`. The plugin places one copy per caption with the words written in; the
+font, colour, box and position stay exactly as exported.
 
 | Style | Look | Words per caption |
 | --- | --- | --- |
@@ -100,25 +104,15 @@ on the new track and drag **MotionPulse - Text Glow (10%)** from the Effects pan
 all of them at once. The panel reminds you when it finishes. A later template that includes the glow is used
 automatically, and the reminder goes away.
 
-**Text colour (from 2.0.0).** Directly under Style: **Style default** (the style's own gold or white), **Sky Blue**
-(#8BD4FF) or **Soft Coral** (#FF9C88), the same two colours as Media Tools' accents. A dot and the sample show the
-colour (the white style's glow in the sample takes the text's colour too). The choice is remembered, and it is part of
-each import's code, so the same file in another colour goes on its own track.
-
-The CEP panel sets the colour through the template's own colour control: a control named *Color*, *Colour* or *Fill*.
-**The two current templates don't have one**: their definitions list only `TextLayer`, and the fill colour isn't
-anywhere a script can reach. So today Sky Blue or Soft Coral stops at the first caption (taken out again) with *This
-template has no colour control…* and the advice to choose Style default. Nothing comes out in the wrong colour. To
-make the colours work, the editor opens each design in Premiere, ticks the text's **Fill** colour in Essential
-Graphics so it is exported as a control, exports the template again, and replaces the file in
-`Premiere Importer/plugin/templates/`. The panel then uses it with no other change. The UXP plugin can't set colours
-at all, and says so before adding anything.
+**Text colour (2.0.0 to 2.2.1).** Sky Blue and Soft Coral were offered under Style, set through a template colour
+control named *Color*, *Colour* or *Fill*. The two styles have none (their fill colour isn't anywhere a script can
+reach), so from 2.3.0 the menu is hidden and every caption keeps its style's colour.
 
 ## Install
 
 ### The CEP panel (recommended, from 2.0.0)
 
-1. Download [`Import Styled Captions 2.2.1 (CEP).zip`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.2.1%20(CEP).zip)
+1. Download [`Import Styled Captions 2.3.0 (CEP).zip`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.3.0%20(CEP).zip)
    and unzip it. Inside are an `Import Styled Captions` folder and two install scripts.
 2. Quit Premiere.
 3. On the Mac, double-click `install-mac.command` (if macOS says it can't check it: right-click it › **Open**). On
@@ -133,11 +127,11 @@ at all, and says so before adding anything.
 **Updates.** The panel checks this repository when it opens, like the UXP plugin. In the CEP panel, **Update to X**
 opens the new zip in your browser: unzip it, run its install script again, and restart Premiere.
 
-### The UXP plugin (places templates, can't fill in their text)
+### The UXP plugin
 
-1. Download [`Import Styled Captions 2.2.1.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.2.1.ccx)
+1. Download [`Import Styled Captions 2.3.0.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.3.0.ccx)
    (it's kept in the repository at `Premiere Importer/release/`). From a terminal on the Mac:
-   `curl -L -o "$HOME/Downloads/Import Styled Captions 2.2.1.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.2.1.ccx"`
+   `curl -L -o "$HOME/Downloads/Import Styled Captions 2.3.0.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.3.0.ccx"`
 2. Quit Premiere, then double-click the `.ccx` file. Creative Cloud installs it (it may say the plugin isn't from the
    Adobe marketplace; that's expected for a plugin made for this church).
 3. Open Premiere. The panel is under **Window › UXP Plugins › Import Styled Captions** (in some versions the menu is
@@ -234,7 +228,7 @@ At the bottom of the panel, closed until you open it:
    `ExtensionBundleVersion` (and the extension's `Version`) in `plugin/CSXS/manifest.xml`, and `PLUGIN_VERSION` in
    `captions-core.js`.
 3. Run `python3 "Premiere Importer/build.py"`. It makes, in `Premiere Importer/dist/`,
-   `Import Styled Captions 2.2.1.ccx` and `Import Styled Captions 2.2.1 (CEP).zip` (the folder plus
+   `Import Styled Captions 2.3.0.ccx` and `Import Styled Captions 2.3.0 (CEP).zip` (the folder plus
    `install-mac.command`, kept executable, and `install-windows.ps1`, from `Premiere Importer/install/`). It refuses
    if a template is missing or the two manifests disagree.
 4. Copy both into `Premiere Importer/release/`, replacing the old ones, so the download links and the panel's update
@@ -494,3 +488,36 @@ On the Mac (Premiere 27), to check the graphics route (2.0.1): install the CEP p
 report (it lists every control of both templates and the text value as stored); add one cue, then a full file; open another timeline with the panel open and watch the header follow; try Playhead;
 click Stop part way and carry on; lock the top empty track and add; resize the dock to its smallest; save, close and
 reopen the project. After any failure, use **Copy details** and paste the report in the issue.
+
+### 2.3.0: the words go into each caption's own template copy
+
+The vision from issue #3 is one editable text graphic per caption on the timeline. 2.2.x reached it only by hand
+(Captions track, then Upgrade caption to graphic). 2.3.0 does it in one Add.
+
+**What the spike found (Premiere 26.2.2, Windows):**
+
+- A template's Source Text is a binary record: a 12-byte header (its size, 0, the marker `44 33 22 11`), then
+  FlatBuffers data with the font name and the words as length-prefixed UTF-8 strings that 4-byte offsets point at.
+  In the White style the same string is used twice (the words and the layer's name).
+- Writing a rewritten record into a placed graphic with `setValue` was accepted but showed nothing.
+- **Placing a template file whose stored record holds new words works**: `importMGT` placed it as a Text graphic
+  showing those words (Grace and peace to you), with no extra project items. Its `BinaryHash` didn't need changing.
+- The real panel then added a 3-caption SRT this way, with the 26-made test template standing in for the styles.
+  Each caption came out with its own words, timed to its frames (1.00–2.50, 2.50–4.00, 4.00–5.00 s), named
+  *Caption 0001 [mt…]* and checked, on the empty V1.
+- Changing a 27 template's project `Version` from 46 to 45 doesn't let Premiere 26 place it.
+
+**The panel (2.3.0):**
+
+- Graphics is the default in both packages, and a look saved by 2.3.0 or earlier starts on it once.
+- Text colour is hidden; the graphics keep the style's colour.
+- Before anything is added, Premiere 26 or earlier is told the styles need 27, with Captions track or SRT as the way on.
+- Insert test graphics writes each test's words into its copy, the same way.
+
+**Mock tests (browser, not Premiere):** `core.test.html` 42 of 42 and `panel.test.html` 54 of 54. The tests for
+setting the words after placing were replaced by ones for the copies: their words (quotes, backslash, `$`), one file
+per caption, earlier imports' copies cleared, a copy that can't be saved, a broken prepared template, both styles
+being valid ZIPs with the record rewritten, and Premiere 26 being refused.
+
+**Still to check on the Mac (Premiere 27):** that both styles place with their words, look like the designs and can
+be retyped; a full file, Stop and carry on, playhead, 59.94 fps, save and reopen; and the UXP plugin's Graphics.

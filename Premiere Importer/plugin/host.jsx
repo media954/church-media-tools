@@ -220,8 +220,16 @@ MT.fill = function (a) {
   try {
     var item = MT.current;
     if (!item) return MT.fail('The caption graphic was lost before its text was set.', 'text');
+    var t, components = MT.components(item);
+    if (a.baked) {   // the words are already in the caption's own template copy: only its length and name
+      t = new Time();
+      t.ticks = String(a.end);
+      item.end = t;
+      item.name = a.name;
+      return MT.ok({control: 'Source Text', start: MT.ticks(item.start), end: MT.ticks(item.end), name: String(item.name),
+                    components: components, colour: null, params: a.first ? MT.everyControl(item) : [], raw: ''});
+    }
     var found = MT.findText(item, a.control);
-    var components = MT.components(item);
     if (!found) return MT.fail(MT.indexOf(components, 'Text') >= 0
         ? 'This template was made in Premiere, so once placed it is a plain text graphic (' + components.join(', ')
           + '). Scripts can read and write the words only in templates made in After Effects; its Source Text comes back as stored data, not text.'
@@ -241,7 +249,7 @@ MT.fill = function (a) {
                                   'colour-missing', {params: MT.everyControl(item)});
     }
     param.setValue(next, true);
-    var t = new Time();
+    t = new Time();
     t.ticks = String(a.end);
     item.end = t;
     item.name = a.name;
