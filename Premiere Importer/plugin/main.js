@@ -27,6 +27,10 @@ const LOOK_KEY = 'mediaTools.styledCaptions.look';
 const LOOK_VERSION = 3;
 const REPORT_KEY = 'mediaTools.styledCaptions.lastImport';
 const TEST_KEY = 'mediaTools.styledCaptions.lastTest';
+const RESUME_KEY = 'mediaTools.styledCaptions.resume';         // the import that can carry on, across closing the panel
+const LEFTOVER_KEY = 'mediaTools.styledCaptions.leftovers';    // graphics a failed try couldn't take out: {id, track, frame}
+const AUDIO_KEY = 'mediaTools.styledCaptions.lastAudio';       // the last Transcribe timeline audio report
+const HANDOFF_KEY = 'mediaTools.styledCaptions.lastHandoff';   // the last audio sent: {id, guid, frame, from, when}
 const REPORT_LIMIT = 8000;
 const POLL_MS = 2000;
 const GLOW = 'MotionPulse - Text Glow (10%)';
@@ -338,6 +342,7 @@ function render() {
   if (asSrt) label = count ? `Save ${plural(count, 'caption', 'captions')} as an SRT` : 'Save as an SRT';
   else if (plan && resume && resume.id === importIdFor(seq, look, words, plan.offset) && resume.done < resume.total) {
     label = `Add the remaining ${plural(resume.total - resume.done, 'caption', 'captions')}`;
+    $('import').title = `${resume.done} of ${resume.total} placed`;
   }
   $('import').textContent = label;
   const ready = !!captions && !reason;
@@ -347,6 +352,8 @@ function render() {
   for (const id of ['choose', 'change', 'preset', 'colour', 'output', 'maxWords', 'split', 'placement', 'testInsert', 'testGo']) $(id).disabled = !!busy;
   $('fromAudio').disabled = !!busy || transcribing || !inPremiere;
   $('fromAudio').textContent = transcribing ? 'Transcribing…' : 'Transcribe timeline audio';
+  setHidden($('reloadAudio'), transcribing || !(stored(HANDOFF_KEY, null) || {}).id);
+  $('reloadAudio').disabled = !!busy || !inPremiere;
   if (!busy) $('maxWords').disabled = false;
   return plan;
 }
@@ -436,6 +443,8 @@ function logsFile(now) {
   const report = lastReport || storedReport(), test = storedTest();
   parts.push('## Last import', '', '```text', report || 'No import yet.', '```', '');
   if (test) parts.push('## Test graphics', '', '```text', test, '```', '');
+  const audio = storedAudio();
+  if (audio) parts.push('## Last timeline transcription', '', '```text', audio, '```', '');
   return parts.join('\n');
 }
 
@@ -466,6 +475,24 @@ async function sendLogs() {
 
 // ---- The import report -----------------------------------------------------------------------------
 
+function stored(key, fallback) {
+  try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : fallback; } catch (e) { return fallback; }
+}
+
+function store(key, value) {
+  try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* this session only */ }
+}
+
+function setResume(value) {
+  resume = value;
+  store(RESUME_KEY, value);
+}
+
+function leftovers() {
+  const list = stored(LEFTOVER_KEY, []);
+  return Array.isArray(list) ? list : [];
+}
+
 function storedReport() {
   try { return localStorage.getItem(REPORT_KEY) || ''; } catch (e) { return ''; }
 }
@@ -480,6 +507,8 @@ const STAGES = {
     + 'Premiere 26 and earlier can’t place them; there, set Add as to Captions track or SRT file to import.',
   text: 'Premiere didn’t accept the caption’s length or name. Click Add again; captions already added are kept.',
   transaction: 'Premiere didn’t accept the change. Click Add again; captions already added are kept.',
+  length: 'Premiere didn’t accept the caption’s length. Click Add again; captions already added are kept.',
+  name: 'Premiere didn’t accept the caption’s name. Click Add again; captions already added are kept.',
   readback: 'A caption came out different from what was asked, so it was taken out again. Share Copy details.',
   cleanup: 'A half-made caption may be left on the timeline. Delete it by hand, then click Add again.',
   captions: 'Save the project, then click Add again. If it still stops, share Copy details.',
@@ -589,7 +618,6 @@ function useFile(name, text) {
     return false;
   }
   picked = {name, text, parsed};
-  resume = null;
   rebuild = null;
   show('fileError', '');
   feedback('');
@@ -811,19 +839,38 @@ async function insertedItems(result) {
   return [value];
 }
 
-/* When Premiere doesn't hand back the new graphic: the one unnamed clip at this frame on the track, but only
-   if the track gained exactly one clip and exactly one such clip is there. Anything less certain is no match. */
-async function itemAt(info, trackIndex, startFrame, expectedCount) {
+// The clips on video track i as {item, start, end, name} (frames), or null if there is no such track.
+async function clipsOn(info, trackIndex) {
   if (trackIndex >= await info.sequence.getVideoTrackCount()) return null;
-  const items = await trackItems(await info.sequence.getVideoTrack(trackIndex));
-  if (items.length !== expectedCount) return null;
-  const matches = [];
-  for (const item of items) {
-    if (Math.round(ticksOf(await item.getStartTime()) / info.tpf) === startFrame && !/\[mt[0-9a-f]{8}\]/.test(await item.getName()))
-      matches.push(item);
+  const out = [];
+  for (const item of await trackItems(await info.sequence.getVideoTrack(trackIndex))) {
+    out.push({item, start: Math.round(ticksOf(await item.getStartTime()) / info.tpf),
+              end: Math.round(ticksOf(await item.getEndTime()) / info.tpf), name: String(await item.getName() || '')});
   }
-  return matches.length === 1 ? matches[0] : null;
+  return out;
 }
+
+/* The graphic one insert made, looked up afresh on the timeline each time it's needed (a handle Premiere has
+   refused is never used again): on the caption's track, starting on the caption's frame, unnamed or already
+   carrying the caption's name, where no such clip was before the insert. Waits up to `ms` for Premiere to show
+   it. {item, clip, clips} when exactly one fits; otherwise {item: null, why: 'none' | 'ambiguous', clips}.
+   Nothing is ever matched on time alone when something else could be it. */
+async function findPlaced(info, trackIndex, frames, name, before, ms) {
+  const fits = c => c.start === frames.start && (c.name === '' || c.name === name);
+  const had = before.filter(fits).length;
+  const started = Date.now();
+  for (;;) {
+    const clips = (await clipsOn(info, trackIndex)) || [];
+    const fit = clips.filter(fits);
+    if (had === 0 && fit.length === 1) return {item: fit[0].item, clip: fit[0], clips};
+    if (fit.length > Math.max(1, had)) return {item: null, why: 'ambiguous', clips};
+    if (Date.now() - started >= ms) return {item: null, why: had ? 'ambiguous' : 'none', clips};
+    await pause(250);
+  }
+}
+
+const SHOW_WAIT = 3000;    // how long Premiere gets to show a new graphic on the track
+const FIND_WAIT = 1500;    // and to show it again after a change
 
 async function freshSelection(info) {
   if (ppro.TrackItemSelection && typeof ppro.TrackItemSelection.createEmptySelection === 'function') {
@@ -864,19 +911,24 @@ async function removeItem(info, item, trackIndex, expectedAfter) {
   if (now !== expectedAfter) throw new Error(`It is still on the timeline (V${trackIndex + 1} has ${now} clips, not ${expectedAfter}).`);
 }
 
-/* A graphic an earlier, interrupted try left on the captions' own track: not named for this import, and starting
-   exactly where a caption still to add starts. Adding on top of it would replace it and throw the count out, so
-   it's taken out first. */
+/* Before adding onto an earlier import's track: a graphic an interrupted try made but couldn't take out again
+   (the panel noted where) is taken out first, because adding on top of it would replace it. Any other clip where
+   a caption still to add starts isn't the panel's to remove, so it stops and says where. */
 async function clearLeftovers(info, trackIndex, starts, id) {
   if (info.cep) return 0;
+  const noted = leftovers().filter(l => l.id === id && l.track === trackIndex).map(l => l.frame);
   const want = new Set(starts);
   let removed = 0;
-  for (const item of await trackItems(await info.sequence.getVideoTrack(trackIndex))) {
-    if (String(await item.getName()).includes(`[${id}]`)) continue;
-    if (!want.has(Math.round(ticksOf(await item.getStartTime()) / info.tpf))) continue;
-    await removeItem(info, item, trackIndex, (await countOn(info, trackIndex)) - 1);
+  for (const c of (await clipsOn(info, trackIndex)) || []) {
+    if (c.name.includes(`[${id}]`) || !want.has(c.start)) continue;
+    if (c.name !== '' || !noted.includes(c.start)) {
+      throw problem(`V${trackIndex + 1} has a clip at ${C.timecode(c.start, info.tpf, info.zeroFrames)} that isn’t one of these `
+        + 'captions, where one of them goes. Move or delete it, then click Add again.', 'track');
+    }
+    await removeItem(info, c.item, trackIndex, (await countOn(info, trackIndex)) - 1);
     removed++;
   }
+  store(LEFTOVER_KEY, leftovers().filter(l => !(l.id === id && l.track === trackIndex)));
   return removed;
 }
 
@@ -937,7 +989,10 @@ async function insertCaption(run, index, frames, name) {
   if (run.info.cep) return insertCaptionCep(run, index, frames, name);
   const {info, attempt, track} = run;
   const ctx = {index, frames: [frames.start, frames.end], first: run.count === run.startCount};
+  const where = `V${track.index + 1}`;
   const template = await step(attempt, 'template', () => captionFile(run, frames.text, index), ctx);
+  const before = await clipsOn(info, track.index);
+  if (!before) throw staged(needsTrack(), 'track', ctx);
   const items = await step(attempt, 'insert', async () => {
     let result;
     info.project.lockedAccess(() => {
@@ -945,79 +1000,92 @@ async function insertCaption(run, index, frames, name) {
     });
     return insertedItems(result);
   }, ctx);
-  let item = items.find(i => i && typeof i.getComponentChain === 'function') || null;
+  const kinds = items.map(i => !i ? 'nothing' : typeof i.getComponentChain === 'function' ? 'video clip' : (i.constructor && i.constructor.name) || typeof i);
 
-  if (ctx.first) {   // the first one proves the track: it gained exactly one clip, and nothing else moved
-    let after = await countOn(info, track.index);
-    for (let wait = 1; after !== run.count + 1 && after !== -1 && wait <= 6; wait++) {   // Premiere may still be placing it
-      await pause(250);
-      after = await countOn(info, track.index);
-    }
-    if (after !== run.count + 1 || (run.before !== undefined && await snapshot(info, track.index) !== run.before)) {
-      let now = '';
-      try { now = describeTracks(await scanTracks(info)); } catch (x) { now = `unknown (${C.errorInfo(x).message})`; }
-      const kinds = items.map(i => !i ? 'nothing' : typeof i.getComponentChain === 'function' ? 'video clip' : (i.constructor && i.constructor.name) || typeof i);
-      const err = staged(problem(after === -1
-        ? `Premiere didn’t make a new video track V${track.index + 1} for the captions.`
-        : after !== run.count + 1 ? `The graphic didn’t land on V${track.index + 1} as expected (it has ${after} `
-          + `clip${after === 1 ? '' : 's'}, not ${run.count + 1}; Premiere handed back ${items.length} item${items.length === 1 ? '' : 's'}).`
-        : 'Adding a caption moved other clips.', 'track'), 'track', ctx);
-      err.message += ` Video tracks after 1.5 s: ${now}. Handed back: ${kinds.join(', ') || 'nothing'}.`;
-      if (item) {
-        try { await removeItem(info, item, track.index, after - 1); err.cleanup = 'the graphic was taken out again'; }
-        catch (c) { err.cleanup = `couldn’t take the graphic out: ${C.errorInfo(c).message}`; }
-      } else err.cleanup = 'Premiere didn’t say which graphic it made, so nothing was removed';
-      throw err;
-    }
-    noteStep(attempt, 'track', true, `V${track.index + 1} gained the graphic`);
+  /* Every caption: the graphic must show up on its track, on its frame, as the only new clip there. The first one
+     also proves nothing else on the timeline moved. Premiere's handle is only used to say what it handed back;
+     the graphic itself is always the one found on the timeline. */
+  const placed = await findPlaced(info, track.index, frames, name, before, SHOW_WAIT);
+  const gained = placed.clips.length - before.length;
+  let others = '';
+  if (run.before !== undefined && (ctx.first || !placed.item)) others = await snapshot(info, track.index) === run.before ? 'unchanged' : 'changed';
+  if (!placed.item || (ctx.first && (gained !== 1 || others === 'changed'))) {
+    let now = '';
+    try { now = describeTracks(await scanTracks(info)); } catch (x) { now = `unknown (${C.errorInfo(x).message})`; }
+    const at = `frame ${frames.start} on ${where}`;
+    const err = staged(problem(placed.why === 'ambiguous'
+      ? `More than one unnamed graphic starts at ${at}, so the new one can’t be told apart.`
+      : !placed.item ? `Premiere handed back ${plural(items.length, 'item', 'items')}, but no new graphic showed up at ${at} `
+        + `within ${SHOW_WAIT / 1000} s (${where} has ${plural(placed.clips.length, 'clip', 'clips')}, it had ${before.length}).`
+      : gained !== 1 ? `${where} gained ${gained} clips for one caption, not 1.`
+      : 'Adding a caption moved other clips.', 'track'), 'track', ctx);
+    err.message += ` Other tracks: ${others || 'not checked'}. Video tracks now: ${now}. Handed back: ${kinds.join(', ') || 'nothing'}.`;
+    if (placed.item) {
+      try { await removeItem(info, placed.item, track.index, placed.clips.length - 1); err.cleanup = 'the graphic was taken out again'; }
+      catch (c) { err.cleanup = `couldn’t take the graphic out: ${C.errorInfo(c).message}`; err.leftover = {frame: frames.start}; }
+    } else if (placed.why === 'ambiguous') {
+      err.cleanup = `nothing was removed: no graphic at ${at} could be told to be this caption’s`;
+      err.leftover = {frame: frames.start};
+    } else err.cleanup = `no graphic of this caption is on ${where}, so nothing was removed`;
+    throw err;
   }
-  if (!item) item = await itemAt(info, track.index, frames.start, run.count + 1);
-  if (!item) throw staged(problem('Premiere didn’t hand back the caption graphic, and it couldn’t be found for certain.', 'insert'), 'insert', ctx);
+  if (ctx.first) noteStep(attempt, 'track', true, `${where} gained the graphic; other tracks ${others || 'not checked'}`);
+  let clip = placed.clip;
+
+  /* One change per transaction, so a refusal says which. Premiere 27 sometimes refuses a graphic it hasn't
+     finished making ("A nullptr was dereferenced"): then the graphic is found afresh on the timeline, the change
+     is checked (it may have gone through anyway) and only tried again if it hasn't, up to TRIES times. */
+  const apply = async (what, label, isDone, makeAction) => {
+    let last = null;
+    for (let tryNo = 1; tryNo <= TRIES; tryNo++) {
+      if (tryNo > 1) {
+        await pause(200 * tryNo);
+        const again = await findPlaced(info, track.index, frames, name, before, FIND_WAIT);
+        if (!again.item) { last = new Error(`${C.errorInfo(last).message} Then the graphic couldn’t be found again on ${where} (${again.why === 'ambiguous' ? 'more than one fits' : 'it isn’t there'}).`); break; }
+        clip = again.clip;
+        if (isDone(clip)) { noteStep(attempt, what, true, `caption ${index + 1}: it had gone through on try ${tryNo - 1} after all`); return; }
+      }
+      try {
+        let done = false;
+        info.project.lockedAccess(() => {
+          done = info.project.executeTransaction(action => { action.addAction(makeAction(clip.item)); }, label);
+        });
+        if (!(await Promise.resolve(done))) throw new Error(`Premiere didn’t accept the caption’s ${what}.`);
+        if (tryNo > 1) noteStep(attempt, what, true, `caption ${index + 1} on try ${tryNo}: ${C.errorInfo(last).message}`);
+        return;
+      } catch (e) { last = e; }
+    }
+    throw last;
+  };
 
   try {
     // The words are already in the graphic; the first one's controls go in the report (and show a glow).
-    const found = ctx.first || run.testing ? await step(attempt, 'text', () => templateParams(item), ctx)
+    const found = ctx.first || run.testing ? await step(attempt, 'text', () => templateParams(clip.item), ctx)
       : {text: null, list: [], params: [], components: [], glow: false};
     found.text = {param: {displayName: 'Source Text'}, kind: 'baked', value: frames.text};
-    /* Length and name. Premiere 27 sometimes hands back a graphic it hasn't finished making (the Mac run at
-       59.94 fps stopped with "A nullptr was dereferenced" on caption 9 of 21). So the graphic is looked up again on
-       the timeline before each try, and a refused try is repeated after a short wait. */
-    await step(attempt, 'transaction', async () => {
-      let last = null;
-      for (let tryNo = 1; tryNo <= TRIES; tryNo++) {
-        if (tryNo > 1) await pause(200 * tryNo);
-        item = (await itemAt(info, track.index, frames.start, run.count + 1)) || item;
-        try {
-          let done = false;
-          info.project.lockedAccess(() => {
-            done = info.project.executeTransaction(action => {
-              action.addAction(item.createSetEndAction(ppro.TickTime.createWithTicks(C.ticks(frames.end, info.tpf))));
-              action.addAction(item.createSetNameAction(name));
-            }, 'Caption text and length');
-          });
-          if (!(await Promise.resolve(done))) throw new Error('Premiere didn’t accept the caption’s length and name.');
-          if (tryNo > 1) noteStep(attempt, 'transaction', true, `caption ${index + 1} on try ${tryNo}: ${C.errorInfo(last).message}`);
-          return;
-        } catch (e) { last = e; }
-      }
-      throw last;
-    }, ctx);
+    await step(attempt, 'length', () => apply('length', 'Caption length', c => c.end === frames.end,
+      item => item.createSetEndAction(ppro.TickTime.createWithTicks(C.ticks(frames.end, info.tpf)))), ctx);
+    await step(attempt, 'name', () => apply('name', 'Caption name', c => c.name === name, item => item.createSetNameAction(name)), ctx);
     await step(attempt, 'readback', async () => {
-      const start = Math.round(ticksOf(await item.getStartTime()) / info.tpf);
-      const end = Math.round(ticksOf(await item.getEndTime()) / info.tpf);
-      if (start !== frames.start || end !== frames.end) throw new Error(`Asked for frames ${frames.start}–${frames.end}, got ${start}–${end}.`);
-      if (await item.getName() !== name) throw new Error('The caption’s name didn’t stick.');
-      if (ctx.first) noteStep(attempt, 'readback', true, 'times and name checked; the words are in the caption’s template copy');
+      const again = await findPlaced(info, track.index, frames, name, before, FIND_WAIT);
+      if (!again.item) throw new Error(`The caption couldn’t be found again on ${where} to check it.`);
+      if (again.clip.end !== frames.end) throw new Error(`Asked for frames ${frames.start}–${frames.end}, got ${again.clip.start}–${again.clip.end}.`);
+      if (again.clip.name !== name) throw new Error('The caption’s name didn’t stick.');
+      clip = again.clip;
+      if (ctx.first) noteStep(attempt, 'readback', true, 'times and name checked; the words are in the caption’s template copy, not read back from Premiere');
     }, ctx);
-    return {item, found};
+    return {item: clip.item, found};
   } catch (e) {
     const err = staged(e, 'text', ctx);
-    try {
-      item = (await itemAt(info, track.index, frames.start, run.count + 1)) || item;
-      await removeItem(info, item, track.index, run.count);
-      err.cleanup = 'the half-made graphic was taken out again';
-    }
-    catch (c) { err.cleanup = `couldn’t take the half-made graphic out: ${C.errorInfo(c).message}`; err.leftover = true; }
+    let again = {item: null, why: 'none', clips: []};
+    try { again = await findPlaced(info, track.index, frames, name, before, FIND_WAIT); } catch (x) { again.why = 'ambiguous'; }
+    if (again.item) {
+      try { await removeItem(info, again.item, track.index, again.clips.length - 1); err.cleanup = 'the half-made graphic was taken out again'; }
+      catch (c) { err.cleanup = `couldn’t take the half-made graphic out: ${C.errorInfo(c).message}`; err.leftover = {frame: frames.start}; }
+    } else if (again.why === 'ambiguous') {
+      err.cleanup = `nothing was removed: more than one graphic at frame ${frames.start} on ${where} could be this caption’s`;
+      err.leftover = {frame: frames.start};
+    } else err.cleanup = `no graphic of this caption is on ${where} any more, so nothing was removed`;
     throw err;
   }
 }
@@ -1154,7 +1222,7 @@ async function addCaptions() {
       finished = true;
       return;
     }
-    if (track.earlier) {
+    if (track.earlier || leftovers().some(l => l.id === id && l.track === track.index)) {
       const cleared = await step(attempt, 'track', () => clearLeftovers(info, track.index, todo.map(i => plan.frames[i].start), id));
       if (cleared) noteStep(attempt, 'track', true, `took out ${plural(cleared, 'half-made graphic', 'half-made graphics')} an earlier try left on V${track.index + 1}`);
     }
@@ -1173,11 +1241,11 @@ async function addCaptions() {
     }
     const where = `on V${track.index + 1}`;
     if (attempt.stopped) {
-      resume = {id, done: attempt.committed, total: attempt.total};
+      setResume({id, done: attempt.committed, total: attempt.total});
       feedback(`Stopped after adding ${plural(added, 'caption', 'captions')} ${where}. `
         + `Click Add to add the remaining ${attempt.total - attempt.committed}.`, 'done');
     } else {
-      resume = null;
+      setResume(null);
       const style = C.preset(look.preset);
       let message = `Added ${plural(added, 'caption', 'captions')} ${where}.`;
       if (earlier.names.length) message += ` ${attempt.committed} in all, with the ${earlier.names.length} from before.`;
@@ -1189,7 +1257,11 @@ async function addCaptions() {
     const err = staged(e, 'preflight');
     attempt.error = err;
     noteStep(attempt, err.stage, false, err.index !== undefined ? `caption ${err.index + 1}` : '');
-    resume = id && !err.leftover && attempt.committed ? {id, done: attempt.committed, total: attempt.total} : null;
+    if (id && err.leftover && attempt.track) {
+      store(LEFTOVER_KEY, leftovers().concat({id, track: attempt.track.index, frame: err.leftover.frame}).slice(-50));
+      noteStep(attempt, 'cleanup', false, `noted the graphic at frame ${err.leftover.frame} on V${attempt.track.index + 1}; Add takes it out first`);
+    }
+    setResume(id && attempt.committed ? {id, done: attempt.committed, total: attempt.total} : null);
     feedback(failureText(attempt, err), 'error', {copy: true});
   } finally {
     busy = '';
@@ -1304,9 +1376,9 @@ function rangeText(range, info) {
     : range.from === 'inout' ? `In to Out, ${span}` : `the whole timeline, ${span}`;
 }
 
-async function followHandoff(box, say) {
+async function followHandoff(box, say, log) {
   const started = Date.now();
-  let seen = false, nudged = false;
+  let seen = false, nudged = false, lastState = '';
   while (Date.now() - started < HANDOFF_WAIT) {
     await pause(HANDOFF_POLL);
     let status = null;
@@ -1319,6 +1391,9 @@ async function followHandoff(box, say) {
       continue;
     }
     seen = true;
+    const state = `${status.state}${status.stage ? `: ${status.stage}` : ''}`;
+    if (log && state !== lastState) log.push(`  ${((Date.now() - started) / 1000).toFixed(1)} s  ${state}`);
+    lastState = state;
     if (status.state === 'done') return status;
     if (status.state === 'error' || status.state === 'cancelled') throw new Error(status.message || 'Media Downloader stopped.');
     const percent = typeof status.percent === 'number' && isFinite(status.percent) ? ` · ${Math.round(status.percent)}%` : '';
@@ -1328,42 +1403,99 @@ async function followHandoff(box, say) {
   throw new Error('Media Downloader didn’t finish within 90 minutes. Check it, then try again.');
 }
 
-async function transcribeAudio() {
+/* Transcribe timeline audio, or (again) pick up the last audio sent, if the panel was closed or missed its
+   answer. Every run writes a report for Troubleshooting › Send to GitHub: the range and where it came from, the
+   export, each state Media Downloader reported, and what was read back, with no names, paths or words. */
+async function transcribeAudio(again) {
   if (busy || transcribing) return;
   transcribing = true;
   setClass($('audioStatus'), 'error-text', false);
   const say = text => show('audioStatus', text);
+  const log = [`Import Styled Captions ${C.PLUGIN_VERSION}${hostName ? ` · ${hostName}` : ''}${env.kind === 'cep' ? ' · CEP panel' : ''}`,
+    `When: ${new Date().toISOString()}`, `What: ${again ? 'Load the last transcription' : 'Transcribe timeline audio'}`];
+  let stage = 'sequence', info = null;
   render();
   try {
-    const info = await readSequence();
-    const range = await audioRange(info);
-    if (!(range.end > range.start)) throw new Error('That part of the timeline is empty. Select the clips to transcribe, or set In and Out.');
-    const id = 'pr-' + Date.now().toString(36);
-    const box = env.kind === 'cep' ? cepHandoff(id) : await uxpHandoff(id);
-    say(`Exporting the audio (${rangeText(range, info)})…`);
-    await exportAudio(info, box.file('timeline.wav'));
+    info = await readSequence();
+    log.push(`Timeline: ${C.framesPerSecond(info.tpf).toFixed(3)} fps, starts at frame ${info.zeroFrames || 0}, ${info.endFrame} frames long`);
     const seconds = f => +(f * info.tpf / C.TICKS_PER_SECOND).toFixed(4);
-    await box.write('request.json', JSON.stringify({version: 1, id, from: 'premiere', audio: 'timeline.wav',
-      start: seconds(range.start), end: seconds(range.end), title: info.name, words: C.wordsFor(currentLook()) || 4,
-      created: new Date().toISOString()}, null, 2) + '\n');
-    say('Sent to Media Downloader. Waiting for it to start (open Media Downloader if it isn’t open)…');
-    const status = await followHandoff(box, say);
+    let box, range;
+    if (again) {
+      stage = 'reload';
+      if (!again.id) throw new Error('There’s no earlier transcription to load.');
+      range = {from: again.from, start: again.frame, end: again.frame, count: 0};
+      box = env.kind === 'cep' ? cepHandoff(again.id) : await uxpHandoff(again.id);
+      log.push(`Audio sent: ${again.when || 'earlier'}, range from ${again.from}, starting at frame ${again.frame}`
+        + `${again.guid !== info.guid ? ' (on another timeline)' : ''}`);
+    } else {
+      stage = 'range';
+      if (env.kind !== 'cep') {
+        const os = require('os');
+        if (typeof os.platform === 'function' && os.platform() !== 'darwin') throw new Error('Media Downloader runs on a Mac, so this only works there.');
+      }
+      range = await audioRange(info);
+      log.push(`Range: ${range.from === 'selection' ? `${plural(range.count, 'selected clip', 'selected clips')}` : range.from === 'inout' ? 'In to Out' : 'whole timeline'}, `
+        + `frames ${range.start}–${range.end} (${seconds(range.start)}–${seconds(range.end)} s from the timeline’s start)`);
+      if (!(range.end > range.start)) throw new Error('That part of the timeline is empty. Select the clips to transcribe, or set In and Out.');
+      const id = 'pr-' + Date.now().toString(36);
+      box = env.kind === 'cep' ? cepHandoff(id) : await uxpHandoff(id);
+      stage = 'export';
+      say(`Exporting the audio (${rangeText(range, info)})…`);
+      const t0 = Date.now();
+      await exportAudio(info, box.file('timeline.wav'));
+      log.push(`Export: the whole timeline from its start, as timeline.wav, in ${((Date.now() - t0) / 1000).toFixed(1)} s. `
+        + 'Media Downloader cuts the range from it; the panel places the captions at the range’s start (the offset is applied once, there).');
+      stage = 'request';
+      await box.write('request.json', JSON.stringify({version: 1, id, from: 'premiere', audio: 'timeline.wav',
+        start: seconds(range.start), end: seconds(range.end), title: info.name, words: C.wordsFor(currentLook()) || 4,
+        created: new Date().toISOString()}, null, 2) + '\n');
+      store(HANDOFF_KEY, {id, guid: info.guid, frame: range.start, from: range.from, when: new Date().toISOString()});
+      log.push(`Request: ${seconds(range.start)}–${seconds(range.end)} s`);
+      say('Sent to Media Downloader. Waiting for it to start (open Media Downloader if it isn’t open)…');
+    }
+    stage = 'worker';
+    log.push('Media Downloader:');
+    const status = await followHandoff(box, say, log);
+    const extra = Object.keys(status).filter(k => typeof status[k] === 'number').map(k => `${k} ${status[k]}`);
+    if (extra.length) log.push(`  done with ${extra.join(', ')}`);
+    stage = 'read';
     const path = String(status.captions || '');
     const text = path ? await readFileAt(path) : null;
+    log.push(`Captions file: ${path ? path.replace(/^.*\./, '.') : 'none named'}, ${text === null ? 'couldn’t be read' : `${text.length} characters`}`);
     if (text === null) throw new Error('Media Downloader finished, but its captions file couldn’t be read here.');
+    stage = 'parse';
     useFile(path.replace(/^.*[\\/]/, ''), text);
     if (!picked) throw new Error($('fileError').textContent || 'The captions from Media Downloader couldn’t be read.');
-    picked.anchor = {guid: info.guid, frame: range.start, from: range.from};
+    const caps = picked.parsed.cues || [];
+    const words = caps.reduce((n, c) => n + ((c.words && c.words.length) || String(c.text || '').split(/\s+/).filter(Boolean).length), 0);
+    log.push(`Read: ${plural(caps.length, 'cue', 'cues')}, ${plural(words, 'word', 'words')}, ${picked.parsed.timing} timing`
+      + (caps.length ? `, ${(+caps[0].start).toFixed(3)}–${(+caps[caps.length - 1].end).toFixed(3)} s` : ''));
+    picked.anchor = {guid: again ? again.guid : info.guid, frame: range.start, from: range.from};
     syncPlacement();
     $('placement').value = 'audio';
-    say(`Captions are ready from ${rangeText(range, info)}. Check the style, then click Add.`);
+    log.push(`Placement: where the audio is, frame ${range.start}${picked.anchor.guid !== info.guid ? ' (on another timeline)' : ''}`);
+    log.push('Result: Done. The captions are loaded; nothing is on the timeline until Add.');
+    say(again ? 'The last transcription is loaded. Check the style, then click Add.'
+      : `Captions are ready from ${rangeText(range, info)}. Check the style, then click Add.`);
   } catch (e) {
+    log.push(`Result: Failed at ${stage}. ${C.errorInfo(e).message}`);
     say(`Couldn’t make captions from the audio: ${C.errorInfo(e).message}`);
     setClass($('audioStatus'), 'error-text', true);
   } finally {
     transcribing = false;
+    saveAudioReport(log.join('\n'), info);
     render();
   }
+}
+
+function saveAudioReport(text, info) {
+  let out = C.scrub(text, info ? [info.name, info.projectName || ''] : []);
+  if (out.length > REPORT_LIMIT) out = out.slice(0, REPORT_LIMIT - 20) + '\n… (shortened)';
+  try { localStorage.setItem(AUDIO_KEY, out); } catch (e) { /* this session only */ }
+}
+
+function storedAudio() {
+  try { return localStorage.getItem(AUDIO_KEY) || ''; } catch (e) { return ''; }
 }
 
 // ---- Troubleshooting: the last report and test graphics -------------------------------------------
@@ -1565,6 +1697,7 @@ function on(id, event, handler) {
 }
 
 function start() {
+  resume = stored(RESUME_KEY, null);
   // 1. The buttons first, so nothing that fails later can leave them dead.
   on('choose', 'click', chooseFile);
   on('change', 'click', chooseFile);
@@ -1576,7 +1709,8 @@ function start() {
   on('troubleToggle', 'click', () => openTrouble(true));
   on('captionsTab', 'click', () => openTrouble(false));
   on('sendLogs', 'click', sendLogs);
-  on('fromAudio', 'click', transcribeAudio);
+  on('fromAudio', 'click', () => transcribeAudio());
+  on('reloadAudio', 'click', () => transcribeAudio(stored(HANDOFF_KEY, null)));
   on('testInsert', 'click', askTest);
   on('testGo', 'click', testGraphics);
   on('testCancel', 'click', () => setHidden($('testConfirm'), true));

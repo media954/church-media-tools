@@ -231,6 +231,26 @@ for (const [rate, tpf] of [['29.97', TPF_2997], ['25', TPF_25], ['24', TPF_24]])
   eq(frames[0].start, C.frameAt(0.4, tpf), 'the first word is spoken at 0.4 s');
 });
 
+// Run 002 on the Mac: 72 words, tightly timed, at 59.94 fps. Every word must come out once, in order, in both styles.
+test('72 tightly timed words at 59.94 fps: every word once, in order, at 1 and at 4 words', () => {
+  const TPF_5994 = 4237833600;
+  const words = [];
+  let t = 0.31;
+  for (let i = 0; i < 72; i++) {
+    const len = [0.08, 0.12, 0.2, 0.35][i % 4];
+    words.push({word: `w${i + 1}${i % 9 === 8 ? '.' : ''}`, start: +t.toFixed(3), end: +(t + len).toFixed(3)});
+    t += len + (i % 9 === 8 ? 0.6 : i % 5 === 0 ? 0 : 0.02);
+  }
+  const file = C.readFile('synthetic.json', JSON.stringify({segments: [{words}]}));
+  const want = words.map(w => w.word).join(' ');
+  for (const maxWords of [1, 4]) {
+    const frames = C.toFrames(C.buildCaptions(file, {maxWords}), TPF_5994, 0);
+    C.validate(frames);
+    eq(frames.map(c => c.text).join(' '), want, `${maxWords} word(s): the same words in the same order`);
+    if (maxWords === 1) ok(frames.length >= 66, `one word each, apart from same-frame joins (${frames.length})`);
+  }
+});
+
 test('Placement at the playhead moves every caption by the same number of frames', () => {
   const captions = C.buildCaptions(read('Sunday Sermon - Captions.srt'), {maxWords: 4});
   const a = C.toFrames(captions, TPF_25, 0), b = C.toFrames(captions, TPF_25, 250);

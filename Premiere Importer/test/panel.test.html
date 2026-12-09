@@ -47,7 +47,7 @@ const TPF = 8475667200;   // 29.97 fps
    real host has, so double clicks really overlap. Options (the test's config, changeable on window.__test):
    sequence {name, guid, playhead, tracks: [{clips, locked}]}, noNewTracks (an insert past the last track
    lands on the last one, as a silent fallback would), failText (no TextLayer), legacyText (JSON text values),
-   failTransactionAt (that caption's transaction returns false, on all 4 tries), nullAt (that one call throws
+   failTransactionAt (that caption's length transaction returns false, on all 4 tries), nullAt (that one length call throws
    Premiere 27's nullptr error once), garbleText (the text reads back wrong),
    returnNothing (insert returns no item), doubleInsert (one insert makes two clips), noClipboard. */
 const MOCK = String.raw`
@@ -134,12 +134,21 @@ const MOCK = String.raw`
         }
         if (locked[index]) throw new Error('The track is locked.');
         const item = makeItem(index, Number(at.ticks));
-        video[index].push(item);
+        T.insertNo = (T.insertNo || 0) + 1;
+        const vanish = T.vanish === true || T.vanish === T.insertNo;
+        if (!vanish && T.lateShow) setTimeout(() => video[index].push(item), T.lateShow);
+        else if (!vanish) video[index].push(item);
         if (T.doubleInsert) video[index].push(makeItem(index, Number(at.ticks)));
-        const out = T.returnNothing ? [] : [item];
+        /* staleHandle: what Premiere hands back is a handle it refuses ("A nullptr was dereferenced"); the
+           graphic on the timeline is fine. T.staleUsed counts every use of that handle. */
+        const handed = T.staleHandle ? Object.assign({}, item, {
+          createSetEndAction() { T.staleUsed = (T.staleUsed || 0) + 1; throw new Error('A nullptr was dereferenced.'); },
+          createSetNameAction() { T.staleUsed = (T.staleUsed || 0) + 1; throw new Error('A nullptr was dereferenced.'); }}) : item;
+        const out = T.returnNothing ? [] : [handed];
         return T.slowInsert ? new Promise(r => setTimeout(() => r(out), T.slowInsert)) : out;
       },
       createRemoveItemsAction: sel => ({run: async () => {
+        if (T.noRemove) return;
         for (const x of await sel.getTrackItems()) { const list = video[x.track]; list.splice(list.indexOf(x), 1); T.removed++; }
       }}),
     };
@@ -156,10 +165,15 @@ const MOCK = String.raw`
     lockedAccess: fn => fn(),
     executeTransaction(fn, name) {
       T.transactions++;
-      if (name === 'Caption text and length') {
+      if (name === 'Caption length') {
         const n = ++T.captionTransactions;
         if (n === T.nullAt) throw new Error('A nullptr was dereferenced.');
         if (T.failTransactionAt && n >= T.failTransactionAt && n < T.failTransactionAt + 4) return false;   // every try of that caption
+      }
+      if (name === 'Caption name') {
+        const n = T.nameTransactions = (T.nameTransactions || 0) + 1;
+        // nameThrowsAt: that try's name goes through, but Premiere still answers with an error
+        if (n === T.nameThrowsAt) { const actions = []; fn({addAction: a => actions.push(a)}); actions.forEach(a => a.run()); throw new Error('A nullptr was dereferenced.'); }
       }
       const actions = [];
       fn({addAction: a => actions.push(a)});
@@ -393,6 +407,7 @@ async function panel(config = {}) {
     localStorage.removeItem('mediaTools.styledCaptions.look');
     localStorage.removeItem('mediaTools.styledCaptions.lastImport');
     localStorage.removeItem('mediaTools.styledCaptions.lastTest');
+    for (const k of ['resume', 'leftovers', 'lastAudio', 'lastHandoff']) localStorage.removeItem('mediaTools.styledCaptions.' + k);
     // Graphics is the default everywhere; the CEP panel's tests below were written for its captions track, so they
     // start on it unless cepDefaults starts the panel as an editor would.
     if (config.cep && !config.cepDefaults) localStorage.setItem('mediaTools.styledCaptions.look', JSON.stringify({v: 3, output: 'captions'}));
@@ -764,7 +779,7 @@ test('Partial failure: honest count, retry adds only the rest, no doubles, selec
   await P.choose(file(SERMON));
   const n = Number(P.text('import').match(/Add (\d+)/)[1]);
   const said = await P.add();
-  ok(new RegExp(`^Stopped at transaction on caption 3 of ${n}: .*2 captions were added and checked\\.`).test(said), said);
+  ok(new RegExp(`^Stopped at length on caption 3 of ${n}: .*2 captions were added and checked\\.`).test(said), said);
   eq(P.T._seq._video[1].length, 2, 'the two good ones stay');
   eq(P.text('import'), `Add the remaining ${n - 2} captions`, 'resume offered');
   P.T.failTransactionAt = 0;
@@ -784,7 +799,7 @@ test('Premiere’s nullptr on a graphic it hasn’t finished making: tried again
   eq(await P.add(), `Added ${n} captions on V2.`, 'all of them');
   eq(P.T._seq._video[1].length, n, 'none missing');
   P.click('troubleToggle');
-  ok(/ok transaction \(caption 9 on try 2: A nullptr was dereferenced\.\)/.test(P.text('lastReport')), P.text('lastReport'));
+  ok(/ok length \(caption 9 on try 2: A nullptr was dereferenced\.\)/.test(P.text('lastReport')), P.text('lastReport'));
 });
 
 test('The White style’s copy keeps the table just before its words; only the size and one pointer change', async () => {
@@ -821,9 +836,9 @@ test('Copy details: stage, counts, settings and steps, with no file, timeline or
   await until(() => P.T.clipboard, 'the clipboard');
   const t = P.T.clipboard;
   ok(t.startsWith(`Import Styled Captions ${P.w.MTCaptions.PLUGIN_VERSION} · Premiere Pro 27.0.0`), t.split('\n')[0]);
-  ok(/Result: Failed at transaction on caption 2 of \d+ \(frames \d+–\d+\)\. Added and verified: 1\./.test(t), t);
+  ok(/Result: Failed at length on caption 2 of \d+ \(frames \d+–\d+\)\. Added and verified: 1\./.test(t), t);
   ok(/Settings: Gold with black box, Style default text, 4 words, word timing, start at timeline start/.test(t), 'settings');
-  ok(/Target: V2 \(empty track\)/.test(t) && /Steps:\n  ok sequence/.test(t) && /FAIL transaction \(caption 2\)/.test(t), t);
+  ok(/Target: V2 \(empty track\)/.test(t) && /Steps:\n  ok sequence/.test(t) && /FAIL length \(caption 2\)/.test(t), t);
   ok(!/Secret Service|Pastor Smith|Private Project|someone|AppData|plugins/.test(t), 'names and paths removed:\n' + t);
   ok(!/Grace|God|Jesus|church/i.test(t), 'no transcript text');
   ok(t.length <= 8000, 'bounded');
@@ -838,10 +853,10 @@ test('The last report survives closing the panel and opens first in Troubleshoot
   Q.click('troubleToggle');
   await tick(); await tick();
   ok(!Q.hidden('trouble') && Q.$('troubleToggle').getAttribute('aria-expanded') === 'true', 'opened');
-  ok(/Failed at transaction on caption 1 of 1/.test(Q.text('lastReport')), Q.text('lastReport'));
+  ok(/Failed at length on caption 1 of 1/.test(Q.text('lastReport')), Q.text('lastReport'));
   Q.click('copyLast');
   await until(() => Q.T.clipboard, 'copied');
-  ok(/Failed at transaction/.test(Q.T.clipboard), 'copied from the stored report');
+  ok(/Failed at length/.test(Q.T.clipboard), 'copied from the stored report');
 });
 
 test('Without a clipboard, Copy details opens the report to select by hand', async () => {
@@ -883,7 +898,7 @@ test('The test report is saved apart from the last import, survives reopening, a
   await until(() => !P.hidden('copyTest'), 'the saved report', 8000);
   const shown = P.text('checkReport');
   ok(/Premiere Pro 27\.0\.0; plugin /.test(shown) && /Templates: Premiere-authored MOGRTs/.test(shown), shown);
-  ok(/FAILED at transaction ✗ Premiere didn’t accept the caption’s length and name\.\nCleanup: the half-made graphic was taken out again/.test(shown), shown);
+  ok(/FAILED at length ✗ Premiere didn’t accept the caption’s length\.\nCleanup: the half-made graphic was taken out again/.test(shown), shown);
   eq(P.T._seq._video[1].length, 1, 'only the white test, which worked');
   const Q = await panel({sequence: {name: 'Other'}, keepSettings: true});
   eq([Q.text('checkReport'), Q.hidden('copyTest')], [shown, false], 'kept after reopening');
@@ -1196,6 +1211,32 @@ test('Transcribe timeline audio: the selected clip’s audio goes to Media Downl
   const tpf = Number(await s.getTimebase());
   eq(Math.round(Number((await first.getStartTime()).ticks) / tpf), Math.round(Number((await clip.getStartTime()).ticks) / tpf) + P.w.MTCaptions.frameAt(firstWord, tpf),
      'the first caption sits at the clip’s start plus its first word');
+  const log = localStorage.getItem('mediaTools.styledCaptions.lastAudio');
+  ok(/What: Transcribe timeline audio/.test(log) && /Range: 1 selected clip, frames \d+–\d+/.test(log), log);
+  ok(/Export: the whole timeline from its start/.test(log) && /working: Transcribing/.test(log) && /s  done/.test(log), log);
+  ok(/Captions file: \.json, \d+ characters/.test(log) && /Read: \d+ cues, \d+ words, word timing/.test(log), log);
+  ok(/Placement: where the audio is, frame \d+/.test(log) && /Result: Done/.test(log), log);
+  ok(!/Sunday Service|\/Users|someone/.test(log), 'no names or paths:\n' + log);
+  P.click('troubleToggle');
+  P.click('sendLogs');
+  await until(() => P.T.clipboard, 'the logs');
+  ok(/## Last timeline transcription/.test(P.T.clipboard), 'sent with the logs');
+});
+
+test('Load the last transcription: a finished one the panel missed is picked up again', async () => {
+  const made = '/Users/someone/Movies/Media Tools/Sunday Service/Captions/Run 002/01 - PREMIERE CAPTIONS - Sunday Service.json';
+  localStorage.setItem('mediaTools.styledCaptions.lastHandoff',
+    JSON.stringify({id: 'pr-old', guid: 'guid-Sunday Service', frame: 120, from: 'selection', when: '2026-12-09T20:00:00.000Z'}));
+  const P = await panel({sequence: {name: 'Sunday Service', tracks: [{clips: 2}, {}]}, keepSettings: true});
+  ok(!P.hidden('reloadAudio'), 'offered');
+  P.T.disk['/Users/someone/Library/Application Support/Victory Faith Media Downloader/Premiere Handoff/pr-old/status.json'] =
+    JSON.stringify({state: 'done', captions: made});
+  P.T.disk[made] = FIX[SERMON];
+  P.click('reloadAudio');
+  await until(() => /The last transcription is loaded/.test(P.text('audioStatus')), 'loaded', 6000);
+  eq(P.$('placement').value, 'audio', 'placed where that audio was');
+  eq(P.T.exported, undefined, 'nothing exported again');
+  ok(/What: Load the last transcription/.test(localStorage.getItem('mediaTools.styledCaptions.lastAudio')), 'reported');
 });
 
 test('Transcribe timeline audio: Media Downloader’s error is shown, and nothing changes', async () => {
@@ -1207,26 +1248,94 @@ test('Transcribe timeline audio: Media Downloader’s error is shown, and nothin
   await until(() => /Couldn’t make captions from the audio: Finish the captions setup first\./.test(P.text('audioStatus')), 'the error', 6000);
   ok(!P.$('fromAudio').disabled, 'can try again');
   ok(![...P.$('placement').options].some(o => o.value === 'audio'), 'no audio placement');
+  ok(/Result: Failed at worker\. Finish the captions setup first\./.test(localStorage.getItem('mediaTools.styledCaptions.lastAudio')), 'the stage is reported');
 });
 
-test('A half-made graphic an earlier try left where a caption goes is taken out before adding there again', async () => {
+test('A graphic a failed try couldn’t take out is noted, and taken out first when Add is clicked again', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, failTransactionAt: 3, noRemove: true});
+  await P.choose(file(SERMON));
+  const said = await P.add();
+  ok(/^Stopped at length on caption 3/.test(said), said);
+  const track = P.T._seq._video[1];
+  eq(track.length, 3, 'two captions and the leftover');
+  P.click('troubleToggle');
+  ok(/FAIL cleanup \(noted the graphic at frame \d+ on V2; Add takes it out first\)/.test(P.text('lastReport')), P.text('lastReport'));
+  P.T.failTransactionAt = 0; P.T.noRemove = false;
+  const again = await P.add();
+  ok(/^Added \d+ captions on V2\./.test(again), again);
+  const tpf = Number(await P.T._seq.getTimebase());
+  const plan = P.w.MTCaptions.toFrames(P.w.MTCaptions.buildCaptions(P.w.MTCaptions.readFile(SERMON, FIX[SERMON]), {maxWords: 4}), tpf, 0);
+  eq(track.length, plan.length, 'every caption once, and no leftover');
+  ok(/took out 1 half-made graphic an earlier try left on V2/.test(P.text('lastReport')), P.text('lastReport'));
+});
+
+test('A clip the panel didn’t make, where a caption still goes, is never removed: it stops and says where', async () => {
   const P = await panel({sequence: {name: 'Short 4x5'}, failTransactionAt: 3});
   await P.choose(file(SERMON));
-  ok(/^Stopped at transaction on caption 3/.test(await P.add()), 'the first try stops at caption 3');
-  const s = P.T._seq, track = s._video[1];
-  const tpf = Number(await s.getTimebase());
-  // As on the Mac: the clean-up didn't take it out, so it's still there, unnamed, where caption 3 starts.
-  const starts = [];
-  for (const item of track) starts.push(Math.round(Number((await item.getStartTime()).ticks) / tpf));
-  ok(starts.length === 2, 'two captions verified: ' + starts);
+  await P.add();
+  const track = P.T._seq._video[1];
+  const tpf = Number(await P.T._seq.getTimebase());
   const plan = P.w.MTCaptions.toFrames(P.w.MTCaptions.buildCaptions(P.w.MTCaptions.readFile(SERMON, FIX[SERMON]), {maxWords: 4}), tpf, 0);
-  track.push(P.T.makeItemAt(1, plan[2].start * tpf));
+  track.push(P.T.makeItemAt(1, plan[2].start * tpf));   // the editor's own graphic, unnamed, where caption 3 goes
   P.T.failTransactionAt = 0;
+  const removed = P.T.removed;
   const said = await P.add();
-  ok(/^Added \d+ captions on V2\./.test(said), said);
-  eq(track.length, plan.length, 'every caption, with no leftover among them');
+  ok(/^Stopped at track: V2 has a clip at [\d:;]+ that isn’t one of these captions/.test(said), said);
+  eq(P.T.removed, removed, 'nothing removed');
+  eq(track.length, 3, 'its clip is still there');
+});
+
+test('The handle Premiere hands back is never used: the graphic is found on the timeline', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, staleHandle: true});
+  await P.choose(file(SERMON));
+  ok(/^Added \d+ captions on V2\.$/.test(await P.add()), 'added');
+  eq(P.T.staleUsed || 0, 0, 'the refused handle was never used');
+});
+
+test('A graphic Premiere shows late is waited for, on every caption', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, lateShow: 600});
+  await P.choose(ONE_CUE);
+  eq(await P.add(), 'Added 1 caption on V2.', 'added once it showed');
+  eq(P.T._seq._video[1].length, 1, 'one graphic');
+});
+
+test('Premiere hands back a graphic but none shows up: said exactly, nothing removed, no negative counts', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, vanish: true});
+  await P.choose(ONE_CUE);
+  const said = await P.add();
+  ok(/^Stopped at track on caption 1 of 1: Premiere handed back 1 item, but no new graphic showed up at frame \d+ on V2 within 3 s \(V2 has 0 clips, it had 0\)\./.test(said), said);
+  eq(P.T.removed, 0, 'nothing removed');
   P.click('troubleToggle');
-  ok(/took out 1 half-made graphic an earlier try left on V2/.test(P.text('lastReport')), P.text('lastReport'));
+  const r = P.text('lastReport');
+  ok(/Cleanup: no graphic of this caption is on V2, so nothing was removed/.test(r) && !/[ (]-1\b/.test(r), r);
+  ok(/Other tracks: unchanged/.test(r), r);
+});
+
+test('The same on a later caption: earlier captions stay, the report says which caption', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, vanish: 3});
+  await P.choose(file(SERMON));
+  const said = await P.add();
+  ok(/^Stopped at track on caption 3 of \d+: Premiere handed back 1 item, but no new graphic showed up/.test(said), said);
+  eq([P.T._seq._video[1].length, P.T.removed], [2, 0], 'two captions kept, nothing removed');
+  ok(/^Add the remaining \d+ captions$/.test(P.text('import')), P.text('import'));
+});
+
+test('A name that went through though Premiere said no is checked, not set twice, and the length isn’t redone', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, nameThrowsAt: 2});
+  await P.choose(file(SERMON));
+  ok(/^Added \d+ captions on V2\.$/.test(await P.add()), 'added');
+  P.click('troubleToggle');
+  ok(/ok name \(caption 2: it had gone through on try 1 after all\)/.test(P.text('lastReport')), P.text('lastReport'));
+  eq(P.T.captionTransactions, P.T._seq._video[1].length, 'one length change per caption');
+});
+
+test('A resume survives closing the panel', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, failTransactionAt: 3});
+  await P.choose(file(SERMON));
+  await P.add();
+  const Q = await panel({sequence: {name: 'Short 4x5'}, keepSettings: true});
+  await Q.choose(file(SERMON));
+  ok(/^Add the remaining \d+ captions$/.test(Q.text('import')), Q.text('import'));
 });
 
 test('Insert test graphics with no empty track: says to add one, inserts nothing', async () => {

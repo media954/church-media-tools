@@ -2,6 +2,36 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.23.2: Premiere panel: every graphic found and checked on the timeline (Run 002 report)
+
+**Import Styled Captions 2.5.2** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.2%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.2.ccx))
+
+From `docs/claude-prompts/2026-12-09-run-002-partial-graphics-and-timeline-audio.md` (Premiere 27.0.0 build 88, UXP):
+
+- **The graphic is always the one on the timeline.** Each caption's graphic is now found on its track (its frame,
+  unnamed or already carrying its name, and not there before the insert), and Premiere's handed-back handle is
+  never used for changes. This applies to every caption, not just the first. After a refusal ("A nullptr was
+  dereferenced", seen on caption 8 of 21 and 9 of 72) it is found afresh before the next try. Premiere gets up to
+  3 s to show a new graphic.
+- **Length and name are separate steps** (`length`, `name` in Copy details). After a refusal, the panel first
+  checks whether the change went through anyway, and does it again only if it didn't.
+- **Fixed: clean-up expected a count of −1** when Premiere handed back a graphic that never appeared on V3. Now
+  the report says exactly that (and whether other tracks changed), and nothing is removed. Clean-up only ever
+  removes the graphic it found for this caption. If more than one graphic could be it, nothing is removed.
+- **Leftovers are noted, not guessed.** A graphic a failed try couldn't take out is noted, and Add takes it out
+  first next time. Any other clip where a caption goes is left alone: Add stops and names its timecode.
+  (2.5.1 removed any unnamed clip there.)
+- **Add the remaining … survives closing the panel** (the button's tooltip says how many are placed). The
+  timeline is still checked for what's already there before carrying on.
+- **Transcribe timeline audio writes a report**, sent with Send to GitHub. It covers the range and where it came
+  from, the export, each state Media Downloader reported, and the captions file (type, size, cues, words, first
+  and last times). It also records the placement and the stage that failed. It has no names, paths or words.
+  **Load the last transcription** picks up the last audio sent if the panel closed or missed the answer. On
+  anything but a Mac it says it needs Media Downloader on a Mac before exporting.
+- Tests: panel 69/69 (stale handle, late graphic, vanished graphic, a name that went through anyway, an unrelated
+  clip, leftover, resume after reopening, transcription report and reload); core 49/49 (72 tightly timed words
+  at 59.94 fps, in order, at 1 and 4 words). Mocks only: not yet run in Premiere.
+
 ## 1.23.1: Premiere panel: fixes from the first Send to GitHub report
 
 **Import Styled Captions 2.5.1** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.1%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.1.ccx))
