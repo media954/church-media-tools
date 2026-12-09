@@ -448,6 +448,8 @@ function logsFile(now) {
   if (test) parts.push('## Test graphics', '', '```text', test, '```', '');
   const audio = storedAudio();
   if (audio) parts.push('## Last timeline transcription', '', '```text', audio, '```', '');
+  const updates = storedUpdateLog();
+  if (updates) parts.push('## Update checks', '', '```text', updates, '```', '');
   return parts.join('\n');
 }
 
@@ -1914,6 +1916,39 @@ const UPDATE = {
 };
 let latest = null;          // a newer version, once one is found
 let updating = false;
+/* Each update check and install, step by step, for Send to GitHub: on the Mac the check "didn't work" (2.5.8)
+   and nothing said how. Kept to the last 30 lines. */
+const UPDATE_LOG_KEY = 'mediaTools.styledCaptions.updateLog';
+function noteUpdate(line) {
+  try {
+    const lines = (localStorage.getItem(UPDATE_LOG_KEY) || '').split('\n').filter(Boolean);
+    lines.push(`${new Date().toISOString().slice(11, 19)} ${line}`);
+    localStorage.setItem(UPDATE_LOG_KEY, lines.slice(-30).join('\n'));
+  } catch (e) { /* not kept; the note on screen still says it */ }
+}
+function storedUpdateLog() {
+  try { return localStorage.getItem(UPDATE_LOG_KEY) || ''; } catch (e) { return ''; }
+}
+const errorLine = e => `${(e && e.name) || 'Error'}: ${C.errorInfo(e).message}`;
+/* The manifest, read as text so a reply that isn't JSON can be shown. If fetch refuses its options, it is
+   asked once more without them. */
+async function fetchLatest() {
+  const url = `${UPDATE.manifest}?t=${Date.now()}`;
+  let response;
+  try { response = await fetch(url, {cache: 'no-store'}); }
+  catch (e) {
+    noteUpdate(`fetch failed (${errorLine(e)}); trying again without options`);
+    response = await fetch(url);
+  }
+  noteUpdate(`GitHub answered ${response.status}${response.ok ? '' : ' (not ok)'}`);
+  if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+  const text = typeof response.text === 'function' ? await response.text() : JSON.stringify(await response.json());
+  let version;
+  try { version = String(JSON.parse(text).version || ''); }
+  catch (e) { throw new Error(`GitHub’s reply wasn’t the manifest: ${text.slice(0, 80)}`); }
+  noteUpdate(`latest is ${version || '(none)'}; this panel is ${C.PLUGIN_VERSION}`);
+  return version;
+}
 
 function showVersion() {
   $('version').textContent = `v${C.PLUGIN_VERSION}`;
@@ -1925,14 +1960,15 @@ function showVersion() {
 async function checkUpdate(manual) {
   if (typeof fetch !== 'function') { if (manual) show('updateNote', 'Checking for updates isn’t available here.'); return; }
   if (manual) { $('checkUpdate').disabled = true; show('updateNote', 'Checking for updates…'); }
+  noteUpdate(`check (${manual ? 'Check for updates' : 'on opening'}), ${env.kind || 'uxp'}, panel ${C.PLUGIN_VERSION}`);
   try {
-    const response = await fetch(`${UPDATE.manifest}?t=${Date.now()}`, {cache: 'no-store'});
-    if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
-    const version = String((await response.json()).version || '');
+    const version = await fetchLatest();
     latest = C.newerVersion(version, C.PLUGIN_VERSION) ? version : null;
+    noteUpdate(latest ? `update offered: ${latest}` : 'no update offered');
     showVersion();
     if (manual) show('updateNote', latest ? `Version ${latest} is available.` : `You have the latest version (${C.PLUGIN_VERSION}).`);
   } catch (e) {
+    noteUpdate(`check failed: ${errorLine(e)}`);
     if (manual) show('updateNote', `Couldn’t check for updates: ${C.errorInfo(e).message}`);
   } finally {
     $('checkUpdate').disabled = false;
@@ -1942,6 +1978,7 @@ async function checkUpdate(manual) {
 async function installUpdate() {
   if (!latest || updating) return;
   const url = UPDATE.ccx(latest);
+  noteUpdate(`Update to ${latest} pressed (${env.kind || 'uxp'})`);
   if (env.kind === 'cep') {
     // The CEP panel updates from its own zip, installed by the same script as before.
     const zip = UPDATE.cep(latest);
@@ -1957,19 +1994,24 @@ async function installUpdate() {
     const response = await fetch(url, {cache: 'no-store'});
     if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
     const bytes = await response.arrayBuffer();
+    noteUpdate(`downloaded ${bytes.byteLength} bytes (GitHub answered ${response.status})`);
     const head = new Uint8Array(bytes, 0, Math.min(2, bytes.byteLength));
     if (bytes.byteLength < 1000 || head[0] !== 0x50 || head[1] !== 0x4b) throw new Error('the download wasn’t a plugin package');
     const fs = uxp.storage.localFileSystem;
     const folder = await fs.getTemporaryFolder();
     const file = await folder.createFile(`Import Styled Captions ${latest}.ccx`, {overwrite: true});
     await file.write(bytes, {format: uxp.storage.formats.binary});
+    noteUpdate(`saved ${bytes.byteLength} bytes to the temporary folder; opening it`);
     const failed = await uxp.shell.openPath(file.nativePath, 'Installs the Import Styled Captions update.');
+    noteUpdate(`openPath answered ${failed ? JSON.stringify(failed) : 'nothing (accepted)'}`);
     if (failed) throw new Error(failed);
     show('updateNote', `Creative Cloud is installing ${latest}. When it’s done, close and reopen this panel (or restart Premiere).`);
     $('update').textContent = 'Installing…';
   } catch (e) {
+    noteUpdate(`install failed: ${errorLine(e)}`);
     let opened = false;
-    try { opened = !(await uxp.shell.openExternal(url, 'Downloads the Import Styled Captions update.')); } catch (x) { opened = false; }
+    try { opened = !(await uxp.shell.openExternal(url, 'Downloads the Import Styled Captions update.')); } catch (x) { opened = false; noteUpdate(`openExternal failed: ${errorLine(x)}`); }
+    noteUpdate(opened ? 'opened the download in the browser' : 'couldn’t open the browser either');
     show('updateNote', opened
       ? `The update couldn’t install from here (${C.errorInfo(e).message}), so its download opened in your browser. Double-click the downloaded file to install it.`
       : `The update couldn’t be downloaded (${C.errorInfo(e).message}). Get “Import Styled Captions ${latest}.ccx” from the project’s release folder.`);

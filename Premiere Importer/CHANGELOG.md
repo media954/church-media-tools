@@ -5,6 +5,21 @@ of the repository, under the Media Tools release they came with. A panel release
 number, so the Media Downloader app doesn't offer an update for it. Update the panel from its own **Update to …**
 button, or install the `.ccx` from `release/`.
 
+## 2.5.9: The update check says what it did
+
+**Import Styled Captions 2.5.9** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.9%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.9.ccx))
+
+The user reported that the panel's update check didn't work after 2.5.8 was pushed, though GitHub was serving
+2.5.8's manifest at the time. Nothing on the Mac said how it failed.
+
+- **Every check and install is logged step by step:** what GitHub answered, the version it read, whether an
+  update was offered, the download size, what Creative Cloud's installer answered, and any error with its
+  type. The last 30 lines go into Send to GitHub under "Update checks". No file paths are kept.
+- If `fetch` refuses its options, the check asks once more without them. A reply that isn't the manifest is
+  quoted in the error.
+- Install 2.5.9 by hand once (the `.ccx` above), since the update button is what's in question.
+- Tests: panel 88/88, core 49/49. Not yet run in Premiere.
+
 ## 2.5.8: A caption Premiere drops is added again
 
 **Import Styled Captions 2.5.8** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.8%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.8.ccx))

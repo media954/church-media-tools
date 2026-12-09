@@ -221,7 +221,10 @@ const MOCK = String.raw`
     T.fetched.push(url);
     await later();
     if (T.offline) throw new TypeError('Network request failed');
-    if (/manifest\.json/.test(url)) return {ok: true, status: 200, json: async () => ({version: T.remoteVersion || window.MTCaptions.PLUGIN_VERSION})};
+    if (/manifest\.json/.test(url)) {
+      const body = {version: T.remoteVersion || window.MTCaptions.PLUGIN_VERSION};
+      return {ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body)};
+    }
     if (/\.ccx$/.test(url)) {
       const bytes = new Uint8Array(T.badPackage ? 10 : 4096);
       if (!T.badPackage) { bytes[0] = 0x50; bytes[1] = 0x4b; }
@@ -435,7 +438,7 @@ async function panel(config = {}) {
     localStorage.removeItem('mediaTools.styledCaptions.look');
     localStorage.removeItem('mediaTools.styledCaptions.lastImport');
     localStorage.removeItem('mediaTools.styledCaptions.lastTest');
-    for (const k of ['resume', 'leftovers', 'placed', 'lastAudio', 'lastHandoff']) localStorage.removeItem('mediaTools.styledCaptions.' + k);
+    for (const k of ['resume', 'leftovers', 'placed', 'lastAudio', 'lastHandoff', 'updateLog']) localStorage.removeItem('mediaTools.styledCaptions.' + k);
     // Graphics is the default everywhere; the CEP panel's tests below were written for its captions track, so they
     // start on it unless cepDefaults starts the panel as an editor would.
     if (config.cep && !config.cepDefaults) localStorage.setItem('mediaTools.styledCaptions.look', JSON.stringify({v: 3, output: 'captions'}));
@@ -1658,6 +1661,26 @@ test('Update fallbacks: no installer opens the browser; a bad download is refuse
   await until(() => O.T.fetched.length === 1, 'the quiet check', 4000);
   await wait(20);
   eq([O.hidden('updateNote'), O.hidden('update')], [true, true], 'nothing said when offline');
+});
+
+test('Each update check and install is logged step by step for Send to GitHub', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, remoteVersion: '9.1.0', openFails: true});
+  await until(() => !P.hidden('update'), 'the update button', 4000);
+  P.click('update');
+  await until(() => P.T.opened.length === 2, 'the browser');
+  const log = localStorage.getItem('mediaTools.styledCaptions.updateLog');
+  ok(/check \(on opening\)[^\n]*\n[^\n]*GitHub answered 200\n[^\n]*latest is 9\.1\.0; this panel is [\d.]+\n[^\n]*update offered: 9\.1\.0/.test(log), log);
+  ok(/Update to 9\.1\.0 pressed[\s\S]*downloaded 4096 bytes[\s\S]*openPath answered "No handler for \.ccx"[\s\S]*install failed: Error: No handler for \.ccx[\s\S]*opened the download in the browser/.test(log), log);
+  ok(/## Update checks\n\n```text\n[\s\S]*update offered: 9\.1\.0/.test(P.w.eval('logsFile(new Date())')), 'in the logs file');
+});
+
+test('A check that fails says why, in the note and the log', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, offline: true});
+  await until(() => P.T.fetched.length >= 2, 'the quiet check, asked twice', 4000);
+  P.click('troubleToggle');
+  P.click('checkUpdate');
+  await until(() => /Couldn’t check for updates: Network request failed/.test(P.text('updateNote')), 'the answer');
+  ok(/check failed: TypeError: Network request failed/.test(localStorage.getItem('mediaTools.styledCaptions.updateLog')), 'logged');
 });
 
 test('Long names, a long report and a warning: nothing widens the panel, a refresh doesn’t jump', async () => {
