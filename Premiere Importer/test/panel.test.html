@@ -240,9 +240,32 @@ const MOCK = String.raw`
       },
     },
   };
+  /* The disk outside the plugin's folders (fullAccess): T.disk[path] = text, T.dirs = folders. T.onWrite(path, text)
+     lets a test play Media Downloader when the panel writes its request. */
+  T.disk = {}; T.dirs = new Set(['/Users/someone/Library/Application Support']);
+  const fileAt = path => ({name: path.replace(/^.*\//, ''), nativePath: path, isFile: true, read: async () => T.disk[path],
+                           write: async text => { T.disk[path] = text; if (T.onWrite) T.onWrite(path, text); }});
+  const folderAt = path => ({name: path.replace(/^.*\//, ''), nativePath: path, isFolder: true,
+    getEntry: async n => { const p = path + '/' + n; if (T.dirs.has(p)) return folderAt(p); if (p in T.disk) return fileAt(p); throw new Error('Entry not found'); },
+    createFolder: async n => { T.dirs.add(path + '/' + n); return folderAt(path + '/' + n); },
+    createFile: async n => fileAt(path + '/' + n)});
+  uxp.storage.localFileSystem.getEntryWithUrl = async url => {
+    const p = url.replace(/^file:/, '');
+    if (T.dirs.has(p)) return folderAt(p);
+    if (p in T.disk) return fileAt(p);
+    throw new Error('Entry not found: ' + p);
+  };
+  ppro.Constants.ExportType = {IMMEDIATELY: 0};
+  ppro.EncoderManager = {getManager: async () => ({exportSequence: async (sequence, type, out, preset, full) => {
+    T.exported = {out, preset, full, type};
+    if (T.exportFails) return false;
+    T.disk[out] = 'RIFF';
+    return true;
+  }})};
   window.require = name => {
     if (name === 'premierepro') return ppro;
     if (name === 'uxp') return uxp;
+    if (name === 'os') return {homedir: () => '/Users/someone'};
     throw new Error('no module ' + name);
   };
   if (!T.cep) return;
@@ -1138,6 +1161,51 @@ test('At 360×520: one column, exact spacing, and Add is on screen or one short 
   } finally { fullHeight(); }
 });
 
+test('Transcribe timeline audio: the selected clip’s audio goes to Media Downloader, and the captions come back placed where it is', async () => {
+  const P = await panel({sequence: {name: 'Sunday Service', tracks: [{clips: 2}]}});
+  const s = P.T._seq, clip = s._video[0][1];
+  s._select(clip);
+  const at = Math.round(Number((await clip.getStartTime()).ticks) / P.w.MTCaptions.TICKS_PER_SECOND * 1e4) / 1e4;
+  const made = '/Users/someone/Movies/Media Tools/Sunday Service/Captions/Run 001/01 - PREMIERE CAPTIONS - Sunday Service.json';
+  P.T.onWrite = (path, text) => {
+    if (!/\/request\.json$/.test(path)) return;
+    P.T.request = JSON.parse(text);
+    P.T.requestDir = path.replace(/\/request\.json$/, '');
+    P.T.disk[made] = FIX[SERMON];
+    P.T.disk[P.T.requestDir + '/status.json'] = JSON.stringify({version: 1, state: 'working', stage: 'Transcribing', percent: 40});
+    setTimeout(() => { P.T.disk[P.T.requestDir + '/status.json'] = JSON.stringify({version: 1, state: 'done', captions: made}); }, 1700);
+  };
+  P.click('fromAudio');
+  await until(() => /Media Downloader: Transcribing · 40%/.test(P.text('audioStatus')), 'progress', 6000);
+  await until(() => /Captions are ready/.test(P.text('audioStatus')), 'the captions', 8000);
+  ok(/^\/Users\/someone\/Library\/Application Support\/Victory Faith Media Downloader\/Premiere Handoff\/pr-/.test(P.T.requestDir), P.T.requestDir);
+  eq([P.T.exported.out, P.T.exported.full], [P.T.requestDir + '/timeline.wav', true], 'the whole mix exported as a WAV');
+  ok(/presets[\\/]wav-48k\.epr$/.test(P.T.exported.preset), P.T.exported.preset);
+  eq([P.T.request.from, P.T.request.audio, P.T.request.start, P.T.request.title], ['premiere', 'timeline.wav', at, 'Sunday Service'], 'the request');
+  ok(P.T.request.end > P.T.request.start, 'an end after the start');
+  eq(P.$('placement').value, 'audio', 'placed where the audio is');
+  ok(/where the transcribed audio starts/.test(P.text('startTime')), P.text('startTime'));
+  ok(/Sunday Service\.json/.test(P.text('fileName')), P.text('fileName'));
+  const before = s._video[1] ? s._video[1].length : 0;
+  ok(/^Added \d+ captions on V2\./.test(await P.add()), 'added');
+  const first = s._video[1][before];
+  const firstWord = JSON.parse(FIX[SERMON]).cues[0].words[0].start;
+  const tpf = Number(await s.getTimebase());
+  eq(Math.round(Number((await first.getStartTime()).ticks) / tpf), Math.round(Number((await clip.getStartTime()).ticks) / tpf) + P.w.MTCaptions.frameAt(firstWord, tpf),
+     'the first caption sits at the clip’s start plus its first word');
+});
+
+test('Transcribe timeline audio: Media Downloader’s error is shown, and nothing changes', async () => {
+  const P = await panel({sequence: {name: 'Sunday Service'}});
+  P.T.onWrite = (path) => {
+    if (/\/request\.json$/.test(path)) P.T.disk[path.replace(/request\.json$/, 'status.json')] = JSON.stringify({state: 'error', message: 'Finish the captions setup first.'});
+  };
+  P.click('fromAudio');
+  await until(() => /Couldn’t make captions from the audio: Finish the captions setup first\./.test(P.text('audioStatus')), 'the error', 6000);
+  ok(!P.$('fromAudio').disabled, 'can try again');
+  ok(![...P.$('placement').options].some(o => o.value === 'audio'), 'no audio placement');
+});
+
 test('Send to GitHub opens a new docs/claude-prompts file with the report, names left out, and copies it too', async () => {
   const P = await panel({sequence: {name: 'Pastor Smith Private Timeline'}, failTransactionAt: 1});
   await P.choose(file(SERMON));
@@ -1162,7 +1230,7 @@ test('Keyboard order follows the page: file, style, placement, Add, Troubleshoot
   await P.choose(file(SERMON));
   const order = Array.from(P.d.querySelectorAll('button, select, input'))
     .filter(el => !/\bis-hidden\b/.test(el.className) && el.offsetParent !== null).map(el => el.id);
-  eq(order, ['captionsTab', 'troubleToggle', 'change', 'preset', 'output', 'placement', 'maxWords', 'import'], 'tab order');
+  eq(order, ['captionsTab', 'troubleToggle', 'fromAudio', 'change', 'preset', 'output', 'placement', 'maxWords', 'import'], 'tab order');
 });
 
 // ---- Updates ---------------------------------------------------------------------------------------

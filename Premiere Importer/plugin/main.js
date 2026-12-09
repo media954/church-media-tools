@@ -153,7 +153,8 @@ const outputOf = id => outputsHere().includes(id) ? id : outputsHere()[0];
 
 function currentLook() {
   return {preset: $('preset').value || C.DEFAULTS.preset, maxWords: chosenWords,
-          cueMode: $('split').checked ? 'split' : 'keep', placement: $('placement').value === 'playhead' ? 'playhead' : 'start',
+          cueMode: $('split').checked ? 'split' : 'keep',
+          placement: $('placement').value === 'playhead' ? 'playhead' : $('placement').value === 'audio' && picked && picked.anchor ? 'audio' : 'start',
           // The styles' own colour: Premiere-made text graphics have no colour control scripts can reach, so the
           // Text colour menu stays hidden (it worked only with After Effects-made templates).
           colour: 'style',
@@ -248,7 +249,8 @@ function captionsFromFile(look) {
 
 // Everything needed to add captions, checked in full: throws the reason it can't be done.
 function makePlan(info, look, captions, words) {
-  const offset = look.placement === 'playhead' ? info.playheadFrame : 0;
+  const offset = look.placement === 'playhead' ? info.playheadFrame
+    : look.placement === 'audio' && picked && picked.anchor ? picked.anchor.frame : 0;
   const frames = C.toFrames(captions, info.tpf, offset);
   C.validate(frames);
   return {look, words, frames, offset, fit: C.fit(frames, info.endFrame),
@@ -262,7 +264,22 @@ function importIdFor(info, look, words, offset) {
   return C.importId(picked.text, settings);
 }
 
+// "Where the audio is" is offered only for captions made from the timeline's audio.
+function syncPlacement() {
+  const menu = $('placement'), anchored = !!(picked && picked.anchor);
+  const option = [...menu.options].find(o => o.value === 'audio');
+  if (anchored && !option) {
+    const add = document.createElement('option');
+    add.value = 'audio'; add.textContent = 'Where the audio is';
+    menu.appendChild(add);
+  } else if (!anchored && option) {
+    if (menu.value === 'audio') menu.value = 'start';
+    menu.removeChild(option);
+  }
+}
+
 function render() {
+  syncPlacement();
   const look = currentLook();
   const style = C.preset(look.preset);
   const words = C.wordsFor(look);
@@ -307,7 +324,10 @@ function render() {
     try { plan = makePlan(seq, look, captions, words); } catch (e) { reason = e.message; }
   }
   show('startTime', seq && look.placement === 'playhead'
-    ? `Starts at ${C.timecode(seq.playheadFrame, seq.tpf, seq.zeroFrames)}, where the playhead is now.` : '');
+    ? `Starts at ${C.timecode(seq.playheadFrame, seq.tpf, seq.zeroFrames)}, where the playhead is now.`
+    : seq && look.placement === 'audio'
+    ? `Starts at ${C.timecode(picked.anchor.frame, seq.tpf, seq.zeroFrames)}, where the transcribed audio starts.`
+      + (picked.anchor.guid !== seq.guid ? ' That was on another timeline.' : '') : '');
   showWarnings(plan, look, words);
 
   // Action
@@ -325,6 +345,8 @@ function render() {
   $('import').disabled = !ready || !!busy;
   $('importReason').textContent = ready && !busy ? '' : reason;
   for (const id of ['choose', 'change', 'preset', 'colour', 'output', 'maxWords', 'split', 'placement', 'testInsert', 'testGo']) $(id).disabled = !!busy;
+  $('fromAudio').disabled = !!busy || transcribing || !inPremiere;
+  $('fromAudio').textContent = transcribing ? 'Transcribing…' : 'Transcribe timeline audio';
   if (!busy) $('maxWords').disabled = false;
   return plan;
 }
@@ -531,7 +553,7 @@ function reportText(attempt) {
   }
   if (look.preset) {
     lines.push(`Settings: ${C.PRESETS[look.preset].label}, ${look.output === 'captions' ? 'captions track' : look.output === 'srt' ? 'SRT file' : `${C.textColour(look).label} text`}, ${C.wordsFor(look)} words, ${picked ? `${picked.parsed.timing} timing` : 'no file'}`
-      + `${picked && picked.parsed.timing === 'cue' ? `, ${look.cueMode === 'split' ? 'split' : 'kept'}` : ''}, start at ${look.placement === 'playhead' ? 'playhead' : 'timeline start'}`);
+      + `${picked && picked.parsed.timing === 'cue' ? `, ${look.cueMode === 'split' ? 'split' : 'kept'}` : ''}, start at ${look.placement === 'playhead' ? 'playhead' : look.placement === 'audio' ? 'the transcribed audio' : 'timeline start'}`);
   }
   if (attempt.seq) {
     lines.push(`Timeline: ${attempt.seq.width}×${attempt.seq.height}, ${C.framesPerSecond(attempt.seq.tpf).toFixed(3)} fps`
@@ -1147,6 +1169,173 @@ async function addCaptions() {
   }
 }
 
+// ---- Captions from the timeline's audio, made by Media Downloader --------------------------------------
+
+/* Transcribe timeline audio: the panel exports the timeline's mixed audio as a WAV into Media Downloader's
+   handoff folder (Application Support › Victory Faith Media Downloader › Premiere Handoff › <id>), then writes
+   request.json beside it: which part to transcribe (the selected clips' span, else In to Out, else all of it),
+   in seconds from the timeline's start. Media Downloader, while it's open, picks the request up, cuts that part,
+   transcribes it with its own Whisper and keeps status.json there current: working (stage, percent), done (the
+   captions file it saved) or error. The panel follows that file, loads the captions, and offers to place them
+   where the audio starts. Nothing reaches the timeline until the editor clicks Add. */
+const HANDOFF = ['Victory Faith Media Downloader', 'Premiere Handoff'];
+const HANDOFF_WAIT = 90 * 60 * 1000;   // the longest one transcription is followed
+const HANDOFF_POLL = 1500;
+const PRESET = 'presets/wav-48k.epr';
+let transcribing = false;
+
+function cepHandoff(id) {
+  const fs = window.cep.fs, root = cepPath('userData');
+  const sep = /^[A-Za-z]:/.test(root) ? '\\' : '/';
+  let path = root;
+  for (const part of HANDOFF.concat(id)) { path += sep + part; fs.makedir(path); }
+  return {
+    file: name => path + sep + name,
+    write: async (name, text) => {
+      const done = fs.writeFile(path + sep + name, text);
+      if (done && done.err) throw new Error(`The request couldn’t be saved for Media Downloader (error ${done.err}).`);
+    },
+    read: async name => readFileAt(path + sep + name),
+  };
+}
+
+async function uxpHandoff(id) {
+  const lfs = uxp.storage.localFileSystem;
+  const home = require('os').homedir();
+  let folder = await lfs.getEntryWithUrl('file:' + home + '/Library/Application Support');
+  for (const part of HANDOFF.concat(id)) {
+    let next = null;
+    try { next = await folder.getEntry(part); } catch (e) { next = null; }
+    folder = next || await folder.createFolder(part);
+  }
+  const base = String(folder.nativePath).replace(/[\\/]$/, '');
+  return {
+    file: name => base + '/' + name,
+    write: async (name, text) => { const f = await folder.createFile(name, {overwrite: true}); await f.write(text); },
+    read: async name => readFileAt(base + '/' + name),
+  };
+}
+
+// A text file anywhere on the disk, or null if it isn't there (yet).
+async function readFileAt(path) {
+  try {
+    if (env.kind === 'cep') {
+      const got = window.cep.fs.readFile(path);
+      return got && !got.err ? got.data : null;
+    }
+    const entry = await uxp.storage.localFileSystem.getEntryWithUrl('file:' + path);
+    return entry ? await entry.read() : null;
+  } catch (e) { return null; }
+}
+
+// Which part of the timeline to transcribe, in frames: {from: 'selection'|'inout'|'all', start, end, count}.
+async function audioRange(info) {
+  const frame = ticks => Math.round(Number(ticks) / info.tpf);
+  if (info.cep) {
+    const d = await host('audioRange');
+    return {from: d.from, start: frame(d.start), end: frame(d.end), count: d.count || 0};
+  }
+  let lo = null, hi = null, count = 0;
+  try {
+    const selection = await info.sequence.getSelection();
+    for (const item of (selection ? await selection.getTrackItems() : []) || []) {
+      const a = ticksOf(await item.getStartTime()), b = ticksOf(await item.getEndTime());
+      if (lo === null || a < lo) lo = a;
+      if (hi === null || b > hi) hi = b;
+      count++;
+    }
+  } catch (e) { lo = null; }
+  if (lo !== null && hi > lo) return {from: 'selection', start: frame(lo), end: frame(hi), count};
+  try {
+    const a = frame(ticksOf(await info.sequence.getInPoint())), b = frame(ticksOf(await info.sequence.getOutPoint()));
+    if (b > a && (a > 0 || b < info.endFrame)) return {from: 'inout', start: a, end: b, count: 0};
+  } catch (e) { /* no In and Out to read */ }
+  return {from: 'all', start: 0, end: info.endFrame, count: 0};
+}
+
+async function exportAudio(info, path) {
+  if (info.cep) {
+    await host('exportAudio', {path, preset: cepPath('extension').replace(/\\/g, '/') + '/' + PRESET});
+    return;
+  }
+  const plugin = await uxp.storage.localFileSystem.getPluginFolder();
+  const preset = await plugin.getEntry(PRESET);
+  const manager = await ppro.EncoderManager.getManager();
+  const done = await manager.exportSequence(info.sequence, ppro.Constants.ExportType.IMMEDIATELY, path, preset.nativePath, true);
+  if (done === false) throw new Error('Premiere didn’t export the audio.');
+  let written = null;
+  try { written = await uxp.storage.localFileSystem.getEntryWithUrl('file:' + path); } catch (e) { written = null; }
+  if (!written) throw new Error('Premiere didn’t write the audio file.');
+}
+
+function rangeText(range, info) {
+  const span = `${C.timecode(range.start, info.tpf, info.zeroFrames)}–${C.timecode(range.end, info.tpf, info.zeroFrames)}`;
+  return range.from === 'selection' ? `${plural(range.count, 'selected clip', 'selected clips')}, ${span}`
+    : range.from === 'inout' ? `In to Out, ${span}` : `the whole timeline, ${span}`;
+}
+
+async function followHandoff(box, say) {
+  const started = Date.now();
+  let seen = false, nudged = false;
+  while (Date.now() - started < HANDOFF_WAIT) {
+    await pause(HANDOFF_POLL);
+    let status = null;
+    try { const raw = await box.read('status.json'); status = raw ? JSON.parse(raw) : null; } catch (e) { status = null; }
+    if (!status) {
+      if (!seen && !nudged && Date.now() - started > 15000) {
+        nudged = true;
+        say('Still waiting for Media Downloader. Open it; it picks the audio up by itself.');
+      }
+      continue;
+    }
+    seen = true;
+    if (status.state === 'done') return status;
+    if (status.state === 'error' || status.state === 'cancelled') throw new Error(status.message || 'Media Downloader stopped.');
+    const percent = typeof status.percent === 'number' && isFinite(status.percent) ? ` · ${Math.round(status.percent)}%` : '';
+    say(status.state === 'waiting' ? status.message || 'Waiting for Media Downloader to finish another job.'
+      : `Media Downloader: ${status.stage || 'transcribing'}${percent}`);
+  }
+  throw new Error('Media Downloader didn’t finish within 90 minutes. Check it, then try again.');
+}
+
+async function transcribeAudio() {
+  if (busy || transcribing) return;
+  transcribing = true;
+  setClass($('audioStatus'), 'error-text', false);
+  const say = text => show('audioStatus', text);
+  render();
+  try {
+    const info = await readSequence();
+    const range = await audioRange(info);
+    if (!(range.end > range.start)) throw new Error('That part of the timeline is empty. Select the clips to transcribe, or set In and Out.');
+    const id = 'pr-' + Date.now().toString(36);
+    const box = env.kind === 'cep' ? cepHandoff(id) : await uxpHandoff(id);
+    say(`Exporting the audio (${rangeText(range, info)})…`);
+    await exportAudio(info, box.file('timeline.wav'));
+    const seconds = f => +(f * info.tpf / C.TICKS_PER_SECOND).toFixed(4);
+    await box.write('request.json', JSON.stringify({version: 1, id, from: 'premiere', audio: 'timeline.wav',
+      start: seconds(range.start), end: seconds(range.end), title: info.name, words: C.wordsFor(currentLook()) || 4,
+      created: new Date().toISOString()}, null, 2) + '\n');
+    say('Sent to Media Downloader. Waiting for it to start (open Media Downloader if it isn’t open)…');
+    const status = await followHandoff(box, say);
+    const path = String(status.captions || '');
+    const text = path ? await readFileAt(path) : null;
+    if (text === null) throw new Error('Media Downloader finished, but its captions file couldn’t be read here.');
+    useFile(path.replace(/^.*[\\/]/, ''), text);
+    if (!picked) throw new Error($('fileError').textContent || 'The captions from Media Downloader couldn’t be read.');
+    picked.anchor = {guid: info.guid, frame: range.start, from: range.from};
+    syncPlacement();
+    $('placement').value = 'audio';
+    say(`Captions are ready from ${rangeText(range, info)}. Check the style, then click Add.`);
+  } catch (e) {
+    say(`Couldn’t make captions from the audio: ${C.errorInfo(e).message}`);
+    setClass($('audioStatus'), 'error-text', true);
+  } finally {
+    transcribing = false;
+    render();
+  }
+}
+
 // ---- Troubleshooting: the last report and test graphics -------------------------------------------
 
 function openTrouble(open) {
@@ -1356,6 +1545,7 @@ function start() {
   on('troubleToggle', 'click', () => openTrouble(true));
   on('captionsTab', 'click', () => openTrouble(false));
   on('sendLogs', 'click', sendLogs);
+  on('fromAudio', 'click', transcribeAudio);
   on('testInsert', 'click', askTest);
   on('testGo', 'click', testGraphics);
   on('testCancel', 'click', () => setHidden($('testConfirm'), true));

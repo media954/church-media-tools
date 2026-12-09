@@ -722,4 +722,17 @@
       runLyrics(active.job, active.kind === 'lyrics-setup');
     }
   };
+  /* Transcribe timeline audio in the Premiere panel starts a captions job here by itself while the app is open
+     (server.py, handoff_watcher). Follow it on the Captions tab like one started on this page; when it's done,
+     the panel loads the captions on its own. */
+  let followedPremiere = null;
+  setInterval(async () => {
+    if (lyricJob || document.hidden) return;
+    let active;
+    try { active = await vf.api('/active'); } catch { return; }
+    if (active?.job && active.kind === 'lyrics' && active.request?.mode === 'premiere' && active.job !== followedPremiere) {
+      followedPremiere = active.job;
+      vf.onActive(active);
+    }
+  }, 3000);
 })();

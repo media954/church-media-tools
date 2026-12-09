@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- The CEP panel: the same index.html and main.js as the UXP plugin, with host.jsx doing the Premiere side
      through ExtendScript (the only scripting that can fill in templates made in Premiere). -->
-<ExtensionManifest Version="9.0" ExtensionBundleId="com.mediatools.styledcaptions.cep" ExtensionBundleVersion="2.4.0"
+<ExtensionManifest Version="9.0" ExtensionBundleId="com.mediatools.styledcaptions.cep" ExtensionBundleVersion="2.5.0"
                    ExtensionBundleName="Import Styled Captions"
                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <ExtensionList>
-    <Extension Id="com.mediatools.styledcaptions.cep.panel" Version="2.4.0" />
+    <Extension Id="com.mediatools.styledcaptions.cep.panel" Version="2.5.0" />
   </ExtensionList>
   <ExecutionEnvironment>
     <HostList>

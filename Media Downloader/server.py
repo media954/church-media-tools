@@ -1134,7 +1134,7 @@ def worker(job,fn,req):
         if job.get('folder'):
             (Path(job['folder'])/'source.info.json').unlink(missing_ok=True)
 
-JOB_KINDS={'metadata':'inspect','download':'download','download_batch':'download-batch','engine_job':'engine','lyrics_job':'lyrics','captions_job':'lyrics','rebuild_job':'lyrics','lyrics_setup_job':'lyrics-setup','update_job':'update'}
+JOB_KINDS={'metadata':'inspect','download':'download','download_batch':'download-batch','engine_job':'engine','lyrics_job':'lyrics','captions_job':'lyrics','rebuild_job':'lyrics','premiere_job':'lyrics','lyrics_setup_job':'lyrics-setup','update_job':'update'}
 
 def active_job():
     """The running job, so a reloaded page can pick it up again instead of losing track of it."""
@@ -1241,6 +1241,114 @@ def captions_job(job,req):
         job.update(stage='Complete',percent=100)
     finally:
         shutil.rmtree(staging,ignore_errors=True)
+
+# ---- Captions for audio sent from the Premiere panel --------------------------------------------------
+# The panel (Transcribe timeline audio) exports the timeline's audio into HANDOFF/<id>/ with a request.json:
+# {"from": "premiere", "audio": "timeline.wav", "start": s, "end": s, "title": ..., "words": n}. While this app
+# is open, a watcher picks each request up, transcribes the part asked for like Transcribe on this Mac, and
+# keeps HANDOFF/<id>/status.json current for the panel: working (stage, percent), waiting (another job is
+# running), done (captions: the run's PREMIERE CAPTIONS JSON) or error/cancelled (message).
+HANDOFF=STORAGE/'Premiere Handoff'
+HANDOFF_JOBS={}          # handoff folder -> the job transcribing it
+HANDOFF_KEEP=7*24*3600   # finished handoff folders (the exported audio) are removed after a week
+HANDOFF_POLL=2
+
+def handoff_status(folder,**fields):
+    folder=Path(folder)
+    part=folder/'status.json.part'
+    part.write_text(json.dumps({'version':1,'updated':time.time(),**fields},ensure_ascii=False),encoding='utf-8')
+    os.replace(part,folder/'status.json')
+
+def read_status(folder):
+    try: data=json.loads((Path(folder)/'status.json').read_text(encoding='utf-8'))
+    except (OSError,ValueError): return None
+    return data if isinstance(data,dict) else None
+
+def handoff_request(folder):
+    """The request the Premiere panel left in folder, checked. Raises ValueError with a plain reason."""
+    folder=Path(folder)
+    try: req=json.loads((folder/'request.json').read_text(encoding='utf-8'))
+    except (OSError,ValueError): raise ValueError('The request from Premiere couldn’t be read. Try again from the panel.') from None
+    if not isinstance(req,dict) or req.get('from')!='premiere': raise ValueError('This isn’t a request from the Premiere panel.')
+    name=req.get('audio')
+    if not isinstance(name,str) or not name or Path(name).name!=name: raise ValueError('The request names no audio file.')
+    audio=folder/name
+    if not audio.is_file(): raise ValueError('The audio Premiere exported is missing. Try again from the panel.')
+    try: start,end=float(req.get('start',0)),float(req.get('end'))
+    except (TypeError,ValueError): raise ValueError('The request has no usable start and end.') from None
+    if not (math.isfinite(start) and math.isfinite(end) and 0<=start<end): raise ValueError('The request has no usable start and end.')
+    title=str(req.get('title') or '').strip()[:100] or 'Premiere timeline'
+    return {'folder':str(folder),'audio':str(audio),'source':str(audio),'start':start,'end':end,'title':title,
+            'mode':'premiere','words':req.get('words')}
+
+def premiere_job(job,req):
+    """Captions for audio sent from the Premiere panel: the part asked for is cut from the export, then
+    transcribed on this Mac like Transcribe on this Mac. The run is saved in the library under the timeline's
+    name, and its times start at the part's start, which the panel places them from."""
+    folder=Path(req['folder'])
+    # The cut is named after the timeline: its name names the run's library folder. It goes in its own folder,
+    # so a timeline called “timeline” can't overwrite the export.
+    (folder/'cut').mkdir(exist_ok=True)
+    part=folder/'cut'/(transcript_export.safe_name(req['title'],limit=100,fallback='Premiere timeline')+'.wav')
+    progress.phase(job,0,2,'Cutting the audio',expected=2)
+    run(job,[str(FFMPEG),'-hide_banner','-nostdin','-y','-ss',f'{req["start"]:.4f}','-t',f'{req["end"]-req["start"]:.4f}',
+             '-i',req['audio'],'-vn','-ac','1','-ar','16000','-c:a','pcm_s16le',str(part)])
+    if not part.is_file(): raise RuntimeError('The audio couldn’t be cut. Check Details.')
+    source=describe_source(str(part))
+    source['title']=req['title']
+    lyrics.prepare(job,{'source':str(part),'machine':platform.machine(),'lead':0},run,lyrics_paths(),
+                   run_folder_args(source,None)+['--words',str(words_for(req))])
+
+def handoff_tick():
+    """One look at the handoff folder: report on the Premiere jobs, then start the next request, if any."""
+    with LOCK: tracked=dict(HANDOFF_JOBS)
+    for folder,key in tracked.items():
+        job=JOBS.get(key)
+        if job and job['state']=='running':
+            handoff_status(folder,state='working',stage=job.get('stage') or 'Working',percent=job.get('percent'))
+            continue
+        with LOCK: HANDOFF_JOBS.pop(folder,None)
+        result=(job or {}).get('result') or {}
+        captions=(result.get('files') or {}).get('premiere')
+        if job and job['state']=='done' and captions:
+            handoff_status(folder,state='done',captions=captions,run_folder=result.get('folder'))
+        elif job and job['state']=='cancelled':
+            handoff_status(folder,state='cancelled',message='Cancelled in Media Downloader.')
+        else:
+            handoff_status(folder,state='error',message=(job or {}).get('message') or 'Media Downloader stopped without captions.')
+    if not HANDOFF.is_dir(): return
+    now=time.time()
+    for folder in sorted((p for p in HANDOFF.iterdir() if p.is_dir()),key=lambda p:p.name):
+        if str(folder) in tracked: continue
+        try: age=now-folder.stat().st_mtime
+        except OSError: continue
+        if age>HANDOFF_KEEP:
+            shutil.rmtree(folder,ignore_errors=True); continue
+        if not (folder/'request.json').is_file(): continue
+        status=read_status(folder)
+        if status and status.get('state')!='waiting': continue
+        try: req=handoff_request(folder)
+        except ValueError as e:
+            handoff_status(folder,state='error',message=str(e)); continue
+        ready=lyrics.status(lyrics_paths(),platform.machine())
+        if ready['state']!='ready':
+            handoff_status(folder,state='error',message=f'Media Downloader can’t transcribe yet. {ready["message"]} '
+                           'Open its Captions tab to finish the setup, then try again from the panel.')
+            continue
+        try: key=start_job(premiere_job,req)['job']
+        except ValueError:
+            handoff_status(folder,state='waiting',message='Media Downloader is busy with another job. This starts when it finishes.')
+            return
+        with LOCK: HANDOFF_JOBS[str(folder)]=key
+        handoff_status(folder,state='working',stage='Starting',percent=0)
+        return
+
+def handoff_watcher():
+    HANDOFF.mkdir(parents=True,exist_ok=True)
+    while True:
+        try: handoff_tick()
+        except Exception: pass   # one bad folder never stops the watcher
+        time.sleep(HANDOFF_POLL)
 
 def lyrics_setup_job(job,req):
     if platform.machine()!='arm64': raise ValueError('Captions need an Apple silicon Mac.')
@@ -1409,6 +1517,7 @@ if __name__=='__main__':
     try: clean_staging()
     except OSError: pass
     threading.Thread(target=weekly_engine_check,daemon=True).start()
+    threading.Thread(target=handoff_watcher,daemon=True).start()
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
     url=f'http://127.0.0.1:{server.server_port}/?token={TOKEN}'
     print(url,flush=True)

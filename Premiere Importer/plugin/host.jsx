@@ -336,3 +336,35 @@ MT.about = function () {
   try { return MT.ok({host: 'Premiere ' + String(app.version) + (app.build ? ' (build ' + app.build + ')' : '')}); }
   catch (e) { return MT.fail(e); }
 };
+
+// ---- Captions from the timeline's audio --------------------------------------------------------------
+
+// The part of the timeline to transcribe, in ticks: the selected clips' span, else In to Out, else all of it.
+MT.audioRange = function () {
+  try {
+    var s = MT.seq(), sel = null, lo = null, hi = null, i, a, b;
+    try { sel = s.getSelection(); } catch (e) { sel = null; }
+    for (i = 0; sel && i < sel.length; i++) {
+      a = Number(MT.ticks(sel[i].start)); b = Number(MT.ticks(sel[i].end));
+      if (lo === null || a < lo) lo = a;
+      if (hi === null || b > hi) hi = b;
+    }
+    if (lo !== null && hi > lo) return MT.ok({from: 'selection', start: String(lo), end: String(hi), count: sel.length});
+    var end = Number(MT.ticks(s.end)), inT = 0, outT = end;
+    try { inT = Number(MT.ticks(s.getInPointAsTime())); outT = Number(MT.ticks(s.getOutPointAsTime())); } catch (e) { inT = 0; outT = end; }
+    if (outT > inT && (inT > 0 || outT < end)) return MT.ok({from: 'inout', start: String(inT), end: String(outT)});
+    return MT.ok({from: 'all', start: '0', end: String(end)});
+  } catch (e) { return MT.fail(e); }
+};
+
+// The whole timeline's mixed audio as a WAV, with the preset that comes with the panel.
+MT.exportAudio = function (a) {
+  try {
+    var s = MT.seq(), out = new File(a.path);
+    if (out.exists) out.remove();
+    if (!new File(a.preset).exists) return MT.fail('The panel\u2019s audio preset is missing. Reinstall Import Styled Captions.', 'preset');
+    var said = s.exportAsMediaDirect(out.fsName, new File(a.preset).fsName, app.encoder.ENCODE_ENTIRE);
+    if (!new File(out.fsName).exists) return MT.fail('Premiere didn\u2019t export the audio' + (said ? ' (' + said + ').' : '.'), 'export');
+    return MT.ok({path: out.fsName, size: new File(out.fsName).length});
+  } catch (e) { return MT.fail(e); }
+};

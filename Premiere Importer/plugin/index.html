@@ -24,6 +24,14 @@
 
   <div id="captionsPage" class="page">
     <section class="card">
+      <h2>From the timeline’s audio</h2>
+      <button id="fromAudio" class="wide tall">Transcribe timeline audio</button>
+      <p class="hint">Exports the selected clips’ audio (or In to Out, or the whole timeline) to Media Downloader, which
+        transcribes it with Whisper and sends the captions back here, timed to where the audio is.</p>
+      <p id="audioStatus" class="hint is-hidden" role="status"></p>
+    </section>
+
+    <section class="card">
       <h2>Caption file</h2>
       <button id="choose" class="wide tall">Choose caption file…</button>
       <div id="fileRow" class="file-row is-hidden">

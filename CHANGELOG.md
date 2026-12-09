@@ -2,6 +2,26 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.23.0: Transcribe timeline audio: Premiere → Media Downloader → captions → Premiere
+
+**Import Styled Captions 2.5.0** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.0%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.0.ccx))
+
+- **Transcribe timeline audio**, a new button at the top of the panel's Captions tab:
+  1. The panel exports the timeline's audio as a WAV (with its own preset, `presets/wav-48k.epr`). The part to
+     transcribe is the selected clips' span, else In to Out, else the whole timeline.
+  2. It hands the audio to Media Downloader through `~/Library/Application Support/Victory Faith Media
+     Downloader/Premiere Handoff/`.
+  3. Media Downloader (it must be open) picks it up by itself, cuts that part, transcribes it with Whisper like
+     Transcribe on this Mac, and saves the run in the library under the timeline's name. Its Captions tab follows
+     the job.
+  4. The panel shows the progress, loads the captions when they're done, and sets Start at to **Where the audio
+     is**. Click Add to place them.
+- The UXP plugin now asks for full disk access (`localFileSystem: fullAccess`) to reach the handoff folder.
+- Media Downloader: a handoff watcher (`server.py`), and `test_premiere_handoff.py` (8 tests).
+- Checked here: panel tests 59 of 59 (including the round trip with a pretend Media Downloader), Media Downloader
+  tests. The real export, selection reading and transcription are unchecked on the Mac; see
+  `docs/claude-prompts/2026-12-09-mac-check-2.5.0.md`.
+
 ## 1.22.0: Premiere panel: exact Whisper timing, any Whisper JSON, new look, Send to GitHub
 
 **Import Styled Captions 2.4.0** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.4.0%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.4.0.ccx))
