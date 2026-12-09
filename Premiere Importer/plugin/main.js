@@ -456,7 +456,9 @@ async function copyDetails(button, report) {
    Nothing is sent without them clicking Commit there. The full text is also copied, in case the link has to
    be shortened. */
 const GITHUB_NEW = 'https://github.com/media954/church-media-tools/new/main/docs/claude-prompts';
-const LINK_LIMIT = 7000;   // characters of text that fit in the link
+/* The whole link's length. 2.5.x allowed about 21,000 characters; on the Mac a long report's link then didn't
+   open at all (2.6.0), so nothing reached GitHub. Links of 8,000 characters or so open everywhere. */
+const URL_LIMIT = 7500;
 
 function logsFile(now) {
   const parts = [`# Import Styled Captions ${C.PLUGIN_VERSION} logs`, '',
@@ -471,14 +473,38 @@ function logsFile(now) {
   return parts.join('\n');
 }
 
+// A long section cut to its last lines for the link: the timings, the steps, the update log.
+function compactLogs(text, keep) {
+  const out = [];
+  let block = null;
+  const flush = () => {
+    if (!block) return;
+    if (block.lines.length > keep) out.push(`  … ${block.lines.length - keep} earlier lines are on the clipboard`);
+    out.push(...block.lines.slice(-keep));
+    block = null;
+  };
+  for (const line of text.split('\n')) {
+    if (block && /^ {2}\S/.test(line)) { block.lines.push(line); continue; }
+    flush();
+    out.push(line);
+    if (/^(Steps|Timings \(.*\)):$/.test(line)) block = {lines: []};
+  }
+  flush();
+  return out.join('\n');
+}
+
 function logsLink(text, now) {
   const name = `${now.toISOString().slice(0, 19).replace(/[T:]/g, '-')}-premiere-panel-logs.md`;
+  const head = `${GITHUB_NEW}?filename=${encodeURIComponent(name)}&value=`;
+  const fits = body => head.length + encodeURIComponent(body).length <= URL_LIMIT;
   let body = text;
-  if (encodeURIComponent(body).length > LINK_LIMIT * 3) {
-    while (encodeURIComponent(body).length > LINK_LIMIT * 3) body = body.slice(0, Math.floor(body.length * 0.9));
-    body += '\n\n… (shortened to fit the link; paste the rest from the clipboard)\n';
+  for (const keep of [12, 6, 3]) if (!fits(body)) body = compactLogs(text, keep);
+  if (!fits(body)) {
+    const note = '\n\n… (shortened to fit the link; paste the rest from the clipboard)\n';
+    while (!fits(body + note)) body = body.slice(0, Math.floor(body.length * 0.9));
+    body += note;
   }
-  return {name, url: `${GITHUB_NEW}?filename=${encodeURIComponent(name)}&value=${encodeURIComponent(body)}`, shortened: body !== text};
+  return {name, url: head + encodeURIComponent(body), bare: `${GITHUB_NEW}?filename=${encodeURIComponent(name)}`, shortened: body !== text};
 }
 
 async function sendLogs() {
@@ -486,14 +512,20 @@ async function sendLogs() {
   const text = logsFile(now);
   const link = logsLink(text, now);
   const copied = await copyText(text);
-  let opened = false;
-  try {
-    if (env.kind === 'cep') { window.cep.util.openURLInDefaultBrowser(link.url); opened = true; }
-    else if (uxp && uxp.shell) opened = !(await uxp.shell.openExternal(link.url, 'Opens GitHub with the troubleshooting details, to commit.'));
-  } catch (e) { opened = false; }
-  show('sendNote', opened
-    ? `GitHub is open with “${link.name}” filled in. Click Commit changes there to save it.${link.shortened ? ' It was shortened to fit; the full text is on the clipboard.' : ''}`
-    : `GitHub couldn’t be opened from here.${copied ? ' The details are on the clipboard: paste them into a new file in docs/claude-prompts.' : ''}`);
+  const open = async url => {
+    try {
+      if (env.kind === 'cep') { window.cep.util.openURLInDefaultBrowser(url); return true; }
+      if (uxp && uxp.shell) return !(await uxp.shell.openExternal(url, 'Opens GitHub with the troubleshooting details, to commit.'));
+    } catch (e) { /* said below */ }
+    return false;
+  };
+  if (await open(link.url)) {
+    show('sendNote', `GitHub is open with “${link.name}” filled in. Click Commit changes there to save it.${link.shortened ? ' It was shortened to fit; the full text is on the clipboard: select all in the file there and paste to send everything.' : ''}`);
+  } else if (copied && await open(link.bare)) {
+    show('sendNote', `GitHub is open with an empty “${link.name}”. Paste (⌘V) into it: the details are on the clipboard. Then click Commit changes.`);
+  } else {
+    show('sendNote', `GitHub couldn’t be opened from here.${copied ? ' The details are on the clipboard: paste them into a new file in docs/claude-prompts.' : ''}`);
+  }
 }
 
 // ---- The import report -----------------------------------------------------------------------------

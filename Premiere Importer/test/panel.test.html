@@ -268,7 +268,7 @@ const MOCK = String.raw`
     host: {version: '27.0.0', name: 'Premiere Pro'},
     shell: {
       openPath: async p => { T.opened.push(['path', p]); return T.openFails ? 'No handler for .ccx' : ''; },
-      openExternal: async u => { T.opened.push(['url', u]); return ''; },
+      openExternal: async u => { T.opened.push(['url', u]); return T.urlLimit && u.length > T.urlLimit ? 'The URL is too long.' : ''; },
     },
     storage: {
       formats: {utf8: 'utf8', binary: 'binary'},
@@ -1751,6 +1751,34 @@ test('Send to GitHub opens a new docs/claude-prompts file with the report, names
   ok(/GitHub is open/.test(P.text('sendNote')), P.text('sendNote'));
   P.click('captionsTab');
   await until(() => P.hidden('trouble') && !P.hidden('captionsPage'), 'back to Captions');
+});
+
+test('A long report still opens GitHub: the link stays short, long sections keep their last lines, all of it is on the clipboard', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, urlLimit: 8000});
+  await P.select('preset', 'white');
+  await P.choose(file(SERMON));
+  await P.add();
+  for (let i = 0; i < 40; i++) P.w.noteUpdate('check (on opening), premiere, panel 9.9.9 with a long line to grow the log');
+  P.click('troubleToggle');
+  P.click('sendLogs');
+  await until(() => P.T.opened.length && P.T.clipboard, 'the browser and the clipboard');
+  const url = P.T.opened[0][1];
+  ok(url.length <= 7500, 'short enough: ' + url.length);
+  const value = decodeURIComponent(url.split('&value=')[1]);
+  ok(/## Last import/.test(value) && /Timings \(ms, last \d+ captions\):\n  … \d+ earlier lines are on the clipboard\n  c\d+ /.test(value), value.slice(0, 1500));
+  ok(P.T.clipboard.length > value.length && /## Update checks/.test(P.T.clipboard), 'everything on the clipboard');
+  ok(/GitHub is open/.test(P.text('sendNote')) && /full text is on the clipboard/.test(P.text('sendNote')), P.text('sendNote'));
+});
+
+test('If GitHub won’t open with the report in the link, it opens an empty file to paste into', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, urlLimit: 300});
+  await P.choose(file(SERMON));
+  await P.add();
+  P.click('troubleToggle');
+  P.click('sendLogs');
+  await until(() => P.T.opened.length === 2, 'the second try');
+  ok(!/&value=/.test(P.T.opened[1][1]), 'the bare page: ' + P.T.opened[1][1]);
+  ok(/Paste \(⌘V\) into it/.test(P.text('sendNote')), P.text('sendNote'));
 });
 
 test('Keyboard order follows the page: file, style, placement, Add, Troubleshooting', async () => {

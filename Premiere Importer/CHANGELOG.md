@@ -5,6 +5,21 @@ of the repository, under the Media Tools release they came with. A panel release
 number, so the Media Downloader app doesn't offer an update for it. Update the panel from its own **Update to …**
 button, or install the `.ccx` from `release/`.
 
+## 2.6.1: Send to GitHub works with long reports
+
+**Import Styled Captions 2.6.1** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.6.1%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.6.1.ccx))
+
+The editor reported that Send to GitHub didn't open GitHub at all: the link was too long. The reports for 2.5.10 to
+2.6.0 never arrived. Since 2.5.6 a report carries 40 lines of timings, and the link allowed about 21,000
+characters.
+
+- The link now stays under 7,500 characters. Long sections (Steps, Timings) keep their last lines, with a line
+  saying how many earlier ones are on the clipboard. Only if it's still too long is the end cut.
+- The full report is always copied too. The note says to select all in the GitHub file and paste, to send
+  everything.
+- If GitHub still won't open with the report in the link, the panel opens an empty file there to paste into.
+- Tests: panel 97/97 (a long White report, and a link GitHub won't take). Not yet run in Premiere.
+
 ## 2.6.0: Add your own caption styles
 
 **Import Styled Captions 2.6.0** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.6.0%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.6.0.ccx))
