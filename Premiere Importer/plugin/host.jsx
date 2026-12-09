@@ -281,19 +281,19 @@ MT.captionTrack = function (a) {
     if (MT.findItem(root, a.name)) return MT.ok({already: true, name: a.name});
     var base = app.project.path ? new File(app.project.path).parent : Folder.myDocuments;
     var folder = new Folder(base.fsName + '/Styled Captions');
-    if (!folder.exists && !folder.create()) return MT.fail('Couldn’t make the Styled Captions folder next to the project.', 'srt');
+    if (!folder.exists && !folder.create()) return MT.fail('Couldn\u2019t make the Styled Captions folder next to the project.', 'srt');
     var f = new File(folder.fsName + '/' + a.name);
     f.encoding = 'UTF-8';
     f.lineFeed = 'Unix';   // the SRT already has its CRLFs; written as they are
-    if (!f.open('w')) return MT.fail('Couldn’t write the captions file (' + f.fsName + ').', 'srt');
-    f.write('﻿' + a.srt);
+    if (!f.open('w')) return MT.fail('Couldn\u2019t write the captions file (' + f.fsName + ').', 'srt');
+    f.write('\uFEFF' + a.srt);
     f.close();
     app.project.importFiles([f.fsName], true, root, false);
     var item = MT.findItem(root, a.name);
-    if (!item) return MT.fail('Premiere didn’t import the captions file.', 'srt-import', {path: f.fsName});
+    if (!item) return MT.fail('Premiere didn\u2019t import the captions file.', 'srt-import', {path: f.fsName});
     var format = typeof Sequence !== 'undefined' && Sequence.CAPTION_FORMAT_SUBTITLE !== undefined ? Sequence.CAPTION_FORMAT_SUBTITLE : undefined;
     var made = format === undefined ? s.createCaptionTrack(item, 0) : s.createCaptionTrack(item, 0, format);
-    if (made === false) return MT.fail('Premiere didn’t make a captions track from the file.', 'caption-track', {path: f.fsName});
+    if (made === false) return MT.fail('Premiere didn\u2019t make a captions track from the file.', 'caption-track', {path: f.fsName});
     return MT.ok({already: false, name: a.name, path: f.fsName, format: format === undefined ? '' : String(format)});
   } catch (e) { return MT.fail(e); }
 };

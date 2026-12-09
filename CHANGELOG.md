@@ -2,6 +2,28 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.18.1: The Premiere captions track works in real Premiere
+
+**Import Styled Captions 2.1.1** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.1.1%20(CEP).zip))
+
+- **Fixed: Add as Captions track stopped with "Premiere didn't import the captions file".**
+  - Premiere reads the panel's script file as Latin-1, which mangled the SRT's byte-order mark into six wrong bytes.
+  - Premiere then refused the file with "header error".
+  - The script file is now plain ASCII.
+- **Fixed:** the panel's messages showed `didnâ€™t` instead of "didn't".
+- A new test keeps the script file plain ASCII.
+
+### What was checked, and where
+
+**Mock tests** (browser, not Premiere): `core.test.html` 42 of 42 and `panel.test.html` 52 of 52.
+
+**Real Premiere 26.2.2 on Windows**, with the fixed script:
+
+- the 12-caption test SRT made a **Subtitle** captions track, and the first caption showed in the Program monitor;
+- running it a second time added nothing and said so.
+
+This run called the panel's captions-track step directly. It did not click the panel's buttons, because Premiere's file dialog couldn't be used from here.
+
 ## 1.18.0: The Premiere panel can make a captions track, with no After Effects
 
 **Import Styled Captions 2.1.0** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.1.0%20(CEP).zip))

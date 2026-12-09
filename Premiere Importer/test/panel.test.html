@@ -1091,6 +1091,13 @@ test('Without Premiere’s modules: a visible error, and the buttons still answe
   await until(() => /only works inside Premiere/.test(P.text('startup')), 'the button’s answer');
 });
 
+/* Premiere's $.evalFile reads host.jsx as Latin-1, so any other character there is mangled: in 2.1.0 the
+   SRT's byte-order mark came out as six bytes Premiere refused ("header error"), and ’ came out as â€™. */
+test('host.jsx is plain ASCII, so Premiere reads it as written', async () => {
+  const bad = [...window.__hostJsx].filter(c => c.charCodeAt(0) > 127);
+  eq(bad.length, 0, 'non-ASCII characters in host.jsx (write them as \\u escapes): ' + bad.join(' '));
+});
+
 (async function run() {
   PAGE = await (await fetch('../plugin/index.html', {cache: 'no-store'})).text();
   if (!PAGE.includes('<script src="main.js">')) throw new Error('index.html no longer loads main.js as this test expects');
