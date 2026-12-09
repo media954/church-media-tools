@@ -3,11 +3,11 @@
 One panel in Premiere that turns a Media Tools captions file into timed, editable caption graphics on their own video
 track, in one of the editor's two styles. From [issue #3](https://github.com/media954/church-media-tools/issues/3).
 
-**What works today (2.5.4), shortest route first:**
+**What works today (2.5.5), shortest route first:**
 
 | Package | Add as | What you get | Checked on |
 | --- | --- | --- | --- |
-| CEP panel (`Import Styled Captions 2.5.4 (CEP).zip`, Window › Extensions) or UXP plugin (`.ccx`) | **Graphics, one per caption** (default) | a Premiere text graphic per caption on a new video track, in the style's font, size and box, timed to its words; retype any of them with the Type tool | Premiere 26.2.2 Windows, CEP panel: 3 captions placed, timed, named and shown, with a template made in 26 standing in for the styles. The styles themselves need Premiere 27: not yet run on the Mac |
+| CEP panel (`Import Styled Captions 2.5.5 (CEP).zip`, Window › Extensions) or UXP plugin (`.ccx`) | **Graphics, one per caption** (default) | a Premiere text graphic per caption on a new video track, in the style's font, size and box, timed to its words; retype any of them with the Type tool | Premiere 26.2.2 Windows, CEP panel: 3 captions placed, timed, named and shown, with a template made in 26 standing in for the styles. The styles themselves need Premiere 27: not yet run on the Mac |
 | CEP panel | Captions track | every caption, timed, on a Subtitle captions track; the SRT is in Desktop › Styled Captions | Premiere 26.2.2 Windows (2.1.2, 2.2.0) |
 | UXP plugin | SRT file to import | an SRT you save, then File › Import and drag onto the timeline at the start | Premiere 27 Mac (2.2.0): save and import |
 
@@ -54,7 +54,7 @@ same file can be added again at another setting without transcribing again. Each
 
 **Two ways to run it (from 2.0.0).** The same panel comes as:
 
-- **the CEP panel** (`Import Styled Captions 2.5.4 (CEP).zip`, **use this one**). It works in Premiere 2022 (22.0) or
+- **the CEP panel** (`Import Styled Captions 2.5.5 (CEP).zip`, **use this one**). It works in Premiere 2022 (22.0) or
   later, including 2026 and 2027 (the styles need 27). Add as: **Graphics** (the default) or **Captions track**, which
   writes an SRT, imports it and puts the captions on a Subtitle captions track (ExtendScript `createCaptionTrack`).
 - **the UXP plugin** (`.ccx`). Add as: **Graphics** (the default) or **SRT file to import**, which saves the SRT for
@@ -112,7 +112,7 @@ reach), so from 2.3.0 the menu is hidden and every caption keeps its style's col
 
 ### The CEP panel (recommended, from 2.0.0)
 
-1. Download [`Import Styled Captions 2.5.4 (CEP).zip`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.4%20(CEP).zip)
+1. Download [`Import Styled Captions 2.5.5 (CEP).zip`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.5%20(CEP).zip)
    and unzip it. Inside are an `Import Styled Captions` folder and two install scripts.
 2. Quit Premiere.
 3. On the Mac, double-click `install-mac.command` (if macOS says it can't check it: right-click it › **Open**). On
@@ -129,9 +129,9 @@ opens the new zip in your browser: unzip it, run its install script again, and r
 
 ### The UXP plugin
 
-1. Download [`Import Styled Captions 2.5.4.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.4.ccx)
+1. Download [`Import Styled Captions 2.5.5.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.5.ccx)
    (it's kept in the repository at `Premiere Importer/release/`). From a terminal on the Mac:
-   `curl -L -o "$HOME/Downloads/Import Styled Captions 2.5.4.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.4.ccx"`
+   `curl -L -o "$HOME/Downloads/Import Styled Captions 2.5.5.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.5.ccx"`
 2. Quit Premiere, then double-click the `.ccx` file. Creative Cloud installs it (it may say the plugin isn't from the
    Adobe marketplace; that's expected for a plugin made for this church).
 3. Open Premiere. The panel is under **Window › UXP Plugins › Import Styled Captions** (in some versions the menu is
@@ -228,7 +228,7 @@ At the bottom of the panel, closed until you open it:
    `ExtensionBundleVersion` (and the extension's `Version`) in `plugin/CSXS/manifest.xml`, and `PLUGIN_VERSION` in
    `captions-core.js`.
 3. Run `python3 "Premiere Importer/build.py"`. It makes, in `Premiere Importer/dist/`,
-   `Import Styled Captions 2.5.4.ccx` and `Import Styled Captions 2.5.4 (CEP).zip` (the folder plus
+   `Import Styled Captions 2.5.5.ccx` and `Import Styled Captions 2.5.5 (CEP).zip` (the folder plus
    `install-mac.command`, kept executable, and `install-windows.ps1`, from `Premiere Importer/install/`). It refuses
    if a template is missing or the two manifests disagree.
 4. Copy both into `Premiere Importer/release/`, replacing the old ones, so the download links and the panel's update
@@ -616,4 +616,12 @@ words.
   failure it reports each earlier caption that changed. Before an Add carries on, it gives back a name only to
   the one clip at exactly the recorded ticks that still has Premiere's original name. It never deletes
   anything on that basis.
+
+### 2.5.5: changes are made inside locked access
+
+- Premiere 27 makes an action (`createSetEndAction`, `createSetNameAction`, a removal) only inside
+  `project.lockedAccess`. 2.5.4 made them before the lock and failed on every first caption. They are made
+  inside the `executeTransaction` callback again. A `phase` variable records making, adding or running for
+  the report.
+- The test mock now enforces the lock (`T.unlocked` counts attempts outside it).
 

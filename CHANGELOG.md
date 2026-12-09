@@ -2,6 +2,26 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.23.6: Premiere panel: fix 2.5.4 stopping on every first caption (panel 2.5.5)
+
+**Import Styled Captions 2.5.5** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.5%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.5.ccx))
+
+From `docs/claude-prompts/2026-12-09-native-2.5.4-locked-access-regression.md`. Seen in Premiere 27.0.0 build 88:
+2.5.4 stopped White at 0 of 72 and Gold at 0 of 21. Each first graphic was placed and recognized, then the
+length step failed with "Requires locked access (while making the length change)". The half-made graphic was
+taken out both times.
+
+- **Cause:** to report which step failed, 2.5.4 made the length and name changes before entering Premiere's
+  locked access. Premiere 27 makes them only inside it. They are made inside the transaction, inside the lock,
+  again, as in 2.5.3. The report still says whether making, adding or running the change failed, without
+  waiting on anything inside the lock.
+- **Why the tests missed it:** the pretend Premiere didn't enforce the lock. Now it refuses to make any change,
+  insert or removal outside locked access, as Premiere does. Run against 2.5.4's code it fails 28 tests with the
+  Mac's exact error.
+- New tests: a whole import and a removal make nothing outside the lock; a change that fails as it's made is
+  reported as such. Panel 77/77, core 49/49. Not yet run in Premiere. The 2.5.4 name ledger and repair are
+  unchanged and still untried on the Mac.
+
 ## 1.23.5: Premiere panel: captions whose names Premiere undoes are caught and given back (panel 2.5.4)
 
 **Import Styled Captions 2.5.4** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.4%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.4.ccx))

@@ -70,6 +70,10 @@ const MOCK = String.raw`
   const later = v => new Promise(r => setTimeout(() => r(v), 1));
   const TPF = ${TPF};
   const time = ticks => ({ticks: String(ticks), ticksNumber: ticks});
+  /* Premiere 27 makes actions and inserts only inside project.lockedAccess ("Requires locked access", the Mac's
+     2.5.4 failure). T.unlocked counts every try outside it; makeThrowsAt: that length change fails as it's made. */
+  T.locked = 0; T.unlocked = 0; T.made = 0;
+  const needLock = () => { if (!T.locked) { T.unlocked++; throw new Error('Requires locked access'); } };
   function makeItem(track, startTicks, clipName) {
     let name = clipName || '', endTicks = startTicks + TPF * 30;
     const own = name;   // the name it was made with, which undoAt puts back
@@ -97,8 +101,8 @@ const MOCK = String.raw`
       getStartTime: async () => time(startTicks),
       getEndTime: async () => time(endTicks),
       getComponentChain: async () => ({getComponentCount: () => 1, getComponentAtIndex: () => component}),
-      createSetEndAction: t => ({run() { endTicks = Number(t.ticks); }}),
-      createSetNameAction: n => ({run() { name = n; }}),
+      createSetEndAction: t => { needLock(); if (T.makeThrowsAt && ++T.made === T.makeThrowsAt) throw new Error('Invalid parameter'); return {run() { endTicks = Number(t.ticks); }}; },
+      createSetNameAction: n => { needLock(); return {run() { name = n; }}; },
       _undoName() { name = own; }, _rename(n) { name = n; },
     };
   }
@@ -128,6 +132,7 @@ const MOCK = String.raw`
     };
     seq._editor = {
       insertMogrtFromPath(path, at, trackIndex) {
+        needLock();
         T.inserts++;
         T.templates = (T.templates || []).concat(path);
         let index = trackIndex;
@@ -154,7 +159,7 @@ const MOCK = String.raw`
         const out = T.returnNothing ? [] : [handed];
         return T.slowInsert ? new Promise(r => setTimeout(() => r(out), T.slowInsert)) : out;
       },
-      createRemoveItemsAction: sel => ({run: async () => {
+      createRemoveItemsAction: sel => (needLock(), {run: async () => {
         if (T.noRemove) return;
         for (const x of await sel.getTrackItems()) { const list = video[x.track]; list.splice(list.indexOf(x), 1); T.removed++; }
       }}),
@@ -169,7 +174,7 @@ const MOCK = String.raw`
       T._seq = s;
       return later(s);
     },
-    lockedAccess: fn => fn(),
+    lockedAccess: fn => { T.locked++; try { return fn(); } finally { T.locked--; } },
     executeTransaction(fn, name) {
       T.transactions++;
       if (name === 'Caption length') {
@@ -1345,6 +1350,24 @@ test('A clip the panel didn’t make, where a caption still goes, is never remov
   ok(/^Stopped at track: V2 has a clip at [\d:;]+ that isn’t one of these captions/.test(said), said);
   eq(P.T.removed, removed, 'nothing removed');
   eq(track.length, 3, 'its clip is still there');
+});
+
+test('Every change is made inside locked access (the 2.5.4 Mac failure): a whole import and a removal', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, insertName: 'Graphic'});
+  await P.choose(file(SERMON));
+  ok(/^Added \d+ captions on V2\.$/.test(await P.add()), 'added');
+  const Q = await panel({sequence: {name: 'Short 4x5'}, failTransactionAt: 2});
+  await Q.choose(file(SERMON));
+  await Q.add();
+  eq([P.T.unlocked, Q.T.unlocked, Q.T.removed], [0, 0, 1], 'nothing outside the lock; the half-made graphic removed');
+});
+
+test('A length change that fails as it is made says so', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, makeThrowsAt: 1});
+  await P.choose(file(SERMON));
+  ok(/^Added \d+ captions on V2\.$/.test(await P.add()), 'tried again and added');
+  P.click('troubleToggle');
+  ok(/ok length \(caption 1 on try 2: Invalid parameter \(while making the length change\)\)/.test(P.text('lastReport')), P.text('lastReport'));
 });
 
 test('White: Premiere’s error on caption 9 undoes caption 5’s name; it is reported, put back, and Add finishes with every caption once', async () => {

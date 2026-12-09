@@ -1152,19 +1152,28 @@ async function insertCaption(run, index, frames, name) {
         clip = again.clip;
         if (isDone(clip)) { noteStep(attempt, what, true, `caption ${index + 1}: it had gone through on try ${tryNo - 1} after all`); return; }
       }
-      // Making the change and Premiere running it fail for different reasons, so the report says which.
-      let change;
-      try { change = makeAction(clip.item); }
-      catch (e) { last = new Error(`${C.errorInfo(e).message} (while making the ${what} change)`); continue; }
+      /* The change is made and added inside the transaction, inside locked access: Premiere refuses to make one
+         anywhere else ("Requires locked access": 2.5.4 made it outside and stopped on every first caption).
+         `phase` says how far it got, for the report, without awaiting anything inside the lock. */
+      let phase = 'running';
       try {
         let done = false;
         info.project.lockedAccess(() => {
-          done = info.project.executeTransaction(action => { action.addAction(change); }, label);
+          done = info.project.executeTransaction(action => {
+            phase = 'making';
+            const change = makeAction(clip.item);
+            phase = 'adding';
+            action.addAction(change);
+            phase = 'running';
+          }, label);
         });
         if (!(await Promise.resolve(done))) throw new Error(`Premiere didn’t accept the caption’s ${what}.`);
         if (tryNo > 1) noteStep(attempt, what, true, `caption ${index + 1} on try ${tryNo}: ${C.errorInfo(last).message}`);
         return;
-      } catch (e) { last = e.message && /^Premiere didn’t accept/.test(e.message) ? e : new Error(`${C.errorInfo(e).message} (while Premiere ran the ${what} change)`); }
+      } catch (e) {
+        const doing = phase === 'making' ? `making the ${what} change` : phase === 'adding' ? `adding the ${what} change` : `Premiere ran the ${what} change`;
+        last = e.message && /^Premiere didn’t accept/.test(e.message) ? e : new Error(`${C.errorInfo(e).message} (while ${doing})`);
+      }
     }
     throw last;
   };
