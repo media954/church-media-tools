@@ -147,6 +147,8 @@ const MOCK = String.raw`
         const ownName = typeof T.insertName === 'string' ? T.insertName : String(path).split(/[\\/]/).pop().replace(/\.mogrt$/, '');
         const item = makeItem(index, Number(at.ticks) + (T.insertShift || 0) * TPF, ownName);
         T.insertNo = (T.insertNo || 0) + 1;
+        // undoNameAtInsert {at, of}: as that insert goes in, caption "of" quietly has Premiere's own name again
+        if (T.undoNameAtInsert && T.insertNo === T.undoNameAtInsert.at) video[index][T.undoNameAtInsert.of - 1]._undoName();
         const vanish = T.vanish === true || T.vanish === T.insertNo;
         if (!vanish && T.lateShow) setTimeout(() => video[index].push(item), T.lateShow);
         else if (!vanish) video[index].push(item);
@@ -466,10 +468,10 @@ async function panel(config = {}) {
     },
     refresh: async () => { w.dispatchEvent(new w.Event('focus')); await wait(40); },
     // Click Add and wait for the outcome next to it.
-    add: async () => {
+    add: async (ms = 10000) => {
       P.click('import');
       await tick(); await tick();
-      await until(() => P.feedbackKind() !== '', 'the result next to Add', 10000);
+      await until(() => P.feedbackKind() !== '', 'the result next to Add', ms);
       return P.text('feedbackText');
     },
   };
@@ -1424,25 +1426,74 @@ test('A graphic Premiere shows late is waited for, on every caption', async () =
   eq(P.T._seq._video[1].length, 1, 'one graphic');
 });
 
-test('Premiere hands back a graphic but none shows up: said exactly, nothing removed, no negative counts', async () => {
+test('Premiere hands back a graphic but none ever shows up: waited for, inserted once more, then said exactly; nothing removed', async () => {
   const P = await panel({sequence: {name: 'Short 4x5'}, vanish: true});
   await P.choose(ONE_CUE);
-  const said = await P.add();
-  ok(/^Stopped at track on caption 1 of 1: Premiere handed back 1 item, but no new graphic showed up at frame \d+ on V2 within 3 s \(V2 has 0 clips, it had 0\)\./.test(said), said);
-  eq(P.T.removed, 0, 'nothing removed');
+  const said = await P.add(30000);
+  ok(/^Stopped at track on caption 1 of 1: Premiere handed back 1 item, but no new graphic showed up at frame \d+ on V2 within 10 s, nor after inserting it again \(V2 has 0 clips, it had 0\)\./.test(said), said);
+  eq([P.T.removed, P.T.inserts], [0, 2], 'nothing removed; inserted twice');
   P.click('troubleToggle');
   const r = P.text('lastReport');
   ok(/Cleanup: no graphic of this caption is on V2, so nothing was removed/.test(r) && !/[ (]-1\b/.test(r), r);
   ok(/Other tracks: unchanged/.test(r), r);
 });
 
-test('The same on a later caption: earlier captions stay, the report says which caption', async () => {
+test('A graphic that never shows on a later caption (the Mac’s White cues 29, 40, 46) is inserted once more, and the run finishes', async () => {
   const P = await panel({sequence: {name: 'Short 4x5'}, vanish: 3});
   await P.choose(file(SERMON));
+  const said = await P.add(30000);
+  ok(/^Added \d+ captions on V2\.$/.test(said), said);
+  const tpf = Number(await P.T._seq.getTimebase());
+  const plan = P.w.MTCaptions.toFrames(P.w.MTCaptions.buildCaptions(P.w.MTCaptions.readFile(SERMON, FIX[SERMON]), {maxWords: 4}), tpf, 0);
+  eq([P.T._seq._video[1].length, P.T.inserts, P.T.removed], [plan.length, plan.length + 1, 0], 'each caption once; one extra insert');
+  P.click('troubleToggle');
+  const r = P.text('lastReport');
+  ok(/ok insert \(caption 3: nothing showed in 10 s, so it was inserted again; that one showed\)/.test(r), r);
+  ok(/Timings \(ms, last \d+ captions\):\n  c1 insert \d+, seen \d+, text \d+, length \d+, name \d+ = \d+ ok/.test(r), r);
+  ok(/ok final \(all \d+ named and in place\)/.test(r), r);
+});
+
+test('A name Premiere undoes after it was checked (the Mac’s Gold cue 13) is caught at the end and given back', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, insertName: 'Graphic', undoNameAtInsert: {at: 6, of: 4}});
+  await P.choose(file(SERMON));
   const said = await P.add();
-  ok(/^Stopped at track on caption 3 of \d+: Premiere handed back 1 item, but no new graphic showed up/.test(said), said);
-  eq([P.T._seq._video[1].length, P.T.removed], [2, 0], 'two captions kept, nothing removed');
-  ok(/^Add the remaining \d+ captions$/.test(P.text('import')), P.text('import'));
+  ok(/^Added \d+ captions on V2\. Premiere had undone 1 caption’s name; it was given back\.$/.test(said), said);
+  const names = [];
+  for (const item of P.T._seq._video[1]) names.push(await item.getName());
+  ok(names.every(n => /\[mt[0-9a-f]{8}\]/.test(n)), names.join(' | '));
+  P.click('troubleToggle');
+  ok(/ok final \(gave caption 4 its name back; all \d+ named and in place\)/.test(P.text('lastReport')), P.text('lastReport'));
+});
+
+test('A report is saved before each caption, so it survives Premiere quitting', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, slowInsert: 300});
+  await P.choose(file(SERMON));
+  P.click('import');
+  await until(() => /Adding caption 3 of/.test(P.text('feedbackText')), 'caption 3', 6000);
+  const saved = localStorage.getItem('mediaTools.styledCaptions.lastImport');
+  ok(/Result: Unfinished\. It was adding caption 3 of \d+ when this was saved; if Premiere quit, that's where\. Added and verified before it: 2\./.test(saved), saved);
+  await until(() => P.feedbackKind() !== '', 'the end', 10000);
+  ok(/Result: Done/.test(localStorage.getItem('mediaTools.styledCaptions.lastImport')), 'done at the end');
+});
+
+test('The resume count is checked against the timeline once the file is chosen', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, failTransactionAt: 3});
+  await P.choose(file(SERMON));
+  await P.add();
+  const stored = JSON.parse(localStorage.getItem('mediaTools.styledCaptions.resume'));
+  localStorage.setItem('mediaTools.styledCaptions.resume', JSON.stringify(Object.assign(stored, {done: 0})));   // out of date
+  const Q = await panel({sequence: {name: 'Short 4x5'}, keepSettings: true});
+  // The same timeline as it was left: its first 2 captions on V2, with their names.
+  const tpf = Number(await Q.T._seq.getTimebase());
+  const plan = Q.w.MTCaptions.toFrames(Q.w.MTCaptions.buildCaptions(Q.w.MTCaptions.readFile(SERMON, FIX[SERMON]), {maxWords: 4}), tpf, 0);
+  for (const i of [0, 1]) {
+    const item = Q.T.makeItemAt(1, plan[i].start * tpf);
+    item._rename(Q.w.MTCaptions.itemName(stored.id, i));
+    Q.T._seq._video[1].push(item);
+  }
+  await Q.choose(file(SERMON));
+  const total = stored.total;
+  await until(() => Q.text('import') === `Add the remaining ${total - 2} captions`, 'the counted label', 4000);
 });
 
 test('A name that went through though Premiere said no is checked, not set twice, and the length isn’t redone', async () => {

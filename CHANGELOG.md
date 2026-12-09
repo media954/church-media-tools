@@ -2,6 +2,40 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.23.7: Premiere panel: lighter on Premiere, graphics that never show inserted again, a final name check (panel 2.5.6)
+
+**Import Styled Captions 2.5.6** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.6%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.6.ccx))
+
+From `docs/claude-prompts/2026-12-09-native-2.5.5-lock-fixed-white-crash-recovery.md`. Seen in Premiere 27.0.0
+build 88:
+
+- The lock fix held. **Gold placed 21/21** with exact ticks, but one saved name (cue 13) was gone, though it
+  had read back fine. **White reached 72/72** with exact ticks only through Resume on a recovery project.
+- Single White runs stopped at cues 29, 40 and 46: Premiere handed a graphic back that never reached V3.
+  Premiere crashed twice in its scripting engine (V8: `napi_delete_reference`,
+  `Promise::Resolver::Resolve`).
+- Reopening a recovered project offered "the remaining 27" though 65 were there. Add itself counted right.
+
+What changed:
+
+- **Far fewer calls into Premiere per caption.** Finding a new graphic used to read start, end and name of
+  every clip on the track, every 250 ms: about 3 × 72 calls per look by the end of a White run. Now it reads
+  only the track's clip count until that changes, then one start per clip, then the one match in full. No
+  Premiere handles are kept between looks. This may be what the scripting engine choked on, but it isn't
+  proven.
+- **A graphic that never shows is given 10 s, then inserted once more.** That only happens if the track is
+  exactly as it was. If both turn up, nothing is touched. The report notes it.
+- **A final check:** after the last caption, every caption of the import is checked against its record. A name
+  Premiere undid is given back (same rule as 2.5.4), and anything else is named in the message and report.
+- **Saved as it goes:** the report is saved before each caption, so after a crash it says which caption was
+  being added. It now has step-by-step timings (insert, seen, text, length, name) for the last 40 captions, to
+  decide whether pacing would help.
+- **The resume count is checked against the timeline** as soon as a file and timeline are chosen.
+- No pacing added yet: the timings from the next Mac run should show whether Premiere slows down before it
+  stalls.
+- Tests: panel 80/80 (a graphic that never shows, then does on the next insert; one that never does; a name
+  undone after its check; the report saved mid-run; the resume count). Core 49/49. Not yet run in Premiere.
+
 ## 1.23.6: Premiere panel: fix 2.5.4 stopping on every first caption (panel 2.5.5)
 
 **Import Styled Captions 2.5.5** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.5%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.5.ccx))

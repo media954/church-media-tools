@@ -99,6 +99,7 @@ let busy = '';              // '' | 'adding' | 'testing': one thing at a time
 let stopRequested = false;
 let chosenWords = C.DEFAULTS.maxWords;   // the editor's own setting, kept while a style locks the count
 let resume = null;          // {id, done, total}: a stopped or failed import that can safely carry on
+let resumeChecked = '';    // the import and timeline the resume count was last checked against
 let rebuild = null;         // an import id whose captions track may be made again from its SRT (CEP)
 let lastReport = '';
 
@@ -343,6 +344,7 @@ function render() {
   if (asSrt) label = count ? `Save ${plural(count, 'caption', 'captions')} as an SRT` : 'Save as an SRT';
   else if (plan && resume && resume.id === importIdFor(seq, look, words, plan.offset) && resume.done < resume.total) {
     label = `Add the remaining ${plural(resume.total - resume.done, 'caption', 'captions')}`;
+    if (resumeChecked !== resume.id + '|' + keyOf(seq) && !busy) checkResume(resume.id);
     $('import').title = `${resume.done} of ${resume.total} placed`;
   }
   $('import').textContent = label;
@@ -494,6 +496,21 @@ function leftovers() {
   return Array.isArray(list) ? list : [];
 }
 
+/* A stored resume count can be out of date (the Mac: a recovered project had 65 captions while the button
+   offered the 27 left from before Premiere quit). Once a file and timeline are chosen, it's counted again from
+   the captions actually on the timeline. Add itself always counts from the timeline anyway. */
+async function checkResume(id) {
+  resumeChecked = id + '|' + keyOf(seq);
+  if (!seq || seq.demo) return;
+  try {
+    const {names} = await earlierImport(seq, id);
+    if (resume && resume.id === id && names.length !== resume.done && !busy) {
+      setResume(Object.assign({}, resume, {done: names.length}));
+      render();
+    }
+  } catch (e) { /* Add counts again before it adds anything */ }
+}
+
 function storedReport() {
   try { return localStorage.getItem(REPORT_KEY) || ''; } catch (e) { return ''; }
 }
@@ -576,6 +593,9 @@ function reportText(attempt) {
       lines.push(`Template controls (${e.params.length}):`);
       for (const p of e.params.slice(0, 40)) lines.push('  ' + p);
     }
+  } else if (attempt.running) {
+    lines.push(`Result: Unfinished. It was adding caption ${attempt.running} of ${attempt.total} when this was saved; `
+      + `if Premiere quit, that's where. Added and verified before it: ${attempt.committed}.`);
   } else if (attempt.stopped) {
     lines.push(`Result: Stopped. Added and verified: ${attempt.committed} of ${attempt.total}.`);
   } else {
@@ -592,6 +612,10 @@ function reportText(attempt) {
   if (attempt.track) lines.push(`Target: V${attempt.track.index + 1} (${attempt.track.isNew ? 'new track' : attempt.track.earlier ? 'earlier import' : 'empty track'})`);
   lines.push('Steps:');
   for (const s of attempt.steps) lines.push('  ' + s);
+  if (attempt.timings && attempt.timings.length) {
+    lines.push(`Timings (ms, last ${attempt.timings.length} captions):`);
+    for (const t of attempt.timings) lines.push('  ' + t);
+  }
   return lines.join('\n');
 }
 
@@ -852,12 +876,34 @@ async function clipsOn(info, trackIndex) {
   return out;
 }
 
-/* The clips in `after` that weren't in `before`, matched by start, end and name (Premiere's handles aren't the
-   same object twice, so they can't be compared). A clip an insert changed counts as new too. */
+/* Where each clip on a track starts, reading one thing per clip (a caption's lookup used to read three per clip,
+   several times over: thousands of calls into Premiere for a 72-caption run, whose scripting engine crashed twice
+   on the Mac). The handles are only for the caller to use at once, never to keep. */
+async function startsOn(info, trackIndex, items) {
+  if (!items) {
+    if (trackIndex >= await info.sequence.getVideoTrackCount()) return null;
+    items = await trackItems(await info.sequence.getVideoTrack(trackIndex));
+  }
+  const out = [];
+  for (const item of items) {
+    const startTicks = ticksOf(await item.getStartTime());
+    out.push({item, start: Math.round(startTicks / info.tpf), startTicks});
+  }
+  return out;
+}
+
+async function clipOf(info, item) {
+  const startTicks = ticksOf(await item.getStartTime()), endTicks = ticksOf(await item.getEndTime());
+  return {item, start: Math.round(startTicks / info.tpf), end: Math.round(endTicks / info.tpf), startTicks, endTicks,
+          name: String(await item.getName() || '')};
+}
+
+/* The clips in `after` that weren't in `before`, matched by where they start (Premiere's handles aren't the same
+   object twice, so they can't be compared). */
 function newClips(before, after) {
-  const left = before.map(c => `${c.start}|${c.end}|${c.name}`);
+  const left = before.map(c => String(c.start));
   return after.filter(c => {
-    const at = left.indexOf(`${c.start}|${c.end}|${c.name}`);
+    const at = left.indexOf(String(c.start));
     if (at === -1) return true;
     left.splice(at, 1);
     return false;
@@ -889,19 +935,29 @@ function clipFacts(c, info, frames, name, templatePath) {
 async function findPlaced(info, trackIndex, frames, name, before, ms) {
   const fits = c => c.start === frames.start;
   const started = Date.now();
+  if (before.some(fits)) return {item: null, why: 'taken', clips: (await startsOn(info, trackIndex)) || [], fresh: []};
   for (;;) {
-    const clips = (await clipsOn(info, trackIndex)) || [];
-    const result = extra => Object.assign({clips, fresh: newClips(before, clips)}, extra);
-    if (before.some(fits)) return result({item: null, why: 'taken'});
-    const fit = clips.filter(fits);
-    if (fit.length === 1) return result({item: fit[0].item, clip: fit[0]});
-    if (fit.length > 1) return result({item: null, why: 'ambiguous'});
-    if (Date.now() - started >= ms) return result({item: null, why: 'none'});
+    const late = Date.now() - started >= ms;
+    let items = [];
+    if (trackIndex < await info.sequence.getVideoTrackCount()) items = await trackItems(await info.sequence.getVideoTrack(trackIndex));
+    // While the track has as many clips as before, nothing new is there yet: only its count is read.
+    if (items.length !== before.length || late) {
+      const clips = await startsOn(info, trackIndex, items);
+      const fit = clips.filter(fits);
+      if (fit.length === 1) return {item: fit[0].item, clip: await clipOf(info, fit[0].item), clips};
+      if (fit.length > 1) return {item: null, why: 'ambiguous', clips, fresh: []};
+      if (late) {
+        const fresh = [];
+        for (const c of newClips(before, clips)) fresh.push(await clipOf(info, c.item));
+        return {item: null, why: 'none', clips, fresh};
+      }
+    }
     await pause(250);
   }
 }
 
 const SHOW_WAIT = 3000;    // how long Premiere gets to show a new graphic on the track
+const LATE_WAIT = 7000;    // and then, before it's inserted once more (the Mac: a graphic handed back that never showed)
 const FIND_WAIT = 1500;    // and to show it again after a change
 
 async function freshSelection(info) {
@@ -1090,21 +1146,43 @@ async function insertCaption(run, index, frames, name) {
   const ctx = {index, frames: [frames.start, frames.end], first: run.count === run.startCount};
   const where = `V${track.index + 1}`;
   const template = await step(attempt, 'template', () => captionFile(run, frames.text, index), ctx);
-  const before = await clipsOn(info, track.index);
-  if (!before) throw staged(needsTrack(), 'track', ctx);
-  const items = await step(attempt, 'insert', async () => {
+  const seen = await startsOn(info, track.index);
+  if (!seen) throw staged(needsTrack(), 'track', ctx);
+  const before = seen.map(c => ({start: c.start, startTicks: c.startTicks}));   // no handles kept
+  const timing = {started: Date.now()};
+  let mark = Date.now();
+  const lap = key => { timing[key] = Date.now() - mark; mark = Date.now(); };
+  const insertOnce = () => step(attempt, 'insert', async () => {
     let result;
     info.project.lockedAccess(() => {
       result = info.editor.insertMogrtFromPath(template, ppro.TickTime.createWithTicks(C.ticks(frames.start, info.tpf)), track.index, 0);
     });
     return insertedItems(result);
   }, ctx);
+  let items = await insertOnce();
+  lap('insert');
   const kinds = items.map(i => !i ? 'nothing' : typeof i.getComponentChain === 'function' ? 'video clip' : (i.constructor && i.constructor.name) || typeof i);
 
   /* Every caption: the graphic must show up on its track, on its frame, as the only new clip there. The first one
      also proves nothing else on the timeline moved. Premiere's handle is only used to say what it handed back;
      the graphic itself is always the one found on the timeline. */
-  const placed = await findPlaced(info, track.index, frames, name, before, SHOW_WAIT);
+  let placed = await findPlaced(info, track.index, frames, name, before, SHOW_WAIT);
+  const nothing = p => !p.item && p.why === 'none' && !p.fresh.length && p.clips.length === before.length;
+  if (nothing(placed)) {
+    /* On the Mac (2.5.5, White) Premiere sometimes handed a graphic back that never reached the track. It's given
+       longer, then, with the track exactly as it was, inserted once more. Should the first one turn up after all,
+       two would start on this frame and nothing would be touched. */
+    placed = await findPlaced(info, track.index, frames, name, before, LATE_WAIT);
+    if (nothing(placed)) {
+      await pause(1000);
+      items = await insertOnce();
+      placed = await findPlaced(info, track.index, frames, name, before, SHOW_WAIT);
+      placed.again = true;
+      noteStep(attempt, 'insert', !!placed.item, `caption ${index + 1}: nothing showed in ${(SHOW_WAIT + LATE_WAIT) / 1000} s, `
+        + `so it was inserted again; ${placed.item ? 'that one showed' : 'that one didn’t show either'}`);
+    }
+  }
+  lap('seen');
   const gained = placed.clips.length - before.length;
   let others = '';
   if (run.before !== undefined && (ctx.first || !placed.item)) others = await snapshot(info, track.index) === run.before ? 'unchanged' : 'changed';
@@ -1120,7 +1198,7 @@ async function insertCaption(run, index, frames, name) {
         + `(${where} has ${plural(placed.clips.length, 'clip', 'clips')}, it had ${before.length}; `
         + `new: ${fresh.slice(0, 3).map(c => clipFacts(c, info, frames, name, template)).join('; ')}).`
       : !placed.item ? `Premiere handed back ${plural(items.length, 'item', 'items')}, but no new graphic showed up at ${at} `
-        + `within ${SHOW_WAIT / 1000} s (${where} has ${plural(placed.clips.length, 'clip', 'clips')}, it had ${before.length}).`
+        + `within ${placed.again ? `${(SHOW_WAIT + LATE_WAIT) / 1000} s, nor after inserting it again` : `${SHOW_WAIT / 1000} s`} (${where} has ${plural(placed.clips.length, 'clip', 'clips')}, it had ${before.length}).`
       : gained !== 1 ? `${where} gained ${gained} clips for one caption, not 1.`
       : 'Adding a caption moved other clips.', 'track'), 'track', ctx);
     err.message += ` Other tracks: ${others || 'not checked'}. Video tracks now: ${now}. Handed back: ${kinds.join(', ') || 'nothing'}.`;
@@ -1183,8 +1261,10 @@ async function insertCaption(run, index, frames, name) {
     const found = ctx.first || run.testing ? await step(attempt, 'text', () => templateParams(clip.item), ctx)
       : {text: null, list: [], params: [], components: [], glow: false};
     found.text = {param: {displayName: 'Source Text'}, kind: 'baked', value: frames.text};
+    lap('text');
     await step(attempt, 'length', () => apply('length', 'Caption length', c => c.end === frames.end,
       item => item.createSetEndAction(ppro.TickTime.createWithTicks(C.ticks(frames.end, info.tpf)))), ctx);
+    lap('length');
     await step(attempt, 'name', () => apply('name', 'Caption name', c => c.name === name, item => item.createSetNameAction(name)), ctx);
     await step(attempt, 'readback', async () => {
       const again = await findPlaced(info, track.index, frames, name, before, FIND_WAIT);
@@ -1193,11 +1273,14 @@ async function insertCaption(run, index, frames, name) {
       if (again.clip.name !== name) throw new Error('The caption’s name didn’t stick.');
       clip = again.clip;
       notePlaced(run.fileId, track.index, index, clip, given);
+      lap('name');
+      noteTiming(attempt, index, timing, 'ok');
       if (ctx.first) noteStep(attempt, 'readback', true, 'times and name checked; the words are in the caption’s template copy, not read back from Premiere');
     }, ctx);
     return {item: clip.item, found};
   } catch (e) {
     const err = staged(e, 'text', ctx);
+    noteTiming(attempt, index, timing, `FAIL ${err.stage}`);
     let again = {item: null, why: 'none', clips: []};
     try { again = await findPlaced(info, track.index, frames, name, before, FIND_WAIT); } catch (x) { again.why = 'ambiguous'; }
     if (again.item) {
@@ -1219,6 +1302,15 @@ async function insertCaption(run, index, frames, name) {
 }
 
 const TRIES = 4;
+
+/* How long each caption took, step by step (ms), for the report: the last 40. They show where Premiere slows
+   down or stalls, which decides whether pacing helps. */
+function noteTiming(attempt, index, t, result) {
+  if (!attempt.timings) attempt.timings = [];
+  const parts = ['insert', 'seen', 'text', 'length', 'name'].filter(k => t[k] !== undefined).map(k => `${k} ${t[k]}`);
+  attempt.timings.push(`c${index + 1} ${parts.join(', ')} = ${Date.now() - t.started} ${result}`);
+  if (attempt.timings.length > 40) attempt.timings.shift();
+}
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function failureText(attempt, e) {
@@ -1368,13 +1460,30 @@ async function addCaptions() {
     for (const index of todo) {
       if (stopRequested) { attempt.stopped = true; break; }
       if (!stopRequested) feedback(`Adding caption ${added + 1} of ${todo.length}…`, '', {stop: true});
+      // Saved before each caption, so a report survives Premiere quitting (it did, twice, on the Mac).
+      attempt.running = index + 1;
+      saveReport(attempt);
       const {found} = await insertCaption(run, index, plan.frames[index], C.itemName(id, index));
       if (run.count === run.startCount) glow = found.glow;
       run.count++;
       added++;
       attempt.committed++;
     }
+    attempt.running = 0;
     const where = `on V${track.index + 1}`;
+    /* The end: every caption of this import is checked again against what was recorded when it was checked. On
+       the Mac a Gold caption's name was gone from the saved project though it had read back fine. A name Premiere
+       undid is given back (repairNames' rule); anything else is reported. */
+    let finalNote = '';
+    if (!info.cep && !attempt.stopped) {
+      const fixed = await step(attempt, 'final', () => repairNames(info, id, track.index));
+      const checks = await checkPlaced(info, id, track.index);
+      const bad = checks.filter(c => c.state !== 'ok');
+      noteStep(attempt, 'final', !bad.length, `${fixed.length ? `gave caption${fixed.length === 1 ? '' : 's'} ${fixed.join(', ')} `
+        + `${fixed.length === 1 ? 'its name' : 'their names'} back; ` : ''}${bad.length ? placedText(checks, info) : `all ${checks.length} named and in place`}`);
+      if (bad.length) finalNote = ` But the check at the end found: ${placedText(checks, info)}. Copy details has it.`;
+      else if (fixed.length) finalNote = ` Premiere had undone ${plural(fixed.length, 'caption’s name', 'captions’ names')}; ${fixed.length === 1 ? 'it was' : 'they were'} given back.`;
+    }
     if (attempt.stopped) {
       setResume({id, done: attempt.committed, total: attempt.total});
       feedback(`Stopped after adding ${plural(added, 'caption', 'captions')} ${where}. `
@@ -1385,12 +1494,14 @@ async function addCaptions() {
       let message = `Added ${plural(added, 'caption', 'captions')} ${where}.`;
       if (earlier.names.length) message += ` ${attempt.committed} in all, with the ${earlier.names.length} from before.`;
       if (style.glow && !glow) message += ` For the glow, select the captions on V${track.index + 1} and drag ${GLOW} onto them from the Effects panel.`;
+      message += finalNote;
       feedback(message, 'done');
     }
     finished = true;
   } catch (e) {
     const err = staged(e, 'preflight');
     attempt.error = err;
+    attempt.running = 0;
     noteStep(attempt, err.stage, false, err.index !== undefined ? `caption ${err.index + 1}` : '');
     if (id && err.leftover && attempt.track) {
       store(LEFTOVER_KEY, leftovers().concat(Object.assign({id, track: attempt.track.index, frame: err.leftover.frame},
