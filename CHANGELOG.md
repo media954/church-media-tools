@@ -2,6 +2,19 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.18.2: The captions SRT is saved on the Desktop
+
+**Import Styled Captions 2.1.2** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.1.2%20(CEP).zip))
+
+- **The captions SRT now goes in a Styled Captions folder on the Desktop**, where it is easy to find. Before, it went next to the Premiere project, often deep in Documents. If there is no Desktop folder, it goes in Documents.
+- The done message names the folder it was saved in.
+
+### What was checked, and where
+
+**Mock tests** (browser, not Premiere): `panel.test.html` 52 of 52, including the Desktop folder and the Documents fallback.
+
+**Real Premiere:** not run for this change.
+
 ## 1.18.1: The Premiere captions track works in real Premiere
 
 **Import Styled Captions 2.1.1** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.1.1%20(CEP).zip))

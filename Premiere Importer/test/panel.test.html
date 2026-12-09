@@ -276,6 +276,8 @@ const MOCK = String.raw`
   function Folder(p) { this.fsName = p; this.exists = !!T.folders[p]; }
   Folder.prototype.create = function () { T.folders[this.fsName] = true; this.exists = true; return true; };
   Folder.myDocuments = new Folder('C:/Users/someone/Documents');
+  Folder.desktop = new Folder('C:/Users/someone/Desktop');
+  Folder.desktop.exists = !T.noDesktop;
   function File(p) { this.fsName = p; this.parent = new Folder(p.slice(0, p.lastIndexOf('/'))); this.buf = ''; }
   File.prototype.open = function () { return !T.writeFails; };
   File.prototype.write = function (s) { this.buf += s; };
@@ -896,17 +898,18 @@ test('CEP: by default Add makes a captions track from an SRT saved next to the p
   eq([made.start, made.format], [0, 'subtitle'], 'from the sequence start, as subtitles');
   eq(made.srt, '\uFEFF1\r\n00:00:01,001 --> 00:00:03,003\r\nGrace and peace "to you" \\ $1 $&\r\n', 'the SRT, on its frames');
   const path = Object.keys(P.T.files)[0];
-  ok(/^C:\/Users\/someone\/Projects\/Styled Captions\/Styled captions, Gold with black box \[mt[0-9a-f]{8}\]\.srt$/.test(path), path);
+  ok(/^C:\/Users\/someone\/Desktop\/Styled Captions\/Styled captions, Gold with black box \[mt[0-9a-f]{8}\]\.srt$/.test(path), path);
+  ok(P.text('feedback').includes('saved in “C:/Users/someone/Desktop/Styled Captions”'), P.text('feedback'));
   eq([P.T.inserts, (P.T._seq._video[1] || []).length], [0, 0], 'no graphics');
   P.$('feedback').className = 'feedback is-hidden';
   ok(/already in the project/.test(await P.add()), 'adding again adds nothing');
   eq(P.T.captionTracks.length, 1, 'still one');
   P.click('troubleToggle');
   ok(/captions track, 4 words/.test(P.text('lastReport')) && /ok captions/.test(P.text('lastReport')), P.text('lastReport'));
-  const Q = await panel({cep: true, unsaved: true, sequence: {name: 'Short 4x5'}});
+  const Q = await panel({cep: true, unsaved: true, noDesktop: true, sequence: {name: 'Short 4x5'}});
   await Q.select('preset', 'white');
   await Q.choose(ONE_CUE);
-  ok(/^Added 1 caption/.test(await Q.add()), 'unsaved project');
+  ok(/^Added 1 caption/.test(await Q.add()), 'unsaved project, no Desktop folder');
   ok(/^C:\/Users\/someone\/Documents\/Styled Captions\/Styled captions, White single-word/.test(Object.keys(Q.T.files)[0]), Object.keys(Q.T.files)[0]);
 });
 

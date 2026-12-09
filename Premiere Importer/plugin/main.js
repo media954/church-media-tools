@@ -922,8 +922,9 @@ async function addCaptions() {
       } else {
         attempt.committed = plan.frames.length;
         noteStep(attempt, 'captions', true, `${plural(plan.frames.length, 'caption', 'captions')}${made.format ? `, format ${made.format}` : ''}`);
-        feedback(`Added ${plural(plan.frames.length, 'caption', 'captions')} as a captions track, from “${name}” (in a Styled Captions `
-          + 'folder next to the project). To style them, select the captions track and pick a Track Style in Properties.', 'done');
+        feedback(`Added ${plural(plan.frames.length, 'caption', 'captions')} as a captions track, from “${name}” (saved in `
+          + `${made.path ? `“${made.path.replace(/[\\/][^\\/]*$/, '')}”` : 'a Styled Captions folder on the Desktop'}). `
+          + 'To style them, select the captions track and pick a Track Style in Properties.', 'done');
       }
       finished = true;
       return;

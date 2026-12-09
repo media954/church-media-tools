@@ -279,9 +279,10 @@ MT.captionTrack = function (a) {
   try {
     var s = MT.seq(), root = app.project.rootItem;
     if (MT.findItem(root, a.name)) return MT.ok({already: true, name: a.name});
-    var base = app.project.path ? new File(app.project.path).parent : Folder.myDocuments;
+    // On the Desktop, where it is easy to find; Documents if there is no Desktop folder.
+    var base = (Folder.desktop && Folder.desktop.exists) ? Folder.desktop : Folder.myDocuments;
     var folder = new Folder(base.fsName + '/Styled Captions');
-    if (!folder.exists && !folder.create()) return MT.fail('Couldn\u2019t make the Styled Captions folder next to the project.', 'srt');
+    if (!folder.exists && !folder.create()) return MT.fail('Couldn\u2019t make the Styled Captions folder (' + folder.fsName + ').', 'srt');
     var f = new File(folder.fsName + '/' + a.name);
     f.encoding = 'UTF-8';
     f.lineFeed = 'Unix';   // the SRT already has its CRLFs; written as they are

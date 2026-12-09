@@ -27,7 +27,7 @@ same file can be added again at another setting without transcribing again. Each
 
 **Two ways to run it (from 2.0.0).** The same panel comes as:
 
-- **the CEP panel** (`Import Styled Captions 2.1.1 (CEP).zip`, **use this one**). It works in Premiere 2022 (22.0) or
+- **the CEP panel** (`Import Styled Captions 2.1.2 (CEP).zip`, **use this one**). It works in Premiere 2022 (22.0) or
   later, including 2026 and 2027. It places each caption with ExtendScript (`importMGT`) and writes the words into
   the template's `TextLayer` control (`getMGTComponent`). This is the route that fills in the editor's templates,
   which were made in Premiere.
@@ -40,7 +40,7 @@ CEP panels still load in Premiere 2026 and 2027; Adobe's reported plan is not to
 **Add as (CEP panel, from 2.1.0).** A row at the top of Placement picks what Add makes:
 
 - **Captions track** (the default). The panel writes the captions as an SRT, on the captions' own frames. It saves
-  the SRT in a **Styled Captions** folder next to the project (in Documents while the project is unsaved), imports it,
+  the SRT in a **Styled Captions** folder on the Desktop (in Documents if there is no Desktop folder; next to the project before 2.1.2), imports it,
   and makes a Premiere captions track from it on the open timeline (ExtendScript `createCaptionTrack`, as
   subtitles). It needs no After Effects and doesn't use the templates' text, so it isn't stopped by the templates
   being made in Premiere.
@@ -94,7 +94,7 @@ at all, and says so before adding anything.
 
 ### The CEP panel (recommended, from 2.0.0)
 
-1. Download [`Import Styled Captions 2.1.1 (CEP).zip`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.1.1%20(CEP).zip)
+1. Download [`Import Styled Captions 2.1.2 (CEP).zip`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.1.2%20(CEP).zip)
    and unzip it. Inside are an `Import Styled Captions` folder and two install scripts.
 2. Quit Premiere.
 3. On the Mac, double-click `install-mac.command` (if macOS says it can't check it: right-click it › **Open**). On
@@ -111,9 +111,9 @@ opens the new zip in your browser: unzip it, run its install script again, and r
 
 ### The UXP plugin (places templates, can't fill in their text)
 
-1. Download [`Import Styled Captions 2.1.1.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.1.1.ccx)
+1. Download [`Import Styled Captions 2.1.2.ccx`](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.1.2.ccx)
    (it's kept in the repository at `Premiere Importer/release/`). From a terminal on the Mac:
-   `curl -L -o "$HOME/Downloads/Import Styled Captions 2.1.1.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.1.1.ccx"`
+   `curl -L -o "$HOME/Downloads/Import Styled Captions 2.1.2.ccx" "https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.1.2.ccx"`
 2. Quit Premiere, then double-click the `.ccx` file. Creative Cloud installs it (it may say the plugin isn't from the
    Adobe marketplace; that's expected for a plugin made for this church).
 3. Open Premiere. The panel is under **Window › UXP Plugins › Import Styled Captions** (in some versions the menu is
@@ -210,7 +210,7 @@ At the bottom of the panel, closed until you open it:
    `ExtensionBundleVersion` (and the extension's `Version`) in `plugin/CSXS/manifest.xml`, and `PLUGIN_VERSION` in
    `captions-core.js`.
 3. Run `python3 "Premiere Importer/build.py"`. It makes, in `Premiere Importer/dist/`,
-   `Import Styled Captions 2.1.1.ccx` and `Import Styled Captions 2.1.1 (CEP).zip` (the folder plus
+   `Import Styled Captions 2.1.2.ccx` and `Import Styled Captions 2.1.2 (CEP).zip` (the folder plus
    `install-mac.command`, kept executable, and `install-windows.ps1`, from `Premiere Importer/install/`). It refuses
    if a template is missing or the two manifests disagree.
 4. Copy both into `Premiere Importer/release/`, replacing the old ones, so the download links and the panel's update
@@ -361,7 +361,16 @@ used from here.
 **Is it fully automatic?** Every caption, with its words and times, goes in as a captions track in one step. The look
 is one step by hand: pick a Track Style. A graphic per caption is another: Upgrade caption to graphic.
 
-On the Mac (Premiere 27), to check 2.1.1: install the CEP panel. With Add as **Captions track**, add one cue, then a
+### 2.1.2: the SRT goes on the Desktop
+
+The captions SRT is now saved in a **Styled Captions** folder on the Desktop, so it is easy to find. Before 2.1.2 it
+went next to the project, which for a project in Premiere's default place is deep in Documents. If there is no
+Desktop folder, it goes in Documents instead. The done message names the folder.
+
+**Mock tests (browser, not Premiere):** `panel.test.html` 52 of 52 pass, with the Desktop folder and the Documents
+fallback checked. **Real Premiere:** not run for this change; `Folder.desktop` is standard ExtendScript.
+
+On the Mac (Premiere 27), to check 2.1.2: install the CEP panel. With Add as **Captions track**, add one cue, then a
 full file, then the same file again. Pick a Track Style, and try Upgrade caption to graphic on a few captions.
 
 On the Mac (Premiere 27), to check the graphics route (2.0.1): install the CEP panel; with a spare timeline, run **Insert test graphics…** and keep its
