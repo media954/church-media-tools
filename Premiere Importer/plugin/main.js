@@ -957,7 +957,8 @@ async function findPlaced(info, trackIndex, frames, name, before, ms) {
 }
 
 const SHOW_WAIT = 3000;    // how long Premiere gets to show a new graphic on the track
-const LATE_WAIT = 7000;    // and then, before it's inserted once more (the Mac: a graphic handed back that never showed)
+const LATE_WAIT = 7000;
+const CONFIRM_WAIT = 1500; // how long a change Premiere said yes to gets to show on the timeline    // and then, before it's inserted once more (the Mac: a graphic handed back that never showed)
 const FIND_WAIT = 1500;    // and to show it again after a change
 
 async function freshSelection(info) {
@@ -1053,7 +1054,11 @@ async function checkPlaced(info, id, trackIndex) {
   return Object.keys(entry.cues).map(Number).sort((a, b) => a - b).map(index => {
     const [startTicks, endTicks, given] = entry.cues[index];
     const name = C.itemName(id, index);
-    if (clips.some(c => c.name === name)) return {index, state: 'ok'};
+    const named = clips.filter(c => c.name === name);
+    if (named.length === 1 && (String(named[0].startTicks) !== startTicks || String(named[0].endTicks) !== endTicks)) {
+      return {index, state: 'moved', clip: named[0], want: [Math.round(Number(startTicks) / info.tpf), Math.round(Number(endTicks) / info.tpf)]};
+    }
+    if (named.length) return {index, state: named.length === 1 ? 'ok' : 'crowded'};
     const there = clips.filter(c => String(c.startTicks) === startTicks && String(c.endTicks) === endTicks);
     if (there.length === 1) return {index, state: 'renamed', clip: there[0], given};
     return {index, state: there.length > 1 ? 'crowded' : 'missing'};
@@ -1065,7 +1070,8 @@ function placedText(checks, info) {
   if (!bad.length) return checks.length ? `all ${checks.length} captions checked before it are still as they were` : '';
   return bad.slice(0, 8).map(c => `caption ${c.index + 1} ${c.state === 'renamed'
     ? `lost its name (still at frames ${c.clip.start}–${c.clip.end}; name now ${c.clip.name === c.given ? 'Premiere’s own again' : nameKind(c.clip.name, '', '')})`
-    : c.state === 'crowded' ? 'has more than one clip at its place' : 'isn’t on the track any more'}`).join('; ')
+    : c.state === 'moved' ? `is at frames ${c.clip.start}–${c.clip.end}, not ${c.want[0]}–${c.want[1]}`
+    : c.state === 'crowded' ? 'has more than one clip at its place or with its name' : 'isn’t on the track any more'}`).join('; ')
     + (bad.length > 8 ? `; and ${bad.length - 8} more` : '');
 }
 
@@ -1220,6 +1226,19 @@ async function insertCaption(run, index, frames, name) {
   /* One change per transaction, so a refusal says which. Premiere 27 sometimes refuses a graphic it hasn't
      finished making ("A nullptr was dereferenced"): then the graphic is found afresh on the timeline, the change
      is checked (it may have gone through anyway) and only tried again if it hasn't, up to TRIES times. */
+  const confirmed = async isDone => {
+    const until = Date.now() + CONFIRM_WAIT;
+    let saw = 'the graphic couldn’t be found again';
+    for (;;) {
+      const again = await findPlaced(info, track.index, frames, name, before, FIND_WAIT);
+      if (again.item) {
+        if (isDone(again.clip)) return {ok: true, clip: again.clip};
+        saw = `frames ${again.clip.start}–${again.clip.end}, name ${nameKind(again.clip.name, name, template)}`;
+      }
+      if (Date.now() >= until) return {ok: false, saw};
+      await pause(250);
+    }
+  };
   const apply = async (what, label, isDone, makeAction) => {
     let last = null;
     for (let tryNo = 1; tryNo <= TRIES; tryNo++) {
@@ -1246,9 +1265,15 @@ async function insertCaption(run, index, frames, name) {
           }, label);
         });
         if (!(await Promise.resolve(done))) throw new Error(`Premiere didn’t accept the caption’s ${what}.`);
+        /* Premiere's yes isn't the end of it: on the Mac (2.5.6, White caption 22) it said yes to a length that
+           never took. So the change is looked for on the timeline, for up to CONFIRM_WAIT, before it counts. */
+        const took = await confirmed(isDone);
+        if (!took.ok) throw new Error(`Premiere said yes to the ${what} change, but it didn’t take (${took.saw}).`);
+        clip = took.clip;
         if (tryNo > 1) noteStep(attempt, what, true, `caption ${index + 1} on try ${tryNo}: ${C.errorInfo(last).message}`);
         return;
       } catch (e) {
+        if (/^Premiere said yes to the/.test(e.message || '')) { last = e; continue; }
         const doing = phase === 'making' ? `making the ${what} change` : phase === 'adding' ? `adding the ${what} change` : `Premiere ran the ${what} change`;
         last = e.message && /^Premiere didn’t accept/.test(e.message) ? e : new Error(`${C.errorInfo(e).message} (while ${doing})`);
       }

@@ -116,6 +116,20 @@ def last_failure(storage):
     return 'The last update could not be installed, so the previous version was kept. ' + text[-500:]
 
 
+def version_key(text):
+    return tuple(int(part) for part in text.split('.'))
+
+
+def newer(info, newest):
+    """Whether GitHub has a newer app. Builds with a release number compare release numbers, so a push that
+    doesn't raise VERSION (a Premiere panel release, a test report) isn't offered as an app update. Older builds
+    without one compare commits, as before."""
+    mine, theirs = info.get('version'), newest.get('version')
+    if mine and theirs and VERSION_PATTERN.fullmatch(mine) and VERSION_PATTERN.fullmatch(theirs):
+        return version_key(theirs) > version_key(mine)
+    return info.get('commit') != newest['sha']
+
+
 def check(root, fetch=urlopen_json, storage=None, fetch_text=urlopen_text):
     bundle = app_bundle(root)
     info = build_info(root)
@@ -123,7 +137,7 @@ def check(root, fetch=urlopen_json, storage=None, fetch_text=urlopen_text):
     current = label(info) or ('Development' if bundle is None else 'Unknown')
     failure = last_failure(storage)
     newest = latest(fetch, fetch_text)
-    return {'current': current, 'latest': newest, 'available': commit != newest['sha'],
+    return {'current': current, 'latest': newest, 'available': newer(info, newest),
             'can_update': bundle is not None, 'reason': '' if bundle else DEV_REASON,
             'last_error': failure}
 

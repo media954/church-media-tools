@@ -41,14 +41,16 @@ Read each new file in full. If nothing is new, say so and stop. Don't guess at p
 
 ## 4. Release
 
-1. Add `## X.Y.Z: Title` at the top of `CHANGELOG.md`. Say what the report showed, what changed, and the test
-   counts. End with "not yet run in Premiere" unless it was. If the panel changed, add the package line in the
-   same form as the entries below it, with the new panel version.
+1. Panel fixes go in `Premiere Importer/CHANGELOG.md` as `## 2.x.y: Title`, with the package line in the same
+   form as the entries below it. Say what the report showed, what changed, and the test counts, and end with
+   "not yet run in Premiere" unless it was. Don't raise `VERSION` for panel-only fixes: the user doesn't want
+   the app updating for them. If app files changed too, also add `## X.Y.Z: Title` to `CHANGELOG.md`.
 2. If the panel changed, add a short `### 2.x.y` section at the end of `docs/premiere-styled-captions.md`.
 3. Update the newest `docs/claude-prompts/*-mac-check-*.md` (or add one) with what ChatGPT should try on the
    Mac next. Keep it concrete: timeline settings, styles, expected counts, and when to press Send to GitHub.
 4. Write the commit body to a scratchpad file, then run:
-   `python scripts/release.py X.Y.Z [--panel A.B.C] --body <file>`.
+   `python scripts/release.py --panel A.B.C --body <file>` (add the Media Tools version first only when the
+   app changed).
    It checks the changelog heading, runs the tests, bumps every version, builds, swaps the release packages,
    updates the installed CEP copy, checks line endings, commits and pushes. Don't do those steps by hand.
 

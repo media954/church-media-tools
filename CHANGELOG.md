@@ -2,6 +2,18 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.23.8: Updates only for app changes; the Premiere panel releases on its own
+
+- **Media Downloader offers an update only when its release number goes up.** Before, any new commit on GitHub
+  counted: every Premiere panel release, and even a test report, showed "An update is available" and rebuilt
+  the app. Now a build with a number compares numbers. Builds from before numbering still compare commits.
+- **The Premiere panel has its own release notes,** in `Premiere Importer/CHANGELOG.md`, from 2.5.7 on. A
+  panel-only release no longer raises Media Tools' number, so the app stays put. Update the panel from its own
+  Update button.
+- This release itself is an app change (the update check), so the app offers it once. This build is the one
+  that stops the extra updates.
+- Comes with Import Styled Captions 2.5.7; see `Premiere Importer/CHANGELOG.md`.
+
 ## 1.23.7: Premiere panel: lighter on Premiere, graphics that never show inserted again, a final name check (panel 2.5.6)
 
 **Import Styled Captions 2.5.6** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.6%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.5.6.ccx))

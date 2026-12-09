@@ -10,8 +10,13 @@ edited on a Windows PC and used on a Mac. Changes reach the Mac by pushing to `m
   the one Windows exception: a look-only preview with fake data.
 - **LF line endings in every file.** CRLF breaks the zsh `.command` scripts. The repo has `core.autocrlf=false`.
   `scripts/release.py` checks staged files.
-- **Every push is a release.** Bump `VERSION`, add `## X.Y.Z: Title` to the top of `CHANGELOG.md`, then commit
-  and push to `main` without asking. Bump the Premiere panel's own version (2.x.y) only when the panel changed.
+- **Every push is a release, and the app and the panel release apart.** The user doesn't want the Media
+  Downloader app updating for panel changes, and it offers an update whenever `VERSION` goes up. So:
+  - Panel only: `## 2.x.y: Title` at the top of `Premiere Importer/CHANGELOG.md`, then
+    `scripts/release.py --panel 2.x.y`. `VERSION` stays.
+  - App changed (anything outside `Premiere Importer/`, `docs/`, `.claude/` and the two release/test scripts):
+    `## X.Y.Z: Title` at the top of `CHANGELOG.md`, then `scripts/release.py X.Y.Z [--panel …]`.
+  - Commit and push to `main` without asking. The script refuses a panel-only release that touches app files.
 - **No After Effects work** (AE-made MOGRTs and the colours that need them) unless the user brings it up.
 - Never enter passwords or 2FA codes for the user.
 - **Shell gotcha:** Bash heredocs here mangle backslash escapes (`\n`, `\b`, `’`). Edit with the Edit tool
@@ -22,7 +27,8 @@ edited on a Windows PC and used on a Mac. Changes reach the Mac by pushing to `m
 ```bash
 python scripts/run_tests.py            # Premiere panel + core tests in headless Edge (~10 s)
 python scripts/run_tests.py all        # plus Media Downloader's Python tests
-python scripts/release.py 1.23.4 [--panel 2.5.3] --body notes.txt   # test, bump, build, commit, push
+python scripts/release.py --panel 2.5.8 --body notes.txt          # panel only (VERSION stays)
+python scripts/release.py 1.23.9 [--panel 2.5.8] --body notes.txt  # the app changed too
 ```
 
 The browser tests are mocks of Premiere: a pass doesn't show that Premiere does the same.

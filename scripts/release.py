@@ -1,19 +1,26 @@
-"""Does a whole release after the code and the CHANGELOG entry are written, in one command:
+"""Does a whole release after the code and the changelog entry are written, in one command:
 
-    python scripts/release.py 1.23.3                      Media Tools only (the Premiere panel is unchanged)
-    python scripts/release.py 1.23.3 --panel 2.5.3        and the Premiere panel's version too
-    python scripts/release.py 1.23.3 --panel 2.5.3 --body notes.txt --no-push
+    python scripts/release.py --panel 2.5.7               the Premiere panel only: the app's VERSION stays
+    python scripts/release.py 1.23.8                      Media Tools (the app) only
+    python scripts/release.py 1.23.8 --panel 2.5.7        both
+    python scripts/release.py --panel 2.5.7 --body notes.txt --no-push
 
-Before it does anything it checks that CHANGELOG.md already has a "## 1.23.3: Title" heading (write the entry
-first: it's the one part that needs thought) and that the tests pass (scripts/run_tests.py; --skip-tests to
+The app and the panel are released apart: the app's updater offers an update only when VERSION goes up, so a
+panel release must not raise it (the user didn't want the app updating for panel changes). If anything the app
+uses changed, it refuses a panel-only release.
+
+Before it does anything it checks the changelog heading is there (write the entry first: it's the one part that
+needs thought): "## 1.23.8: Title" in CHANGELOG.md for the app, "## 2.5.7: Title" in
+Premiere Importer/CHANGELOG.md for the panel. And that the tests pass (scripts/run_tests.py; --skip-tests to
 leave them out, --all-tests to add Media Downloader's). Then:
 
-  1. VERSION gets the new Media Tools version.
+  1. With a Media Tools version: VERSION gets it.
   2. With --panel: the version in captions-core.js, manifest.json and CSXS/manifest.xml; the package links in
      docs/premiere-styled-captions.md; build.py; the old packages in Premiere Importer/release/ swapped for the
      new ones; and this computer's installed CEP copy, if there is one, updated.
   3. Every change is staged (git add -A), checked for Windows line endings (CR), and committed as
-     "1.23.3: Title (panel 2.5.3)" with --body's text under it and the Co-Authored-By line.
+     "1.23.8: Title (panel 2.5.7)", or "Premiere panel 2.5.7: Title", with --body's text under it and the
+     Co-Authored-By line.
   4. Pushed to origin main, unless --no-push.
 
 It stops at the first problem, before committing anything.
@@ -28,6 +35,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PREMIERE = ROOT / 'Premiere Importer'
+PANEL_LOG = PREMIERE / 'CHANGELOG.md'
+# Paths the app doesn't use: changing only these is no reason to raise VERSION.
+NOT_APP = ('Premiere Importer/', 'docs/', '.claude/', 'CLAUDE.md', 'scripts/release.py', 'scripts/run_tests.py')
 PLUGIN = PREMIERE / 'plugin'
 RELEASE = PREMIERE / 'release'
 DIST = PREMIERE / 'dist'
@@ -108,7 +118,7 @@ def check_line_endings():
 
 def main():
     ap = argparse.ArgumentParser(description='Release Media Tools (and the Premiere panel) in one go.')
-    ap.add_argument('version', help='the new Media Tools version, as in VERSION (e.g. 1.23.3)')
+    ap.add_argument('version', nargs='?', help='the new Media Tools version, as in VERSION (e.g. 1.23.8), when the app changed')
     ap.add_argument('--panel', help='the new Premiere panel version (e.g. 2.5.3), when the panel changed')
     ap.add_argument('--body', help='a text file with the commit message body (what changed and why)')
     ap.add_argument('--trailer', default=TRAILER, help='the attribution line that ends the commit message')
@@ -118,33 +128,52 @@ def main():
     a = ap.parse_args()
 
     version = a.version
-    if not re.fullmatch(r'\d+\.\d+\.\d+', version) or (a.panel and not re.fullmatch(r'\d+\.\d+\.\d+', a.panel)):
-        fail('versions look like 1.23.3')
-    current = (ROOT / 'VERSION').read_text(encoding='utf-8').strip()
-    if version == current:
-        fail(f'VERSION is already {current}; every push gets a new number')
-    heading = re.search(rf'^## {re.escape(version)}: (.+)$', (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8'), re.M)
-    if not heading:
-        fail(f'CHANGELOG.md has no "## {version}: Title" heading yet. Write the entry first.')
-    title = heading.group(1).strip()
+    if not version and not a.panel:
+        fail('give a Media Tools version, --panel, or both')
+    for v in (version, a.panel):
+        if v and not re.fullmatch(r'\d+\.\d+\.\d+', v):
+            fail('versions look like 1.23.8')
+
+    def heading(path, v):
+        found = re.search(rf'^## {re.escape(v)}: (.+)$', path.read_text(encoding='utf-8'), re.M) if path.exists() else None
+        if not found:
+            fail(f'{path.relative_to(ROOT)} has no "## {v}: Title" heading yet. Write the entry first.')
+        return found.group(1).strip()
+
+    if version:
+        current = (ROOT / 'VERSION').read_text(encoding='utf-8').strip()
+        if version == current:
+            fail(f'VERSION is already {current}')
+        title = heading(ROOT / 'CHANGELOG.md', version)
     old_panel = panel_version()
-    if a.panel and a.panel == old_panel:
-        fail(f'the panel is already {old_panel}')
+    if a.panel:
+        if a.panel == old_panel:
+            fail(f'the panel is already {old_panel}')
+        panel_title = heading(PANEL_LOG, a.panel)
+    if not version:
+        changed = git('status', '--porcelain', capture=True).splitlines()
+        app = [line[3:].strip('"') for line in changed if not line[3:].strip('"').startswith(NOT_APP)]
+        if app:
+            fail('these change the app, so it needs a Media Tools version too:\n  ' + '\n  '.join(app))
 
     if not a.skip_tests:
         sets = ['panel', 'core'] + (['downloader'] if a.all_tests else [])
         if subprocess.run([sys.executable, str(ROOT / 'scripts' / 'run_tests.py'), *sets], cwd=ROOT).returncode:
             fail('tests failed; nothing was changed')
 
-    with open(ROOT / 'VERSION', 'w', encoding='utf-8', newline='') as f:
-        f.write(version)
+    if version:
+        with open(ROOT / 'VERSION', 'w', encoding='utf-8', newline='') as f:
+            f.write(version)
     if a.panel:
         bump_panel(old_panel, a.panel)
         build_panel(a.panel)
 
     git('add', '-A')
     check_line_endings()
-    subject = f'{version}: {title}' + (f' (panel {a.panel})' if a.panel and f'panel {a.panel}' not in title else '')
+    if version:
+        subject = f'{version}: {title}' + (f' (panel {a.panel})' if a.panel and f'panel {a.panel}' not in title else '')
+    else:
+        subject = f'Premiere panel {a.panel}: {panel_title}'
     body = Path(a.body).read_text(encoding='utf-8').strip() if a.body else ''
     message = subject + ('\n\n' + body if body else '') + '\n\n' + a.trailer + '\n'
     subprocess.run(['git', 'commit', '-q', '-F', '-'], cwd=ROOT, input=message, text=True, encoding='utf-8', check=True)

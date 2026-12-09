@@ -103,7 +103,7 @@ const MOCK = String.raw`
       getComponentChain: async () => ({getComponentCount: () => 1, getComponentAtIndex: () => component}),
       createSetEndAction: t => { needLock(); if (T.makeThrowsAt && ++T.made === T.makeThrowsAt) throw new Error('Invalid parameter'); return {run() { endTicks = Number(t.ticks); }}; },
       createSetNameAction: n => { needLock(); return {run() { name = n; }}; },
-      _undoName() { name = own; }, _rename(n) { name = n; },
+      _undoName() { name = own; }, _rename(n) { name = n; }, _stretch(frames) { endTicks += frames * TPF; },
     };
   }
   function makeSequence(spec) {
@@ -149,6 +149,8 @@ const MOCK = String.raw`
         T.insertNo = (T.insertNo || 0) + 1;
         // undoNameAtInsert {at, of}: as that insert goes in, caption "of" quietly has Premiere's own name again
         if (T.undoNameAtInsert && T.insertNo === T.undoNameAtInsert.at) video[index][T.undoNameAtInsert.of - 1]._undoName();
+        // stretchAtInsert {at, of}: as that insert goes in, caption "of" gets 5 frames longer
+        if (T.stretchAtInsert && T.insertNo === T.stretchAtInsert.at) video[index][T.stretchAtInsert.of - 1]._stretch(5);
         const vanish = T.vanish === true || T.vanish === T.insertNo;
         if (!vanish && T.lateShow) setTimeout(() => video[index].push(item), T.lateShow);
         else if (!vanish) video[index].push(item);
@@ -191,6 +193,8 @@ const MOCK = String.raw`
           throw new Error('A nullptr was dereferenced.');
         }
         if (T.failTransactionAt && n >= T.failTransactionAt && n < T.failTransactionAt + 4) return false;   // every try of that caption
+        // lengthNoopAt: Premiere says yes to that length change and doesn't make it (the Mac, 2.5.6, White caption 22)
+        if (n === T.lengthNoopAt || (T.lengthNoopFrom && n >= T.lengthNoopFrom)) { fn({addAction: () => {}}); return true; }
       }
       if (name === 'Caption name') {
         const n = T.nameTransactions = (T.nameTransactions || 0) + 1;
@@ -1463,6 +1467,31 @@ test('A name Premiere undoes after it was checked (the Mac’s Gold cue 13) is c
   ok(names.every(n => /\[mt[0-9a-f]{8}\]/.test(n)), names.join(' | '));
   P.click('troubleToggle');
   ok(/ok final \(gave caption 4 its name back; all \d+ named and in place\)/.test(P.text('lastReport')), P.text('lastReport'));
+});
+
+test('A length Premiere says yes to but doesn’t make (the Mac’s White caption 22) is seen at once and made again', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, insertName: 'Graphic', lengthNoopAt: 3});
+  await P.choose(file(SERMON));
+  ok(/^Added \d+ captions on V2\.$/.test(await P.add()), 'added');
+  P.click('troubleToggle');
+  const r = P.text('lastReport');
+  ok(/ok length \(caption 3 on try 2: Premiere said yes to the length change, but it didn’t take \(frames \d+–\d+, name another \(7 characters\)\)\.\)/.test(r), r);
+  ok(/ok final \(all \d+ named and in place\)/.test(r), r);
+});
+
+test('A length that never takes stops the run there, says so, and leaves no half-made graphic', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, insertName: 'Graphic', lengthNoopFrom: 2});
+  await P.choose(file(SERMON));
+  const said = await P.add();
+  ok(/^Stopped at length on caption 2 of \d+: Premiere said yes to the length change, but it didn’t take/.test(said), said);
+  eq([P.T._seq._video[1].length, P.T.removed], [1, 1], 'caption 1 kept, caption 2 taken out');
+});
+
+test('The final check also catches a caption that kept its name but changed length', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, insertName: 'Graphic', stretchAtInsert: {at: 6, of: 2}});
+  await P.choose(file(SERMON));
+  const said = await P.add();
+  ok(/^Added \d+ captions on V2\. But the check at the end found: caption 2 is at frames \d+–\d+, not \d+–\d+\. Copy details has it\.$/.test(said), said);
 });
 
 test('A report is saved before each caption, so it survives Premiere quitting', async () => {

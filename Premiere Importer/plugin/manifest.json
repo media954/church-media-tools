@@ -1,7 +1,7 @@
 {
   "id": "com.mediatools.styledcaptions",
   "name": "Import Styled Captions",
-  "version": "2.5.6",
+  "version": "2.5.7",
   "main": "index.html",
   "manifestVersion": 5,
   "host": {

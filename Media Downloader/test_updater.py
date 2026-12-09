@@ -41,6 +41,15 @@ class UpdaterTests(unittest.TestCase):
   (root/'build-info.json').write_text(json.dumps({'commit':'b'*40,'version':'1.8.0'}))
   result=updater.check(root,lambda url:COMMIT,fetch_text=TEXT)
   self.assertTrue(result['available']);self.assertEqual(result['current'],'1.8.0');self.assertEqual(result['latest']['label'],'1.8.1')
+ def test_check_ignores_pushes_that_keep_the_release_number(self):
+  # A Premiere panel release or a test report changes the commit but not VERSION: no app update.
+  root=self.tool()
+  (root/'build-info.json').write_text(json.dumps({'commit':'b'*40,'version':'1.8.1'}))
+  self.assertFalse(updater.check(root,lambda url:COMMIT,fetch_text=TEXT)['available'])
+  (root/'build-info.json').write_text(json.dumps({'commit':'b'*40,'version':'1.9.0'}))
+  self.assertFalse(updater.check(root,lambda url:COMMIT,fetch_text=TEXT)['available'],'an older number on GitHub is no update')
+  (root/'build-info.json').write_text(json.dumps({'commit':'b'*40,'version':'1.8.0'}))
+  self.assertTrue(updater.check(root,lambda url:COMMIT,fetch_text=TEXT)['available'])
  def test_check_unknown_build_offers_update(self):
   self.assertTrue(updater.check(self.tool(),lambda url:COMMIT,fetch_text=TEXT)['available'])
  def test_repository_version_is_a_release_number(self):
