@@ -431,7 +431,8 @@
      main: {path, button, how} for the main button; other: [[button id, path]]. */
   function resultPlan(result) {
     const files = result?.files || {};
-    const how = 'In Premiere, open Import Styled Captions and choose this file.';
+    const how = 'In Premiere, open Window › Extensions › Import Styled Captions (the CEP panel) and choose this file; '
+      + 'Add makes a captions track from it.';
     let main = null;
     if (files.premiere) main = {path: files.premiere, button: 'Show Premiere caption file', how};
     else if (files.share) main = {path: files.share, button: 'Show caption file for Premiere', how};

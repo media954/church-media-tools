@@ -195,6 +195,11 @@ const MOCK = String.raw`
         async getTemporaryFolder() {
           return {createFile: async name => ({nativePath: 'C:\\Temp\\' + name, write: async (data, o) => { T.written.push([name, data.byteLength, o.format]); }})};
         },
+        async getFileForSaving(name, o) {
+          T.saveAsked = [name, o && o.types];
+          if (T.saveCancel) return null;
+          return {name, nativePath: 'C:\\Users\\someone\\Desktop\\' + name, write: async (data, w) => { T.saved = [name, data, w && w.format]; }};
+        },
         async getFileForOpening() {
           T.picker++;
           await later();
@@ -253,7 +258,8 @@ const MOCK = String.raw`
       get audioTracks() { return coll([track([], -1)], 'numTracks'); },
       createCaptionTrack(item, start, format) {
         if (T.captionTrackFails) return false;
-        T.captionTracks.push({item: String(item.name), start, format, srt: T.files[item.path]});
+        if (T.captionTrackFailsOnce) { T.captionTrackFailsOnce = false; return false; }
+        T.captionTracks.push({item: String(item.name), start, format, srt: T.files[item.path], seq: spec.name});
         return true;
       },
       importMGT(path, ticks, v) {
@@ -278,7 +284,7 @@ const MOCK = String.raw`
   Folder.myDocuments = new Folder('C:/Users/someone/Documents');
   Folder.desktop = new Folder('C:/Users/someone/Desktop');
   Folder.desktop.exists = !T.noDesktop;
-  function File(p) { this.fsName = p; this.parent = new Folder(p.slice(0, p.lastIndexOf('/'))); this.buf = ''; }
+  function File(p) { this.fsName = p; this.parent = new Folder(p.slice(0, p.lastIndexOf('/'))); this.buf = ''; this.exists = p in T.files; }
   File.prototype.open = function () { return !T.writeFails; };
   File.prototype.write = function (s) { this.buf += s; };
   File.prototype.close = function () { T.files[this.fsName] = this.buf; };
@@ -286,7 +292,9 @@ const MOCK = String.raw`
   const app = {get project() { return {name: 'Private Project Name', path: T.unsaved ? '' : 'C:/Users/someone/Projects/Sunday.prproj',
                                        rootItem: root, get activeSequence() { return sequence(); },
                                        importFiles(paths) {
-                                         if (!T.noImport) paths.forEach(p => T.projectItems.push({name: p.slice(p.lastIndexOf('/') + 1), path: p}));
+                                         T.imports = (T.imports || 0) + 1;
+                                         if (!T.noImport) paths.forEach(p => T.projectItems.push({name: p.slice(p.lastIndexOf('/') + 1), path: p, getMediaPath: () => p}));
+                                         if (T.switchTo) { T.sequence = {name: T.switchTo}; T.switchTo = null; }
                                          return true;
                                        }}; },
                version: '26.2.2', build: '', enableQE() {}};
@@ -322,6 +330,8 @@ async function panel(config = {}) {
     localStorage.removeItem('mediaTools.styledCaptions.look');
     localStorage.removeItem('mediaTools.styledCaptions.lastImport');
     localStorage.removeItem('mediaTools.styledCaptions.lastTest');
+    // The UXP plugin's tests below were written for its graphics route; uxpDefaults starts it as an editor would.
+    if (!config.cep && !config.uxpDefaults) localStorage.setItem('mediaTools.styledCaptions.look', JSON.stringify({output: 'graphics'}));
   }
   const frame = document.getElementById('frame');
   const html = PAGE.replace('<head>', '<head><base href="../plugin/">')
@@ -902,8 +912,11 @@ test('CEP: by default Add makes a captions track from an SRT saved next to the p
   ok(P.text('feedback').includes('saved in “C:/Users/someone/Desktop/Styled Captions”'), P.text('feedback'));
   eq([P.T.inserts, (P.T._seq._video[1] || []).length], [0, 0], 'no graphics');
   P.$('feedback').className = 'feedback is-hidden';
-  ok(/already in the project/.test(await P.add()), 'adding again adds nothing');
+  ok(/added before/.test(await P.add()) && /click Add again/.test(P.text('feedback')), 'adding again adds nothing, and says why');
   eq(P.T.captionTracks.length, 1, 'still one');
+  P.$('feedback').className = 'feedback is-hidden';
+  ok(/^Added 1 caption/.test(await P.add()), 'an explicit second Add makes it again');
+  eq([P.T.captionTracks.length, P.T.imports], [2, 1], 'from the same SRT item, not imported twice');
   P.click('troubleToggle');
   ok(/captions track, 4 words/.test(P.text('lastReport')) && /ok captions/.test(P.text('lastReport')), P.text('lastReport'));
   const Q = await panel({cep: true, unsaved: true, noDesktop: true, sequence: {name: 'Short 4x5'}});
@@ -913,16 +926,68 @@ test('CEP: by default Add makes a captions track from an SRT saved next to the p
   ok(/^C:\/Users\/someone\/Documents\/Styled Captions\/Styled captions, White single-word/.test(Object.keys(Q.T.files)[0]), Object.keys(Q.T.files)[0]);
 });
 
-test('CEP: a captions track Premiere won’t make is a plain failure; the UXP plugin offers only graphics', async () => {
+test('CEP: a captions track Premiere won’t make is a plain failure', async () => {
   const P = await panel({cep: true, captionTrackFails: true, sequence: {name: 'Short 4x5'}});
   await P.choose(ONE_CUE);
   const said = await P.add();
   ok(/^Stopped at captions: Premiere didn’t make a captions track/.test(said) && /Nothing was added/.test(said), said);
   eq(P.feedbackKind(), 'error');
-  const Q = await panel({sequence: {name: 'Short 4x5'}});
-  eq([Q.hidden('outputRow'), Q.hidden('outputNote'), Q.hidden('colourRow')], [true, true, false], 'graphics only');
+});
+
+test('CEP retry: a refused captions track is made on the next Add, from the SRT already imported', async () => {
+  const P = await panel({cep: true, captionTrackFailsOnce: true, sequence: {name: 'Short 4x5'}});
+  await P.choose(ONE_CUE);
+  ok(/^Stopped at captions/.test(await P.add()), 'the first Add fails');
+  eq(P.T.captionTracks.length, 0, 'no track yet');
+  P.$('feedback').className = 'feedback is-hidden';
+  const said = await P.add();
+  ok(/^Added 1 caption as a captions track/.test(said), said);
+  eq([P.T.captionTracks.length, P.T.imports, P.T.projectItems.length], [1, 1, 1], 'one track, one import, one item');
+});
+
+test('CEP: an unrelated item with the same name isn’t taken for the captions; a timeline switch stops before the track', async () => {
+  const A = await panel({cep: true, sequence: {name: 'Short 4x5'}});
+  await A.choose(ONE_CUE);
+  await A.add();
+  const name = A.T.captionTracks[0].item;   // the SRT's name for these captions and settings
+  const P = await panel({cep: true, sequence: {name: 'Short 4x5'}});
+  await P.choose(ONE_CUE);
+  P.T.projectItems.push({name, path: 'D:/Elsewhere/' + name, getMediaPath: () => 'D:/Elsewhere/' + name});   // someone else's file
+  const said = await P.add();
+  ok(/^Added 1 caption/.test(said), said);
+  eq([P.T.captionTracks.length, P.T.imports], [1, 1], 'its own SRT imported and used');
+  const Q = await panel({cep: true, sequence: {name: 'Short 4x5'}});
   await Q.choose(ONE_CUE);
-  eq(Q.text('import'), 'Add 1 caption to timeline');
+  Q.T.switchTo = 'Other timeline';
+  const stopped = await Q.add();
+  ok(/timeline changed/.test(stopped), stopped);
+  eq(Q.T.captionTracks.length, 0, 'no track on either timeline');
+});
+
+test('UXP plugin: Add as offers an SRT file (the default) or graphics; Save asks where and explains the import', async () => {
+  const Q = await panel({uxpDefaults: true, sequence: {name: 'Short 4x5', playhead: 30}});
+  eq([Q.hidden('outputRow'), Q.$('output').value, Q.hidden('outputNote'), Q.hidden('colourRow')], [false, 'srt', false, true], 'SRT by default');
+  eq([...Q.$('output').options].map(o => o.value), ['srt', 'graphics'], 'no captions track here');
+  await Q.choose(ONE_CUE);
+  eq(Q.text('import'), 'Save 1 caption as an SRT');
+  const said = await Q.add();
+  ok(/^Saved 1 caption as “C:\\Users\\someone\\Desktop\\Styled captions, Gold with black box \[mt[0-9a-f]{8}\]\.srt”/.test(said), said);
+  ok(/File › Import/.test(said) && /at the very start/.test(said) && /Track Style/.test(said) && /CEP panel/.test(said), said);
+  ok(!/playhead start is already/.test(said), 'no playhead note at the timeline start');
+  eq(Q.T.saveAsked[1], ['srt'], 'an SRT save dialog');
+  eq(Q.T.saved[1], '\uFEFF1\r\n00:00:01,001 --> 00:00:03,003\r\nGrace and peace "to you" \\ $1 $&\r\n', 'the SRT, with a BOM');
+  eq([Q.T.inserts || 0], [0], 'nothing placed');
+  await Q.select('placement', 'playhead');
+  Q.$('feedback').className = 'feedback is-hidden';
+  const later = await Q.add();
+  ok(/playhead start is already in the SRT’s times/.test(later), later);
+  ok(/^\uFEFF1\r\n00:00:02,002 --> /.test(Q.T.saved[1]), 'the playhead offset applied once, in the times: ' + JSON.stringify(Q.T.saved[1].slice(0, 40)));
+  const R = await panel({uxpDefaults: true, saveCancel: true, sequence: {name: 'Short 4x5'}});
+  await R.choose(ONE_CUE);
+  eq(await R.add(), 'Nothing was saved.');
+  await R.select('output', 'graphics');
+  ok(/stops at the first caption/.test(R.text('outputNote')), R.text('outputNote'));
+  eq(R.text('import'), 'Add 1 caption to timeline');
 });
 
 test('CEP: Insert test graphics names the CEP route and shows the text value as stored', async () => {
@@ -996,7 +1061,7 @@ test('Keyboard order follows the page: file, style, placement, Add, Troubleshoot
   await P.choose(file(SERMON));
   const order = Array.from(P.d.querySelectorAll('button, select, input'))
     .filter(el => !/\bis-hidden\b/.test(el.className) && el.offsetParent !== null).map(el => el.id);
-  eq(order, ['change', 'preset', 'colour', 'placement', 'maxWords', 'import', 'troubleToggle'], 'tab order');
+  eq(order, ['change', 'preset', 'colour', 'output', 'placement', 'maxWords', 'import', 'troubleToggle'], 'tab order');
 });
 
 // ---- Updates ---------------------------------------------------------------------------------------

@@ -9,7 +9,7 @@
   'use strict';
 
   const TICKS_PER_SECOND = 254016000000;   // Premiere's tick, the same at every frame rate
-  const PLUGIN_VERSION = '2.1.2';   // keep in step with manifest.json
+  const PLUGIN_VERSION = '2.2.0';   // keep in step with manifest.json
   const MAX_WORDS = 12;
   /* The two looks the editor designed in Premiere and exported as Motion Graphics templates (issue #3).
      Each template is 1080 × 1350 (4:5) and has one editable text control, TextLayer. The look (font,
@@ -32,9 +32,11 @@
     coral: {label: 'Soft Coral', hex: '#FF9C88'},
   };
   const DEFAULTS = {preset: 'gold', maxWords: 4, cueMode: 'keep', placement: 'start', colour: 'style', output: 'captions'};
-  // What Add makes: Premiere's own captions track from an SRT (CEP panel only), or one graphic per caption.
+  // What Add makes: Premiere's own captions track from an SRT (CEP panel only), an SRT file to import by hand
+  // (UXP plugin only), or one graphic per caption.
   const OUTPUTS = {
     captions: {label: 'Captions track'},
+    srt: {label: 'SRT file to import'},
     graphics: {label: 'Graphics, one per caption'},
   };
   const MAX_CAPTIONS = 3000;

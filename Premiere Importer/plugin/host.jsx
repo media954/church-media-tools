@@ -261,41 +261,59 @@ MT.remove = function () {
   } catch (e) { return MT.fail(e); }
 };
 
-// A project item by name, in the project or any bin in it.
-MT.findItem = function (bin, name) {
-  var i, c, found;
-  for (i = 0; i < bin.children.numItems; i++) {
-    c = bin.children[i];
-    if (String(c.name) === name) return c;
-    if (c.children && c.children.numItems) { found = MT.findItem(c, name); if (found) return found; }
+/* Whether two file paths are the same file, compared without case or slash direction; an empty path never
+   matches. MT.findItemByPath finds the project item imported from a file, in the project or any bin in it. */
+MT.samePath = function (a, b) {
+  var norm = function (s) { return String(s || '').replace(/\\/g, '/').toLowerCase(); };
+  return norm(a) !== '' && norm(a) === norm(b);
+};
+MT.findItemByPath = function (bin, path) {
+  for (var i = 0; i < bin.children.numItems; i++) {
+    var c = bin.children[i], found = null, media = '';
+    try { media = c.getMediaPath ? c.getMediaPath() : ''; } catch (e) { media = ''; }
+    if (MT.samePath(media, path)) return c;
+    if (c.children && c.children.numItems) { found = MT.findItemByPath(c, path); if (found) return found; }
   }
   return null;
 };
 
-/* The captions as Premiere's own captions track: the SRT is saved in a "Styled Captions" folder next to
-   the project (or in Documents while the project is unsaved), imported, and turned into a captions
-   track on the open timeline. Its name carries the import id, so the same captions aren't made twice. */
+/* The captions as Premiere's own captions track, in three steps:
+   1. the SRT, saved in a "Styled Captions" folder on the Desktop (Documents if there is none), checked after
+      it is written;
+   2. its project item: the one already imported from that same file, or a fresh import of it (an item that
+      only shares the name is someone else's, and is left alone);
+   3. a captions track from it on the timeline the panel named (a.seqId), checked just before.
+   An item already imported from the file means these captions were made before; scripts can't see captions
+   tracks, so that is reported (already) and only a.force makes the track again, from the same item. */
 MT.captionTrack = function (a) {
   try {
     var s = MT.seq(), root = app.project.rootItem;
-    if (MT.findItem(root, a.name)) return MT.ok({already: true, name: a.name});
-    // On the Desktop, where it is easy to find; Documents if there is no Desktop folder.
+    if (a.seqId && String(s.sequenceID) !== String(a.seqId))
+      return MT.fail('The open timeline is now \u201c' + s.name + '\u201d. Click Add again to add the captions there.', 'sequence-changed');
     var base = (Folder.desktop && Folder.desktop.exists) ? Folder.desktop : Folder.myDocuments;
     var folder = new Folder(base.fsName + '/Styled Captions');
     if (!folder.exists && !folder.create()) return MT.fail('Couldn\u2019t make the Styled Captions folder (' + folder.fsName + ').', 'srt');
     var f = new File(folder.fsName + '/' + a.name);
-    f.encoding = 'UTF-8';
-    f.lineFeed = 'Unix';   // the SRT already has its CRLFs; written as they are
-    if (!f.open('w')) return MT.fail('Couldn\u2019t write the captions file (' + f.fsName + ').', 'srt');
-    f.write('\uFEFF' + a.srt);
-    f.close();
-    app.project.importFiles([f.fsName], true, root, false);
-    var item = MT.findItem(root, a.name);
-    if (!item) return MT.fail('Premiere didn\u2019t import the captions file.', 'srt-import', {path: f.fsName});
+    var item = MT.findItemByPath(root, f.fsName), reused = !!item;
+    if (item && !a.force) return MT.ok({already: true, name: a.name, path: f.fsName});
+    if (!item) {
+      f.encoding = 'UTF-8';
+      f.lineFeed = 'Unix';   // the SRT already has its CRLFs; written as they are
+      if (!f.open('w')) return MT.fail('Couldn\u2019t write the captions file (' + f.fsName + ').', 'srt');
+      var wrote = f.write('\uFEFF' + a.srt), closed = f.close();
+      if (wrote === false || closed === false || !new File(f.fsName).exists)
+        return MT.fail('The captions file couldn\u2019t be saved (' + f.fsName + ').', 'srt');
+      app.project.importFiles([f.fsName], true, root, false);
+      item = MT.findItemByPath(root, f.fsName);
+      if (!item) return MT.fail('Premiere didn\u2019t import the captions file.', 'srt-import');
+    }
     var format = typeof Sequence !== 'undefined' && Sequence.CAPTION_FORMAT_SUBTITLE !== undefined ? Sequence.CAPTION_FORMAT_SUBTITLE : undefined;
-    var made = format === undefined ? s.createCaptionTrack(item, 0) : s.createCaptionTrack(item, 0, format);
-    if (made === false) return MT.fail('Premiere didn\u2019t make a captions track from the file.', 'caption-track', {path: f.fsName});
-    return MT.ok({already: false, name: a.name, path: f.fsName, format: format === undefined ? '' : String(format)});
+    var now = MT.seq();   // checked again right before the track is made
+    if (a.seqId && String(now.sequenceID) !== String(a.seqId))
+      return MT.fail('The open timeline changed while the captions were being prepared. Click Add again.', 'sequence-changed');
+    var made = format === undefined ? now.createCaptionTrack(item, 0) : now.createCaptionTrack(item, 0, format);
+    if (made === false) return MT.fail('Premiere didn\u2019t make a captions track from the file. The file is in the project; click Add again to try once more.', 'caption-track');
+    return MT.ok({already: false, reused: reused, name: a.name, path: f.fsName, format: format === undefined ? '' : String(format)});
   } catch (e) { return MT.fail(e); }
 };
 

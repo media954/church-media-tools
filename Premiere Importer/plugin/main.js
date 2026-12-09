@@ -89,6 +89,7 @@ let busy = '';              // '' | 'adding' | 'testing': one thing at a time
 let stopRequested = false;
 let chosenWords = C.DEFAULTS.maxWords;   // the editor's own setting, kept while a style locks the count
 let resume = null;          // {id, done, total}: a stopped or failed import that can safely carry on
+let rebuild = null;         // an import id whose captions track may be made again from its SRT (CEP)
 let lastReport = '';
 
 // ---- Small DOM helpers that work in UXP and in browsers ------------------------------------------
@@ -137,14 +138,17 @@ function savedLook() {
   return look;
 }
 
-// Only the CEP panel can make a captions track (ExtendScript's createCaptionTrack); the UXP plugin makes graphics.
-const canCaptionTrack = () => env.kind === 'cep';
+/* What Add can make here, the first being the default. Only the CEP panel can make a captions track
+   (ExtendScript's createCaptionTrack). The UXP plugin saves an SRT to import by hand instead: its graphics
+   route can't write the words into the shipped templates (made in Premiere), so it is the second choice. */
+const outputsHere = () => env.kind === 'cep' ? ['captions', 'graphics'] : ['srt', 'graphics'];
+const outputOf = id => outputsHere().includes(id) ? id : outputsHere()[0];
 
 function currentLook() {
   return {preset: $('preset').value || C.DEFAULTS.preset, maxWords: chosenWords,
           cueMode: $('split').checked ? 'split' : 'keep', placement: $('placement').value === 'playhead' ? 'playhead' : 'start',
           colour: C.COLOURS[$('colour').value] ? $('colour').value : 'style',
-          output: canCaptionTrack() && $('output').value === 'captions' ? 'captions' : 'graphics'};
+          output: outputOf($('output').value)};
 }
 
 function rememberLook() {
@@ -160,8 +164,8 @@ function buildMenus(look) {
   for (const id of Object.keys(C.COLOURS)) addOption($('colour'), id, C.COLOURS[id].label);
   setSelect($('colour'), look.colour || 'style');
   clear($('output'));
-  for (const id of Object.keys(C.OUTPUTS)) addOption($('output'), id, C.OUTPUTS[id].label);
-  setSelect($('output'), look.output || C.DEFAULTS.output);
+  for (const id of outputsHere()) addOption($('output'), id, C.OUTPUTS[id].label);
+  setSelect($('output'), outputOf(look.output));
   for (let n = 1; n <= C.MAX_WORDS; n++) addOption($('maxWords'), String(n), String(n));
   setSelect($('preset'), look.preset);
   chosenWords = look.maxWords;
@@ -242,7 +246,7 @@ function makePlan(info, look, captions, words) {
 
 function importIdFor(info, look, words, offset) {
   const settings = {preset: look.preset, words, cueMode: look.cueMode, offset, sequence: String(info.guid)};
-  if (look.output === 'captions') settings.output = 'captions';   // older ids stay as they were
+  if (look.output !== 'graphics') settings.output = look.output;   // older ids stay as they were
   else if (look.colour && look.colour !== 'style') settings.colour = C.textColour(look).hex;
   return C.importId(picked.text, settings);
 }
@@ -282,10 +286,10 @@ function render() {
   sample(captions, look);
 
   // What Add makes
-  const asTrack = look.output === 'captions';
-  setHidden($('outputRow'), !canCaptionTrack());
-  setHidden($('outputNote'), !asTrack);
-  setHidden($('colourRow'), asTrack);
+  const asTrack = look.output === 'captions', asSrt = look.output === 'srt';
+  setHidden($('outputRow'), false);
+  show('outputNote', OUTPUT_NOTES[look.output] || '');
+  setHidden($('colourRow'), asTrack || asSrt);
 
   // Placement and plan
   if (seq && captions) {
@@ -299,6 +303,7 @@ function render() {
   const count = plan ? plan.frames.length : captions ? captions.length : 0;
   let label = count ? `Add ${plural(count, 'caption', 'captions')} to timeline` : 'Add captions to timeline';
   if (asTrack) label = count ? `Add ${plural(count, 'caption', 'captions')} as a captions track` : 'Add as a captions track';
+  if (asSrt) label = count ? `Save ${plural(count, 'caption', 'captions')} as an SRT` : 'Save as an SRT';
   else if (plan && resume && resume.id === importIdFor(seq, look, words, plan.offset) && resume.done < resume.total) {
     label = `Add the remaining ${plural(resume.total - resume.done, 'caption', 'captions')}`;
   }
@@ -396,11 +401,24 @@ const STAGES = {
   track: 'Add an empty video track above your clips (Sequence › Add Tracks…), then click Add again.',
   template: 'The plugin’s templates couldn’t be read. Reinstall Import Styled Captions.',
   insert: 'Check that the caption track isn’t locked, then click Add again.',
-  text: 'The template’s text couldn’t be set. In Troubleshooting, run Insert test graphics… on a spare timeline and share Copy details.',
+  text: 'Scripts can’t write the words of the templates that come with the panel (they were made in Premiere). Set Add as '
+    + 'to Captions track (CEP panel) or SRT file to import (this plugin), then click again.',
   transaction: 'Premiere didn’t accept the change. Click Add again; captions already added are kept.',
   readback: 'A caption came out different from what was asked, so it was taken out again. Share Copy details.',
   cleanup: 'A half-made caption may be left on the timeline. Delete it by hand, then click Add again.',
   captions: 'Save the project, then click Add again. If it still stops, share Copy details.',
+  srt: 'Click Save again and pick a folder you can write to, such as Desktop or Documents.',
+};
+
+// The note under Add as, for each output.
+const OUTPUT_NOTES = {
+  captions: 'Premiere’s own captions track. To style it, select the track and pick a Track Style in Properties. If the '
+    + 'timeline already has a Subtitle captions track, Premiere puts them on it, replacing captions at the same times '
+    + '(Edit › Undo brings those back).',
+  srt: 'Saves the captions, grouped and timed as set here, as an SRT. You import it into Premiere and drop it on the '
+    + 'timeline yourself; the panel says how when it’s saved.',
+  graphics: 'One graphic per caption, from the style’s template. With the templates that come with the panel this '
+    + 'stops at the first caption: Premiere doesn’t let scripts write the words of templates made in Premiere.',
 };
 
 function newAttempt(kind, look) {
@@ -458,7 +476,7 @@ function reportText(attempt) {
     lines.push(`Result: Done. Added and verified: ${attempt.committed} of ${attempt.total}.`);
   }
   if (look.preset) {
-    lines.push(`Settings: ${C.PRESETS[look.preset].label}, ${look.output === 'captions' ? 'captions track' : `${C.textColour(look).label} text`}, ${C.wordsFor(look)} words, ${picked ? `${picked.parsed.timing} timing` : 'no file'}`
+    lines.push(`Settings: ${C.PRESETS[look.preset].label}, ${look.output === 'captions' ? 'captions track' : look.output === 'srt' ? 'SRT file' : `${C.textColour(look).label} text`}, ${C.wordsFor(look)} words, ${picked ? `${picked.parsed.timing} timing` : 'no file'}`
       + `${picked && picked.parsed.timing === 'cue' ? `, ${look.cueMode === 'split' ? 'split' : 'kept'}` : ''}, start at ${look.placement === 'playhead' ? 'playhead' : 'timeline start'}`);
   }
   if (attempt.seq) {
@@ -877,6 +895,15 @@ function failureText(attempt, e) {
   return text.trim();
 }
 
+// Saves an SRT where the editor picks (UXP plugin): returns its path, or '' when the save was cancelled.
+async function saveSrt(name, srt) {
+  const fs = uxp.storage.localFileSystem;
+  const file = await fs.getFileForSaving(name, {types: ['srt']});
+  if (!file) return '';
+  await file.write('﻿' + srt, {format: uxp.storage.formats.utf8});
+  return String(file.nativePath || file.name || name);
+}
+
 async function addCaptions() {
   if (busy || env.kind === 'broken') return;
   const look = currentLook();
@@ -908,23 +935,54 @@ async function addCaptions() {
       finished = true;
       return;
     }
-    if (!info.cep && C.textColour(look).custom) {
+    if (!info.cep && look.output === 'graphics' && C.textColour(look).custom) {
       throw problem(`${C.textColour(look).label} text needs the CEP panel (Window › Extensions › Import Styled Captions); this UXP `
         + 'plugin can’t change a template’s colour. Set Text colour to Style default to add them here.', 'preflight');
     }
     id = importIdFor(info, look, words, plan.offset);
-    if (look.output === 'captions') {
+    if (look.output === 'srt') {
       const name = C.srtName(id, look);
-      const made = await step(attempt, 'captions', () => host('captionTrack', {name, srt: C.toSrt(plan.frames, info.tpf)}));
-      if (made.already) {
-        feedback(`These captions are already in the project as “${name}”. Nothing was added. To make them again, delete that item `
-          + 'from the Project panel first.', 'done');
+      const saved = await step(attempt, 'srt', () => saveSrt(name, C.toSrt(plan.frames, info.tpf)));
+      if (!saved) {
+        feedback('Nothing was saved.', 'done');
       } else {
         attempt.committed = plan.frames.length;
-        noteStep(attempt, 'captions', true, `${plural(plan.frames.length, 'caption', 'captions')}${made.format ? `, format ${made.format}` : ''}`);
+        noteStep(attempt, 'srt', true, plural(plan.frames.length, 'caption', 'captions'));
+        feedback(`Saved ${plural(plan.frames.length, 'caption', 'captions')} as “${saved}”. To put them on the timeline: `
+          + 'File › Import that SRT, then drag it from the Project panel onto the timeline at the very start (00:00); '
+          + 'Premiere makes a captions track from it. '
+          + (plan.offset ? 'The playhead start is already in the SRT’s times, so drop it at the start, not at the playhead. ' : '')
+          + 'To style them, select the captions track and pick a Track Style in Properties. '
+          + 'The CEP panel (Import Styled Captions (CEP).zip, then Window › Extensions › Import Styled Captions) does this in one click.', 'done');
+      }
+      finished = true;
+      return;
+    }
+    if (look.output === 'captions') {
+      const name = C.srtName(id, look);
+      const force = rebuild === id;
+      let made;
+      try {
+        made = await step(attempt, 'captions', () => host('captionTrack', {name, srt: C.toSrt(plan.frames, info.tpf), seqId: String(info.guid), force}));
+      } catch (e) {
+        // The SRT is in the project but no track was made: the next Add makes the track from it, without asking.
+        rebuild = e.code === 'caption-track' ? id : null;
+        throw e;
+      }
+      if (made.already) {
+        rebuild = id;
+        feedback(`These captions were added before, from “${name}”. Premiere doesn’t let scripts check whether that captions `
+          + 'track is still on this timeline, so nothing was added. To put them on the timeline again from the same file, '
+          + 'click Add again (Premiere replaces captions at the same times on a Subtitle captions track).', 'done');
+      } else {
+        rebuild = null;
+        attempt.committed = plan.frames.length;
+        noteStep(attempt, 'captions', true, `${plural(plan.frames.length, 'caption', 'captions')}${made.reused ? ', from the SRT already in the project' : ''}`
+          + `${made.format ? `, format ${made.format}` : ''}`);
         feedback(`Added ${plural(plan.frames.length, 'caption', 'captions')} as a captions track, from “${name}” (saved in `
           + `${made.path ? `“${made.path.replace(/[\\/][^\\/]*$/, '')}”` : 'a Styled Captions folder on the Desktop'}). `
-          + 'To style them, select the captions track and pick a Track Style in Properties.', 'done');
+          + 'To style them, select the captions track and pick a Track Style in Properties. For a graphic per caption, '
+          + 'select the new captions, right-click and choose Upgrade caption to graphic.', 'done');
       }
       finished = true;
       return;

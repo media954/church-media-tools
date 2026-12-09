@@ -2,6 +2,38 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.19.0: The UXP plugin saves an SRT; the CEP captions track retries safely
+
+**Import Styled Captions 2.2.0** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.2.0%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.2.0.ccx))
+
+Fixes what the December 9 review found (`docs/claude-prompts/`).
+
+- **The UXP plugin (.ccx) now saves an SRT by default.**
+  - Its graphics route can't write the words of the shipped templates, so it always stopped at the first caption.
+  - **Add as › SRT file to import** saves the captions, grouped and timed as set, and says how to import them and where to drop them.
+  - With Start at Playhead, the panel says to drop the SRT at the start, so the playhead offset isn't applied twice.
+  - Graphics is still there as the second choice, with a note that it stops at the first caption.
+- **CEP panel: the captions track retries safely.**
+  - The SRT's project item is matched by its file, not its name.
+  - A refused captions track is made on the next Add, from the SRT already imported.
+  - Captions added before get a plain explanation, and the next Add puts them on again without a second import.
+  - It no longer asks you to delete a project item.
+- **CEP panel: the open timeline is checked again** right before the captions go on. If you switched timelines, it stops.
+- **Warning added:** when the timeline already has a Subtitle captions track, Premiere puts the captions on that track and replaces captions at the same times. Edit › Undo brings them back.
+- **Media Tools:** the finished Captions screen names the panel's menu, Window › Extensions › Import Styled Captions.
+
+### What was checked, and where
+
+**Mock tests** (browser): `core.test.html` 42 of 42 and `panel.test.html` 55 of 55.
+
+**Real Premiere 26.2.2 on Windows:**
+
+- the editor added captions with the panel's buttons, and the SRT went to Desktop › Styled Captions;
+- the new host step made the captions, found them again by their file, rebuilt from the same item, and refused a wrong timeline;
+- Premiere's History showed that it overwrites onto an existing Subtitle track.
+
+**Not checked:** the UXP SRT route in real Premiere, and anything on the Mac.
+
 ## 1.18.2: The captions SRT is saved on the Desktop
 
 **Import Styled Captions 2.1.2** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.1.2%20(CEP).zip))
