@@ -1611,7 +1611,7 @@ async function addCaptions() {
       const style = C.preset(look.preset);
       let message = `Added ${plural(added, 'caption', 'captions')} ${where}.`;
       if (earlier.names.length) message += ` ${attempt.committed} in all, with the ${earlier.names.length} from before.`;
-      if (run.lookMissed) message += ` The style’s effects couldn’t be put on caption${run.lookMissed.length === 1 ? '' : 's'} `
+      if (run.lookMissed) message += ` The style’s effects didn’t fully go on caption${run.lookMissed.length === 1 ? '' : 's'} `
         + `${run.lookMissed.slice(0, 8).join(', ')}${run.lookMissed.length > 8 ? '…' : ''}; Copy details says why.`;
       else if (addedEffects(run.effects).length) glow = true;
       if (style.glow && !glow) message += ` For the glow, select the captions on V${track.index + 1} and drag ${GLOW} onto them from the Effects panel.`;
@@ -2058,6 +2058,13 @@ function plainValue(v) {
   }
   return null;
 }
+const valueText = p => p.point ? `(${p.point.join(', ')})` : p.color ? `rgba(${p.color.join(', ')})` : String(p.v);
+// Effects by name with how many of each: "Tint ×3, Drop Shadow ×16".
+function effectCounts(names) {
+  const counts = new Map();
+  for (const n of names) counts.set(n, (counts.get(n) || 0) + 1);
+  return Array.from(counts, ([n, c]) => c > 1 ? `${n} ×${c}` : n).join(', ');
+}
 const plainKey = p => JSON.stringify(p.point ? {point: p.point} : p.color ? {color: p.color} : {v: p.v});
 function liveValue(p) {
   try {
@@ -2144,11 +2151,21 @@ async function applyLook(info, item, effects) {
       let now = null;
       try { now = plainValue(C.unwrapValue(await param.getStartValue())); } catch (e) { /* set it anyway */ }
       if (now && plainKey(now) === plainKey(p)) continue;
-      changes.push({param, p});
+      changes.push({param, p, k});
     }
   }
   if (changes.length) await transact(info, 'Caption look', action => changes.forEach(({param, p}) =>
     action.addAction(param.createSetValueAction(param.createKeyframe(liveValue(p)), true))));
+  /* Premiere's yes isn't proof: on the Mac (2.7.1) the effects went on but the editor saw no glow. Each setting is
+     read back; any that didn't take are named, with what was wanted and what's there. */
+  const off = [];
+  for (const {param, p, k} of changes) {
+    let now = null;
+    try { now = plainValue(C.unwrapValue(await param.getStartValue())); } catch (e) { /* unreadable, said below */ }
+    if (!now || plainKey(now) !== plainKey(p))
+      off.push(`${effects[k].name} › ${p.name || `control ${p.i + 1}`}: wanted ${valueText(p)}, got ${now ? valueText(now) : 'nothing readable'}`);
+  }
+  if (off.length) throw new Error(`${off.length} of ${plural(changes.length, 'setting', 'settings')} didn’t take: ${off.slice(0, 6).join('; ')}${off.length > 6 ? '; …' : ''}`);
   return `${plural(missing.length, 'effect', 'effects')} added${missing.length ? ` (${missing.map(e => e.name).join(', ')})` : ''}, `
     + `${plural(changes.length, 'setting', 'settings')} set`;
 }
@@ -2210,15 +2227,20 @@ async function styleFromCaption(mode) {
     show('styleError', C.errorInfo(e).message);
     return;
   } finally { readingLook = false; render(); }
+  for (const e of got.effects.filter(x => !STANDARD.test(x.name)).slice(0, 6))
+    log.push(`  ${e.name}: ${e.params.map(p => `${p.name || p.i + 1} ${valueText(p)}`).join(' | ')}`);
   log.push(`Read: font ${got.font || 'unknown'}, ${plural(got.copied, 'text setting', 'text settings')} changed from the style's own, `
     + `${got.effects.map(e => `${e.name} [${e.matchName}] ${e.params.length}`).join(', ') || 'no effects'}`);
   store(STYLE_LOG_KEY, log.join('\n'));
   setHidden($('styleNote'), true);
   pendingStyle = Object.assign(got, {mode, target});
   const effects = addedEffects(got.effects);
+  const repeated = effects.length !== new Set(effects).size;
   $('styleFrom').textContent = `From “${got.clipName}”: ${got.font || 'its font'}, with its size, colour and position`
-    + `${effects.length ? `, and ${effects.join(', ')}` : ', no added effects'}.`
-    + (mode === 'update' ? ` It replaces ${style.label}’s look.` : '');
+    + `${effects.length ? `, and ${effectCounts(effects)}` : ', no added effects'}.`
+    + (mode === 'update' ? ` It replaces ${style.label}’s look.` : '')
+    + (effects.length > 8 && repeated ? ` That’s ${effects.length} effects on every caption. If the glow went on this caption more than once`
+      + ' (a caption placed with this style already has it), take the extra copies off, save, and try again: that many slows Premiere down.' : '');
   setHidden($('styleNameRow'), mode === 'update');
   setHidden($('styleOneWordRow'), mode === 'update');
   $('styleSave').textContent = mode === 'update' ? `Update ${style.label}` : 'Save this style';

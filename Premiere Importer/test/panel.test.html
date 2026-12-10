@@ -81,8 +81,9 @@ const MOCK = String.raw`
   function makeComp(matchName, displayName, values) {
     const params = values.map((v, i) => {
       let value = v;
+      // settingsIgnored: Premiere accepts a setting and leaves the value as it was
       return {displayName: displayName + ' ' + (i + 1), isTimeVarying: () => false, getStartValue: async () => ({value}),
-              createKeyframe: x => ({x}), createSetValueAction: kf => { needLock(); return {run() { value = kf.x; }}; }, _get: () => value};
+              createKeyframe: x => ({x}), createSetValueAction: kf => { needLock(); return {run() { if (!T.settingsIgnored) value = kf.x; }}; }, _get: () => value};
     });
     return {getMatchName: async () => matchName, getDisplayName: async () => displayName,
             getParamCount: () => params.length, getParam: i => params[i], _params: params, _name: displayName};
@@ -832,6 +833,26 @@ test('Without a TextDecoder, as in Premiere, bytes that aren’t text don’t st
   ok(/Updated “White single-word”/.test(P.text('styleNote')), P.text('styleNote'));
 });
 
+test('Settings Premiere says yes to but doesn’t keep are found and named; a glow on a caption several times is pointed out', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, standardComps: true, effectNames: {'AE.ADBE Glo2': 'Glow'}});
+  await P.select('preset', 'white');
+  const item = styledCaption(P);
+  for (let i = 0; i < 9; i++) item._comps.push(P.T.makeComp('AE.ADBE Drop Shadow', 'Drop Shadow', [{red: 1, green: 0.8, blue: 0.2, alpha: 1}, 50]));
+  await styleFromSelection(P, 'updateStyle');
+  ok(/and Glow, Drop Shadow ×9\. It replaces White single-word’s look\. That’s 10 effects on every caption\. If the glow went on this caption more than once/.test(P.text('styleFrom')), P.text('styleFrom'));
+  ok(/Drop Shadow: Drop Shadow 1 rgba\(1, 0\.8, 0\.2, 1\) \| Drop Shadow 2 50/.test(localStorage.getItem('mediaTools.styledCaptions.lastStyle')), localStorage.getItem('mediaTools.styledCaptions.lastStyle'));
+  P.click('styleSave');
+  await tick(); await tick();
+  P.T._seq._video[1].length = 0;
+  P.T.settingsIgnored = true;
+  await P.choose(ONE_CUE);
+  const said = await P.add();
+  ok(/The style’s effects didn’t fully go on captions 1, 2, 3/.test(said), said);
+  P.click('troubleToggle');
+  ok(/FAIL look \(caption 1: 22 of 22 settings didn’t take: Motion › Motion 2: wanted 120, got 100; Glow › Glow 1: wanted 25, got 0; .*Drop Shadow › Drop Shadow 1: wanted rgba\(1, 0\.8, 0\.2, 1\), got 0;/.test(P.text('lastReport')),
+     (P.text('lastReport').match(/.*look.*/g) || []).join(' // '));
+});
+
 test('A style of your own stays after the panel closes, and Remove takes it away after asking', async () => {
   const P = await panel({sequence: {name: 'Short 4x5'}, standardComps: true});
   styledCaption(P);
@@ -902,7 +923,7 @@ test('If Premiere won’t put a style’s effect on, the captions still go in an
   P.T.filterFails = true;
   await P.choose(ONE_CUE);
   const said = await P.add();
-  ok(/^Added 1 caption on V2\. The style’s effects couldn’t be put on caption 1; Copy details says why\./.test(said), said);
+  ok(/^Added 1 caption on V2\. The style’s effects didn’t fully go on caption 1; Copy details says why\./.test(said), said);
   P.click('troubleToggle');
   ok(/FAIL look \(caption 1: Premiere couldn’t make Glow: Unknown effect\)/.test(P.text('lastReport')), (P.text('lastReport').match(/.*look.*/g) || []).join(' // '));
 });

@@ -5,6 +5,23 @@ of the repository, under the Media Tools release they came with. A panel release
 number, so the Media Downloader app doesn't offer an update for it. Update the panel from its own **Update to …**
 button, or install the `.ccx` from `release/`.
 
+## 2.7.2: Each caption's effect settings are checked
+
+**Import Styled Captions 2.7.2** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.7.2%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.7.2.ccx))
+
+On the Mac (2.7.1), Update White saved, and Add put the effects on all 72 captions ("13 effects added, 45
+settings set" per caption, then 19 and 66). But the editor saw no glow, and Premiere crashed once. The caption
+White was updated from had the glow on it three times (Tint ×3, Drop Shadow ×16): it was a caption the panel had
+already given the glow.
+
+- After setting a caption's effects, each setting is read back. Any that didn't take are named in the report
+  (effect › control: wanted, got), and the end message lists those captions.
+- Taking a style shows effects with counts (Drop Shadow ×16). It warns when a caption has more than 8 added
+  effects with repeats: the glow may be on it more than once, which slows Premiere down.
+- The style log lists the added effects' values (colours as rgba), for Send to GitHub.
+- Tests: panel 101/101 (Premiere accepting settings and not keeping them; a glow on a caption 9 times), core
+  49/49. Not yet run in Premiere.
+
 ## 2.7.1: Update White works in Premiere
 
 **Import Styled Captions 2.7.1** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.7.1%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.7.1.ccx))
