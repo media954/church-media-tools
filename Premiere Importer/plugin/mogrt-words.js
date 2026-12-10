@@ -689,6 +689,41 @@
     return {xml: out, effects: effects.length};
   }
 
+  // A template without effects added by 2.8.3: its clip's chain keeps the text alone. Returns the kit and how many
+  // effects were taken out.
+  function withoutEffects(kit) {
+    const project = kit && kit.files && kit.files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
+    if (!project) return {kit, removed: 0};
+    const MARK = '\u0000MT-RECORD\u0000';
+    const xml = project.head + MARK + project.tail;
+    const byId = objectsOf(xml);
+    const clip = clipItems(xml, byId).find(c => textParams(xml, byId, c.chain));
+    if (!clip) return {kit, removed: 0};
+    const effects = clipEffectXml(xml, byId, clip.chain);
+    if (!effects.length) return {kit, removed: 0};
+    const cut = [];
+    for (const e of effects) for (const id of e.ids) { const o = byId.get(id); if (o) cut.push([o.start, o.end]); }
+    if (effects.some(e => e.uids.length)) {
+      const byUid = uidObjects(xml);
+      for (const e of effects) for (const id of e.uids) { const o = byUid.get(id); if (o) cut.push([o.start, o.end]); }
+    }
+    const refs = new Set(effects.map(e => e.ids[0]));
+    let out = xml;
+    for (const [from, to] of cut.sort((a, b) => b[0] - a[0])) {
+      const lineStart = out.lastIndexOf('\n', from) + 1;
+      const pre = /^[ \t]*$/.test(out.slice(lineStart, from)) ? lineStart : from;
+      const post = out[to] === '\n' ? to + 1 : to;
+      out = out.slice(0, pre) + out.slice(post);
+    }
+    out = out.replace(/[ \t]*<Component Index="\d+" ObjectRef="(\d+)"\/>\n?/g, (m, id) => refs.has(id) ? '' : m);
+    const at = out.indexOf(MARK);
+    const clean = JSON.parse(JSON.stringify(kit));
+    const target = clean.files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
+    target.head = out.slice(0, at);
+    target.tail = out.slice(at + MARK.length);
+    return {kit: clean, removed: effects.length};
+  }
+
   function restyleKit(kit, look) {
     const MARK = '\u0000MT-RECORD\u0000';
     const project = kit.files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
@@ -718,8 +753,9 @@
     }
     let out = xml;
     for (const e of edits.sort((a, b) => b.from - a.from)) out = out.slice(0, e.from) + e.body + out.slice(e.to);
-    const carried = withEffects(out, clip.chain, look.effectXml || []);
-    out = carried.xml;
+    /* 2.8.3 put the effects into the template here (withEffects); on the Mac Premiere crashed after it, so the
+       template stays the text alone. withEffects is kept for a later, tested try. */
+    const carried = {effects: 0};
     const at = out.indexOf(MARK);
     const restyled = JSON.parse(JSON.stringify(kit));
     const target = restyled.files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
@@ -732,5 +768,5 @@
   }
 
   return {fromBase64, toBase64, utf8, crc32, gzipStored, zipStored, rewriteRecord, mogrtWithWords, identities, MAGIC,
-          inflateRaw, gunzip, readZip, recordStrings, kitFromMogrt, clipTextLook, restyleKit, recordWords, utf8Text};
+          inflateRaw, gunzip, readZip, recordStrings, kitFromMogrt, clipTextLook, restyleKit, recordWords, utf8Text, withEffects, withoutEffects};
 }));

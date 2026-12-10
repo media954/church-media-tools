@@ -5,6 +5,20 @@ of the repository, under the Media Tools release they came with. A panel release
 number, so the Media Downloader app doesn't offer an update for it. Update the panel from its own **Update to …**
 button, or install the `.ccx` from `release/`.
 
+## 2.8.4: Effects stay out of the templates again (2.8.3 crashed Premiere)
+
+**Import Styled Captions 2.8.4** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.4%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.4.ccx))
+
+The editor said the 2.8.3 update crashed Premiere, and Creative Cloud then couldn't install the plugin. No report
+came. The likely cause is 2.8.3's new step: copied effects put inside each caption's template, which Premiere had
+never been given.
+
+- Styles no longer put effects into their template; the panel adds them, as in 2.8.2.
+- Styles saved by 2.8.3 are cleaned when the panel opens: the copied effects come out of their template, which is
+  then as Premiere made it.
+- The style log still lists the effects found in the saved project (controls, animated, private data).
+- Tests: panel 109/109, core 49/49. Not yet run in Premiere.
+
 ## 2.8.3: A style copies its effects exactly, bought presets included
 
 **Import Styled Captions 2.8.3** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.3%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.3.ccx))

@@ -2114,8 +2114,24 @@ function updatedLooks() {
 
 const isUpdated = id => !!(C.PRESETS[id] && !C.PRESETS[id].custom && updatedLooks()[id]);
 
+/* Styles saved by 2.8.3 had their effects inside the template; Premiere crashed after that on the Mac. Those
+   templates are cleaned once (the effects stay in the style's list and go on by the panel, as in 2.8.2). */
+function cleanCarriedEffects() {
+  let removed = 0;
+  const clean = kit => { if (!kit || !kit.files) return kit; const r = M.withoutEffects(kit); removed += r.removed; return r.kit; };
+  try {
+    const list = myStyles();
+    const styles = list.map(s => Object.assign({}, s, {kit: clean(s.kit)}));
+    const looks = updatedLooks();
+    for (const id of Object.keys(looks)) if (looks[id] && looks[id].kit) looks[id] = Object.assign({}, looks[id], {kit: clean(looks[id].kit)});
+    if (removed) { saveStyles(styles); saveLooks(looks); }
+  } catch (e) { /* left as it is; Remove or Put back the original still work */ }
+  return removed;
+}
+
 function loadStyles() {
   const kits = window.MTTemplateKits || (window.MTTemplateKits = {});
+  if (M && typeof M.withoutEffects === 'function') cleanCarriedEffects();
   for (const s of myStyles()) {
     try { C.addStyle(s.id, s); kits[s.id + '.mogrt'] = s.kit; } catch (e) { /* a broken entry is left out */ }
   }
@@ -2319,9 +2335,9 @@ async function selectedLook(log = []) {
   log.push(look.record ? `Text: a ${look.record.raw.length}-byte record and ${Object.keys(look.params).length} text controls`
     : `Text: no text record found, so the style keeps its own font, size and colour. Source Text holds ${look.why}`);
   const fx = look.effectXml || [];
-  log.push(fx.length ? `Copied exactly into the style’s template: ${fx.map(e => `${e.name} (${e.params} controls`
+  log.push(fx.length ? `In the saved project (not copied, see 2.8.4): ${fx.map(e => `${e.name} (${e.params} controls`
       + `${e.keyframes ? `, ${e.keyframes} animated` : ''}${e.privateBytes > 1 ? `, ${e.privateBytes} bytes of private data` : ''})`).join(', ')}`
-    : 'Copied exactly: no added effects in the saved project');
+    : 'In the saved project: no added effects');
   const base = C.preset(currentLook().preset);
   const kit = (window.MTTemplateKits || {})[base.template];
   if (!kit) throw new Error(`The plugin is missing the template for ${base.label}.`);

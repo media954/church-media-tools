@@ -907,8 +907,13 @@ test('A bought preset’s effects are copied exactly into the style’s template
   const look = M.clipTextLook(xml, {name: 'Caption 0001 [mtx]'});
   eq(look.effectXml.map(e => [e.name, e.params, e.keyframes, e.privateBytes, e.ids.length, e.uids.length]),
      [['Drop Shadow', 2, 1, 8, 3, 1]], 'the effect and everything it refers to');
-  const got = M.restyleKit(kits['White single-word.mogrt'], look);
-  eq(got.effectsCarried, 1, 'carried');
+  eq(M.restyleKit(kits['White single-word.mogrt'], look).effectsCarried, 0, 'not put into templates since 2.8.4');
+  const white = kits['White single-word.mogrt'];
+  const wp = white.files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
+  const carriedXml = M.withEffects(wp.head + '\u0000MT-RECORD\u0000' + wp.tail, '62', look.effectXml).xml;
+  const got = {kit: JSON.parse(JSON.stringify(white))};
+  const gp = got.kit.files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
+  [gp.head, gp.tail] = carriedXml.split('\u0000MT-RECORD\u0000');
   const t = got.kit.files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
   const out = t.head + t.tail;
   ok(/<Component Index="0" ObjectRef="69"\/>\s*<Component Index="1" ObjectRef="102"\/>/.test(out), 'listed after the text, new ID');
@@ -919,6 +924,30 @@ test('A bought preset’s effects are copied exactly into the style’s template
   ok(out.trimEnd().endsWith('</PremiereData>'), 'still one project');
   const caption = M.gunzip(M.readZip(M.readZip(M.mogrtWithWords(got.kit, 'HELLO')).find(f => /prgraphic/.test(f.name)).data)[0].data);
   ok(M.utf8Text(caption).includes('AE.ADBE Drop Shadow'), 'each caption’s template carries it');
+  // 2.8.4 takes it back out: the same template as before, byte for byte
+  const back = M.withoutEffects(got.kit);
+  eq(back.removed, 1, 'taken out');
+  const bp = back.kit.files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
+  eq(bp.head + bp.tail, wp.head + wp.tail, 'as Premiere made it');
+  eq(M.withoutEffects(white).removed, 0, 'a clean template is left alone');
+});
+
+test('Styles saved by 2.8.3 with effects in their template are cleaned when the panel opens', async () => {
+  const P0 = await panel({sequence: {name: 'Short 4x5'}});
+  const M = P0.w.MTMogrt, white = P0.w.MTTemplateKits['White single-word.mogrt'];
+  const wp = white.files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
+  const fx = [{matchName: 'AE.ADBE Drop Shadow', name: 'Drop Shadow', ids: ['900'], uids: [], params: 0, keyframes: 0, privateBytes: 0,
+    objects: ['<VideoFilterComponent ObjectID="900" ClassID="d"><Component Version="7"><ID>4</ID></Component><MatchName>AE.ADBE Drop Shadow</MatchName></VideoFilterComponent>']}];
+  const [head, tail] = M.withEffects(wp.head + '\u0000MT-RECORD\u0000' + wp.tail, '62', fx).xml.split('\u0000MT-RECORD\u0000');
+  const kit = JSON.parse(JSON.stringify(white));
+  const kp = kit.files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
+  kp.head = head; kp.tail = tail;
+  localStorage.setItem('mediaTools.styledCaptions.looks', JSON.stringify({white: {kit, effects: []}}));
+  const P = await panel({sequence: {name: 'Short 4x5'}, keepSettings: true});
+  const saved = JSON.parse(localStorage.getItem('mediaTools.styledCaptions.looks')).white.kit;
+  const sp = saved.files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
+  ok(!(sp.head + sp.tail).includes('AE.ADBE Drop Shadow'), 'the effect is out of the saved template');
+  ok(!(P.w.MTTemplateKits['White single-word.mogrt'].files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined).tail).includes('ObjectRef="102"'), 'and the one in use');
 });
 
 test('The text record is found under its BinaryHash when Premiere keeps it elsewhere in the project', async () => {
