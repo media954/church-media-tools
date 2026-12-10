@@ -513,6 +513,60 @@
     return out;
   }
 
+  /* The effects the editor added to a clip, exactly as Premiere saved them: each component with every object it
+     refers to (its controls, keyframes, private data). A bought preset can hold more than the controls Premiere's
+     API shows (the Mac, 2.8.2: the same visible settings, made by hand, didn't glow), so the style copies all of it.
+     [{matchName, name, objects: [text], ids: [id], uids: [uid], params, keyframes, privateBytes}] */
+  const BUILT_IN = /^AE\.ADBE (Text|Opacity|Motion|Graphic Group|Time Remapping)$/;
+  function uidObjects(xml) {
+    const byUid = new Map();
+    const re = /<(\w+) ObjectUID="([0-9a-f-]+)"[^>]*>/g;
+    let m;
+    while ((m = re.exec(xml))) {
+      const close = xml.indexOf(`</${m[1]}>`, re.lastIndex);
+      if (close >= 0) byUid.set(m[2], {start: m.index, end: close + m[1].length + 3});
+    }
+    return byUid;
+  }
+  function clipEffectXml(xml, byId, chainId) {
+    const chain = byId.get(chainId);
+    if (!chain) return [];
+    let byUid = null;
+    const out = [];
+    for (const m of inner(xml, chain).matchAll(/<Component Index="\d+" ObjectRef="(\d+)"/g)) {
+      const comp = byId.get(m[1]);
+      if (!comp) continue;
+      const body = inner(xml, comp);
+      const matchName = (body.match(/<MatchName>([^<]*)<\/MatchName>/) || [])[1] || '';
+      if (!matchName || BUILT_IN.test(matchName)) continue;
+      const ids = [], uids = [], seen = new Set(), queue = [m[1]];
+      while (queue.length) {
+        const id = queue.shift();
+        if (seen.has(id)) continue;
+        seen.add(id);
+        let text;
+        if (/^\d+$/.test(id)) { const o = byId.get(id); if (!o) continue; text = xml.slice(o.start, o.end); ids.push(id); }
+        else {
+          byUid = byUid || uidObjects(xml);
+          const o = byUid.get(id);
+          if (!o) continue;
+          text = xml.slice(o.start, o.end); uids.push(id);
+        }
+        for (const r of text.matchAll(/ObjectRef="(\d+)"/g)) queue.push(r[1]);
+        for (const r of text.matchAll(/ObjectURef="([0-9a-f-]+)"/g)) queue.push(r[1]);
+      }
+      const objects = ids.map(id => { const o = byId.get(id); return xml.slice(o.start, o.end); })
+        .concat(uids.map(id => { const o = byUid.get(id); return xml.slice(o.start, o.end); }));
+      const all = objects.join('');
+      const priv = (body.match(/<PremiereFilterPrivateData[^>]*>([^<]*)</) || [])[1] || '';
+      out.push({matchName, name: entities((body.match(/<DisplayName>([^<]*)<\/DisplayName>/) || [])[1] || matchName),
+                objects, ids, uids, params: (body.match(/<Param Index=/g) || []).length,
+                keyframes: (all.match(/<Keyframes>[^<]*\S/g) || []).length,
+                privateBytes: Math.max(0, Math.floor(priv.replace(/\s/g, '').length * 3 / 4) - (priv.match(/=/g) || []).length)});
+    }
+    return out;
+  }
+
   function clipTextLook(xml, want) {
     const byId = objectsOf(xml);
     let clips = clipItems(xml, byId).filter(c => c.name === want.name);
@@ -557,7 +611,7 @@
       why = first ? `${first.tag}: ` + inner(xml, first).replace(/>([^<]{24,})</g, (m, c) => `>[${c.trim().length} chars]<`)
         .replace(/\s+/g, ' ').trim().slice(0, 600) : 'no controls';
     }
-    return {params: out, record, why};
+    return {params: out, record, why, effectXml: clipEffectXml(xml, byId, clips[0].chain)};
   }
 
   /* The caption's words in a text record: a referenced string that isn't a font name (BebasNeue-Regular) or
@@ -594,6 +648,47 @@
   /* A style's template with a caption's look: its text record (words, font, size, colour, box) and every other
      text parameter (position, scale, rotation, ...) taken from the caption, when the two line up (same parameter
      numbers, same kinds). Returns {kit, font, copied}. */
+  /* The template's clip with these effects on it: their objects get new ObjectIDs (and UIDs) after the template's
+     own, each component its own ID in the chain, and the chain lists them after the text. */
+  function withEffects(xml, chainId, effects) {
+    if (!effects.length) return {xml, effects: 0};
+    const byId = objectsOf(xml);
+    const chain = byId.get(chainId);
+    const end = xml.lastIndexOf('</PremiereData>');
+    if (!chain || end < 0 || end < chain.end) throw new Error('The style’s template can’t take effects (its clip wasn’t found).');
+    let next = Math.max(0, ...Array.from(xml.matchAll(/ObjectID="(\d+)"/g), m => Number(m[1]))) + 1;
+    const ids = new Map(), uids = new Map();
+    for (const e of effects) {
+      for (const id of e.ids) if (!ids.has(id)) ids.set(id, String(next++));
+      for (const id of e.uids) if (!uids.has(id)) uids.set(id, uuid());
+    }
+    const chainText = inner(xml, chain);
+    let compId = Math.max(3, ...Array.from(chainText.matchAll(/<Default\w+ComponentID>(\d+)</g), m => Number(m[1])));
+    for (const m of chainText.matchAll(/<Component Index="\d+" ObjectRef="(\d+)"/g)) {
+      const c = byId.get(m[1]);
+      const id = c && inner(xml, c).match(/<ID>(\d+)<\/ID>/);
+      if (id) compId = Math.max(compId, Number(id[1]));
+    }
+    let index = (chainText.match(/<Component Index=/g) || []).length;
+    const renumber = text => text
+      .replace(/(Object(?:ID|Ref))="(\d+)"/g, (m, k, id) => ids.has(id) ? `${k}="${ids.get(id)}"` : m)
+      .replace(/(Object(?:UID|URef))="([0-9a-f-]+)"/g, (m, k, id) => uids.has(id) ? `${k}="${uids.get(id)}"` : m);
+    const objects = [], refs = [];
+    for (const e of effects) {
+      e.objects.forEach((text, k) => {
+        let t = renumber(text);
+        if (k === 0) t = t.replace(/(<Component Version="\d+">[\s\S]*?<ID>)\d+(<\/ID>)/, `$1${++compId}$2`);
+        objects.push('\t' + t + '\n');
+      });
+      refs.push(`\t\t\t\t<Component Index="${index++}" ObjectRef="${ids.get(e.ids[0])}"/>\n`);
+    }
+    let body = chainText;
+    if (/<\/Components>/.test(body)) body = body.replace(/([ \t]*)<\/Components>/, m => refs.join('') + m);
+    else body = body.replace(/([ \t]*)<\/ComponentChain>/, m => `\t\t\t<Components Version="1">\n${refs.join('')}\t\t\t</Components>\n` + m);
+    const out = xml.slice(0, chain.open) + body + xml.slice(chain.close, end) + objects.join('') + xml.slice(end);
+    return {xml: out, effects: effects.length};
+  }
+
   function restyleKit(kit, look) {
     const MARK = '\u0000MT-RECORD\u0000';
     const project = kit.files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
@@ -623,14 +718,17 @@
     }
     let out = xml;
     for (const e of edits.sort((a, b) => b.from - a.from)) out = out.slice(0, e.from) + e.body + out.slice(e.to);
+    const carried = withEffects(out, clip.chain, look.effectXml || []);
+    out = carried.xml;
     const at = out.indexOf(MARK);
     const restyled = JSON.parse(JSON.stringify(kit));
     const target = restyled.files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
     target.head = out.slice(0, at);
     target.tail = out.slice(at + MARK.length);
-    if (!look.record) return {kit: restyled, font: '', copied, words: null, textKept: true};
+    const fx = carried.effects;
+    if (!look.record) return {kit: restyled, font: '', copied, words: null, textKept: true, effectsCarried: fx};
     Object.assign(restyled, {old: words, record: look.record.b64});
-    return {kit: restyled, font: recordFont(look.record.raw, words), copied, words};
+    return {kit: restyled, font: recordFont(look.record.raw, words), copied, words, effectsCarried: fx};
   }
 
   return {fromBase64, toBase64, utf8, crc32, gzipStored, zipStored, rewriteRecord, mogrtWithWords, identities, MAGIC,

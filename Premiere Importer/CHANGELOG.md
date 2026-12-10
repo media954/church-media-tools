@@ -5,6 +5,24 @@ of the repository, under the Media Tools release they came with. A panel release
 number, so the Media Downloader app doesn't offer an update for it. Update the panel from its own **Update to …**
 button, or install the `.ccx` from `release/`.
 
+## 2.8.3: A style copies its effects exactly, bought presets included
+
+**Import Styled Captions 2.8.3** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.3%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.3.ccx))
+
+On the Mac (2.8.2), all 72 captions got Tint and 5 Drop Shadows with every visible setting matching the editor's
+glow, read back from Premiere, but no glow showed. The editor then found that the glow is a preset they bought, and
+the same effects with the same settings made by hand don't glow either. So the preset holds more than the controls
+Premiere's API shows, and setting controls one by one can't copy it.
+
+- Saving or updating a style now copies the caption's added effects exactly from the saved project: each effect
+  with everything it refers to (controls, keyframes, private data). They go into the style's own template, so
+  every caption arrives with them.
+- When a caption arrives, the panel adds an effect only if it isn't already there. The report says how many came
+  with the template ("6 came with the template"); if Premiere drops them, the panel adds them as before.
+- The style log lists what was copied: controls, animated controls, private data.
+- Styles saved before 2.8.3 don't have the copy: update them again from a caption with the preset on it.
+- Tests: panel 108/108, core 49/49. Not yet run in Premiere.
+
 ## 2.8.2: A glow setting that doesn't take is set again
 
 **Import Styled Captions 2.8.2** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.2%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.2.ccx))

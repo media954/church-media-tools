@@ -2228,6 +2228,8 @@ async function transact(info, label, fill) {
 async function applyLook(info, item, effects) {
   let {chain, list} = await componentsOf(item);
   let found = matchEffects(effects, list);
+  // Effects copied into the style's template (2.8.3) arrive with the caption, exactly; only missing ones are added.
+  const came = effects.filter((e, k) => found[k] && !STANDARD.test(e.name)).length;
   const missing = effects.filter((e, k) => !found[k]);
   if (missing.length) {
     if (!ppro.VideoFilterFactory || typeof ppro.VideoFilterFactory.createComponent !== 'function')
@@ -2278,7 +2280,8 @@ async function applyLook(info, item, effects) {
   }
   if (off.length) throw new Error(`${off.length} of ${plural(changes.length, 'setting', 'settings')} didn’t take: ${off.slice(0, 6).join('; ')}${off.length > 6 ? '; …' : ''}`);
   return `${plural(missing.length, 'effect', 'effects')} added${missing.length ? ` (${missing.map(e => e.name).join(', ')})` : ''}, `
-    + `${plural(changes.length, 'setting', 'settings')} set${retried ? ` (${retried} set again)` : ''}`;
+    + `${plural(changes.length, 'setting', 'settings')} set${retried ? ` (${retried} set again)` : ''}`
+    + `${came ? `, ${came} came with the template` : ''}`;
 }
 
 // The open project as saved, as text: a .prproj is gzipped XML.
@@ -2315,6 +2318,10 @@ async function selectedLook(log = []) {
   const look = M.clipTextLook(xml, want);
   log.push(look.record ? `Text: a ${look.record.raw.length}-byte record and ${Object.keys(look.params).length} text controls`
     : `Text: no text record found, so the style keeps its own font, size and colour. Source Text holds ${look.why}`);
+  const fx = look.effectXml || [];
+  log.push(fx.length ? `Copied exactly into the style’s template: ${fx.map(e => `${e.name} (${e.params} controls`
+      + `${e.keyframes ? `, ${e.keyframes} animated` : ''}${e.privateBytes > 1 ? `, ${e.privateBytes} bytes of private data` : ''})`).join(', ')}`
+    : 'Copied exactly: no added effects in the saved project');
   const base = C.preset(currentLook().preset);
   const kit = (window.MTTemplateKits || {})[base.template];
   if (!kit) throw new Error(`The plugin is missing the template for ${base.label}.`);

@@ -886,6 +886,41 @@ test('A caption whose text isn’t in the saved project still updates the style�
   ok(P.T._seq._video[1].every(i => i._comps.some(c => c._name === 'Glow')), 'every caption has the glow');
 });
 
+test('A bought preset’s effects are copied exactly into the style’s template, with new IDs, and into each caption', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}});
+  const M = P.w.MTMogrt, kits = P.w.MTTemplateKits;
+  const proj = kits['White single-word.mogrt'].files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
+  const gold = kits['Gold with black box.mogrt'];
+  const record = M.toBase64(M.rewriteRecord(M.fromBase64(gold.record), gold.old, 'GRACE'));
+  // The saved project: the caption with a Drop Shadow whose Softness is animated and has private data
+  const fx = '<VideoFilterComponent ObjectID="900" ClassID="d10da199"><Component Version="7"><Params Version="1">'
+    + '<Param Index="0" ObjectRef="901"/><Param Index="1" ObjectRef="902"/></Params><ID>4</ID><DisplayName>Drop Shadow</DisplayName></Component>'
+    + '<PremiereFilterPrivateData Encoding="base64" BinaryHash="ab">QUJDREVGR0g=</PremiereFilterPrivateData><MatchName>AE.ADBE Drop Shadow</MatchName>'
+    + '<Mystery ObjectURef="11111111-2222-3333-4444-555555555555"/></VideoFilterComponent>'
+    + '<VideoComponentParam ObjectID="901" ClassID="x"><Name>Opacity</Name><StartKeyframe>0,25.5</StartKeyframe></VideoComponentParam>'
+    + '<VideoComponentParam ObjectID="902" ClassID="x"><Name>Softness</Name><Keyframes>1,400;2,10</Keyframes></VideoComponentParam>'
+    + '<Shape ObjectUID="11111111-2222-3333-4444-555555555555" ClassID="y"><Path>secret sauce</Path></Shape>';
+  let xml = proj.head + record + proj.tail;
+  xml = xml.replace(/(<SubClip ObjectID="\d+"[^>]*>[\s\S]*?<Name>)Graphic(<\/Name>)/, '$1Caption 0001 [mtx]$2')
+    .replace('<Component Index="0" ObjectRef="69"/>', '<Component Index="0" ObjectRef="69"/><Component Index="1" ObjectRef="900"/>')
+    .replace('</PremiereData>', fx + '</PremiereData>');
+  const look = M.clipTextLook(xml, {name: 'Caption 0001 [mtx]'});
+  eq(look.effectXml.map(e => [e.name, e.params, e.keyframes, e.privateBytes, e.ids.length, e.uids.length]),
+     [['Drop Shadow', 2, 1, 8, 3, 1]], 'the effect and everything it refers to');
+  const got = M.restyleKit(kits['White single-word.mogrt'], look);
+  eq(got.effectsCarried, 1, 'carried');
+  const t = got.kit.files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
+  const out = t.head + t.tail;
+  ok(/<Component Index="0" ObjectRef="69"\/>\s*<Component Index="1" ObjectRef="102"\/>/.test(out), 'listed after the text, new ID');
+  ok(out.includes('<VideoFilterComponent ObjectID="102"') && out.includes('<Param Index="1" ObjectRef="104"/>')
+     && out.includes('<VideoComponentParam ObjectID="104" ClassID="x"><Name>Softness</Name><Keyframes>1,400;2,10</Keyframes>'), 'renumbered, keyframes kept');
+  ok(out.includes('secret sauce') && !out.includes('11111111-2222'), 'the shape too, with a new UID');
+  ok(/<ID>4<\/ID><DisplayName>Drop Shadow/.test(out), 'its own component ID: ' + (out.match(/<ID>\d+<\/ID><DisplayName>Drop/) || [''])[0]);
+  ok(out.trimEnd().endsWith('</PremiereData>'), 'still one project');
+  const caption = M.gunzip(M.readZip(M.readZip(M.mogrtWithWords(got.kit, 'HELLO')).find(f => /prgraphic/.test(f.name)).data)[0].data);
+  ok(M.utf8Text(caption).includes('AE.ADBE Drop Shadow'), 'each caption’s template carries it');
+});
+
 test('The text record is found under its BinaryHash when Premiere keeps it elsewhere in the project', async () => {
   const P = await panel({sequence: {name: 'Short 4x5'}});
   const M = P.w.MTMogrt, kits = P.w.MTTemplateKits;
