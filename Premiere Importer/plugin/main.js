@@ -2303,7 +2303,8 @@ async function selectedLook(log = []) {
   const xml = await savedProject(info);
   log.push(`Saved project: ${Math.round(xml.length / 1024)} KB of XML`);
   const look = M.clipTextLook(xml, want);
-  log.push(`Text: a ${look.record.raw.length}-byte record and ${Object.keys(look.params).length} text controls`);
+  log.push(look.record ? `Text: a ${look.record.raw.length}-byte record and ${Object.keys(look.params).length} text controls`
+    : `Text: no text record found, so the style keeps its own font, size and colour. Source Text holds ${look.why}`);
   const base = C.preset(currentLook().preset);
   const kit = (window.MTTemplateKits || {})[base.template];
   if (!kit) throw new Error(`The plugin is missing the template for ${base.label}.`);
@@ -2352,8 +2353,11 @@ async function styleFromCaption(mode) {
   pendingStyle = Object.assign(got, {mode, target});
   const effects = addedEffects(got.effects);
   const repeated = effects.length !== new Set(effects).size;
-  $('styleFrom').textContent = `From “${got.clipName}”: ${got.font || 'its font'}, with its size, colour and position`
-    + `${effects.length ? `, and ${effectCounts(effects)}` : ', no added effects'}.`
+  $('styleFrom').textContent = (got.textKept
+    ? `From “${got.clipName}”: ${effects.length ? effectCounts(effects) : 'no added effects'}, and its position. Its font, size `
+      + `and colour couldn’t be read from the saved project, so ${style.label} keeps its own.`
+    : `From “${got.clipName}”: ${got.font || 'its font'}, with its size, colour and position`
+      + `${effects.length ? `, and ${effectCounts(effects)}` : ', no added effects'}.`)
     + (mode === 'update' ? ` It replaces ${style.label}’s look.` : '')
     + (effects.length > 8 && repeated ? ` That’s ${effects.length} effects on every caption. If the glow went on this caption more than once`
       + ' (a caption placed with this style already has it), take the extra copies off, save, and try again: that many slows Premiere down.' : '');

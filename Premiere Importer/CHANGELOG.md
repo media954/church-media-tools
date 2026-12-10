@@ -5,6 +5,22 @@ of the repository, under the Media Tools release they came with. A panel release
 number, so the Media Downloader app doesn't offer an update for it. Update the panel from its own **Update to …**
 button, or install the `.ccx` from `release/`.
 
+## 2.8.1: Updating a style works when the caption's text isn't in the project
+
+**Import Styled Captions 2.8.1** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.1%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.1.ccx))
+
+On the Mac (2.8.0), the editor put Bold White back, placed 72 captions, gave one the glow once (Tint, Drop
+Shadow ×5), saved and clicked Update. The panel read the effects and the saved project (2.4 MB), then stopped:
+"The saved project doesn't hold that caption's text record". In 2.7.1 a caption whose words had been edited had
+one. An untouched caption's text seems to be kept elsewhere, or not at all.
+
+- The text record is also looked for in any base64 value of the Source Text control, and under its BinaryHash
+  anywhere in the project.
+- If it still isn't there, the update goes ahead: the effects (the glow) and the text's position are taken, and
+  the style keeps its own font, size and colour. The panel says so.
+- The style log describes what Source Text holds instead (tags and value sizes, no words).
+- Tests: panel 106/106, core 49/49. Not yet run in Premiere.
+
 ## 2.8.0: Pick the track, see the styles, shorter names
 
 **Import Styled Captions 2.8.0** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.0%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.0.ccx))

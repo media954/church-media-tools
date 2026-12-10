@@ -722,6 +722,14 @@ function savedProject(P, clipName) {
   xml = xml.replace('0.125:0.35000002384185791', '0.5:0.75');
   return M.gzipStored(M.utf8(xml));
 }
+// The project as Premiere 27 saved it on the Mac (2.8.0) for a caption whose words weren't edited: no record in it.
+function projectWithoutRecord(P, clipName) {
+  const M = P.w.MTMogrt, white = P.w.MTTemplateKits['White single-word.mogrt'];
+  const proj = white.files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
+  let xml = proj.head + proj.tail;
+  xml = xml.replace(/(<SubClip ObjectID="\d+"[^>]*>[\s\S]*?<Name>)Graphic(<\/Name>)/, '$1' + clipName + '$2');
+  return M.gzipStored(M.utf8(xml));
+}
 // A styled caption on V2, selected, with a glow added and Motion's scale at 120, and the project saved.
 function styledCaption(P, name = 'Caption 0001 [mt0000abcd]') {
   const item = P.T.makeItemAt(1, TPF * 30);
@@ -851,6 +859,40 @@ test('Settings Premiere says yes to but doesn’t keep are found and named; a gl
   P.click('troubleToggle');
   ok(/FAIL look \(caption 1: 22 of 22 settings didn’t take: Motion › Motion 2: wanted 120, got 100; Glow › Glow 1: wanted 25, got 0; .*Drop Shadow › Drop Shadow 1: wanted rgba\(1, 0\.8, 0\.2, 1\), got 0;/.test(P.text('lastReport')),
      (P.text('lastReport').match(/.*look.*/g) || []).join(' // '));
+});
+
+test('A caption whose text isn’t in the saved project still updates the style’s effects; its font stays the style’s', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, standardComps: true, effectNames: {'AE.ADBE Glo2': 'Glow'}});
+  const original = P.w.MTTemplateKits['White single-word.mogrt'].record;
+  await P.select('preset', 'white');
+  styledCaption(P);
+  P.T.disk[PROJECT_PATH] = projectWithoutRecord(P, 'Caption 0001 [mt0000abcd]');
+  await styleFromSelection(P, 'updateStyle');
+  ok(P.hidden('styleError'), P.text('styleError'));
+  ok(/From “Caption 0001 \[mt0000abcd\]”: Glow, and its position\. Its font, size and colour couldn’t be read from the saved project, so Bold White keeps its own\./.test(P.text('styleFrom')), P.text('styleFrom'));
+  ok(/Text: no text record found, so the style keeps its own font, size and colour\. Source Text holds ArbVideoComponentParam: /.test(localStorage.getItem('mediaTools.styledCaptions.lastStyle')), localStorage.getItem('mediaTools.styledCaptions.lastStyle'));
+  P.click('styleSave');
+  await tick(); await tick();
+  ok(/Updated “Bold White” with Glow/.test(P.text('styleNote')), P.text('styleNote'));
+  eq(P.w.MTTemplateKits['White single-word.mogrt'].record, original, 'its own text record');
+  P.T._seq._video[1].length = 0;
+  await P.choose(ONE_CUE);
+  const said = await P.add();
+  ok(/^Added \d+ captions on V2\./.test(said), said);
+  ok(P.T._seq._video[1].every(i => i._comps.some(c => c._name === 'Glow')), 'every caption has the glow');
+});
+
+test('The text record is found under its BinaryHash when Premiere keeps it elsewhere in the project', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}});
+  const M = P.w.MTMogrt, kits = P.w.MTTemplateKits;
+  const proj = kits['White single-word.mogrt'].files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
+  const gold = kits['Gold with black box.mogrt'];
+  const record = M.toBase64(M.rewriteRecord(M.fromBase64(gold.record), gold.old, 'GRACE'));
+  const hash = proj.head.match(/BinaryHash="([0-9a-f-]+)">\s*$/)[1];
+  const xml = proj.head.replace(/(<SubClip ObjectID="\d+"[^>]*>[\s\S]*?<Name>)Graphic(<\/Name>)/, '$1Caption 0001 [mtx]$2') + proj.tail
+    + `<Blob Encoding="base64" BinaryHash="${hash}">${record}</Blob>`;
+  const look = M.clipTextLook(xml, {name: 'Caption 0001 [mtx]'});
+  ok(look.record && M.recordStrings(look.record.raw).has('Coolvetica-Regular'), 'found by its hash');
 });
 
 test('A style of your own stays after the panel closes, and Remove takes it away after asking', async () => {

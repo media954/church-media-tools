@@ -524,18 +524,40 @@
     if (!params) throw new Error('That clip has no Premiere text in it. Select a caption (a text graphic), then try again.');
     const out = {};
     let record = null;
+    const asRecord = (b64, index) => {
+      const raw = fromBase64(b64);
+      return raw.length > 16 && u32(raw, 8) === MAGIC ? {index, b64: b64.replace(/\s/g, ''), raw} : null;
+    };
     for (const p of params) {
       const o = byId.get(p.id);
       if (!o) continue;
-      out[p.index] = {tag: o.tag, body: inner(xml, o)};
-      const v = inner(xml, o).match(/<StartKeyframeValue[^>]*>([A-Za-z0-9+/=\s]{40,})<\/StartKeyframeValue>/);
-      if (v && record === null) {
-        const raw = fromBase64(v[1]);
-        if (raw.length > 16 && u32(raw, 8) === MAGIC) record = {index: p.index, b64: v[1].replace(/\s/g, ''), raw};
+      const body = inner(xml, o);
+      out[p.index] = {tag: o.tag, body};
+      if (record) continue;
+      // Any base64 value in the control (the record is the Source Text's start value)
+      for (const v of body.matchAll(/<(\w+)[^>]*Encoding="base64"[^>]*>([A-Za-z0-9+/=\s]{40,})<\/\1>/g)) {
+        record = asRecord(v[2], p.index);
+        if (record) break;
+      }
+      /* An empty value with a BinaryHash: on the Mac (2.8.0) a caption whose words weren't edited had no record
+         in its own control; the same data may be kept once elsewhere in the project under that hash. */
+      if (!record) {
+        for (const h of body.matchAll(/BinaryHash="([0-9a-f-]+)"/g)) {
+          const re = new RegExp(`BinaryHash="${h[1]}"[^>]*>([A-Za-z0-9+/=\\s]{40,})<`, 'g');
+          for (const v of xml.matchAll(re)) { record = asRecord(v[1], p.index); if (record) break; }
+          if (record) break;
+        }
       }
     }
-    if (!record) throw new Error('The saved project doesn’t hold that caption’s text record; save the project (⌘S), then try again.');
-    return {params: out, record};
+    /* No record found: what the Source Text control holds instead, its tags and the sizes of their values (no
+       words), for the report. The style keeps its own text look then. */
+    let why = '';
+    if (!record) {
+      const first = params.length && byId.get(params[0].id);
+      why = first ? `${first.tag}: ` + inner(xml, first).replace(/>([^<]{24,})</g, (m, c) => `>[${c.trim().length} chars]<`)
+        .replace(/\s+/g, ' ').trim().slice(0, 600) : 'no controls';
+    }
+    return {params: out, record, why};
   }
 
   /* The caption's words in a text record: a referenced string that isn't a font name (BebasNeue-Regular) or
@@ -580,14 +602,18 @@
     const clip = clipItems(xml, byId).find(c => textParams(xml, byId, c.chain));
     const params = clip && textParams(xml, byId, clip.chain);
     if (!params) throw new Error('The style’s template has no text component to restyle.');
-    const words = recordWords(look.record.raw, kit);
-    if (!words) throw new Error('The caption’s words couldn’t be told apart in its text.');
-    try { rewriteRecord(look.record.raw, words, 'check'); }
-    catch (e) { throw new Error(`The caption’s words can’t be swapped for others the usual way (${e.message})`); }
+    // Without the caption's text record (see clipTextLook) the style keeps its own font, size and colour.
+    const words = look.record ? recordWords(look.record.raw, kit) : null;
+    if (look.record && !words) throw new Error('The caption’s words couldn’t be told apart in its text.');
+    if (look.record) {
+      try { rewriteRecord(look.record.raw, words, 'check'); }
+      catch (e) { throw new Error(`The caption’s words can’t be swapped for others the usual way (${e.message})`); }
+    }
+    const recordIndex = look.record ? look.record.index : 0;   // the Source Text control is the first
     const edits = [];
     let copied = 0;
     for (const p of params) {
-      if (p.index === look.record.index) continue;
+      if (p.index === recordIndex) continue;
       const o = byId.get(p.id), theirs = look.params[p.index];
       if (!o || !theirs) continue;
       if (theirs.tag !== o.tag) throw new Error('The caption’s text isn’t the same kind as the style’s; it can’t be copied across.');
@@ -602,6 +628,7 @@
     const target = restyled.files.reduce((all, f) => all.concat(f.inner || []), []).find(f => f.head !== undefined);
     target.head = out.slice(0, at);
     target.tail = out.slice(at + MARK.length);
+    if (!look.record) return {kit: restyled, font: '', copied, words: null, textKept: true};
     Object.assign(restyled, {old: words, record: look.record.b64});
     return {kit: restyled, font: recordFont(look.record.raw, words), copied, words};
   }
