@@ -1498,6 +1498,7 @@ async function insertCaption(run, index, frames, name) {
 }
 
 const TRIES = 4;
+const LOOK_TRIES = 3;   // times a caption's effect settings are set, while some didn't take
 const REDOS = 2;        // times one caption is added again after Premiere dropped it
 const RUN_REDOS = 12;   // and in one run, all told
 
@@ -2255,20 +2256,29 @@ async function applyLook(info, item, effects) {
       changes.push({param, p, k});
     }
   }
-  if (changes.length) await transact(info, 'Caption look', action => changes.forEach(({param, p}) =>
-    action.addAction(param.createSetValueAction(param.createKeyframe(liveValue(p)), true))));
   /* Premiere's yes isn't proof: on the Mac (2.7.1) the effects went on but the editor saw no glow. Each setting is
-     read back; any that didn't take are named, with what was wanted and what's there. */
-  const off = [];
-  for (const {param, p, k} of changes) {
-    let now = null;
-    try { now = plainValue(C.unwrapValue(await param.getStartValue())); } catch (e) { /* unreadable, said below */ }
-    if (!now || plainKey(now) !== plainKey(p))
+     read back; any that didn't take are set again, up to LOOK_TRIES times in all (2.8.1: one Drop Shadow's
+     Softness on caption 4 of 72 stayed at 10). Any still off are named, with what was wanted and what's there. */
+  let todo = changes, off = [], retried = 0;
+  for (let tryNo = 1; todo.length && tryNo <= LOOK_TRIES; tryNo++) {
+    if (tryNo > 1) { retried += todo.length; await pause(150 * tryNo); }
+    await transact(info, 'Caption look', action => todo.forEach(({param, p}) =>
+      action.addAction(param.createSetValueAction(param.createKeyframe(liveValue(p)), true))));
+    const left = [];
+    off = [];
+    for (const change of todo) {
+      const {param, p, k} = change;
+      let now = null;
+      try { now = plainValue(C.unwrapValue(await param.getStartValue())); } catch (e) { /* unreadable, said below */ }
+      if (now && plainKey(now) === plainKey(p)) continue;
+      left.push(change);
       off.push(`${effects[k].name} › ${p.name || `control ${p.i + 1}`}: wanted ${valueText(p)}, got ${now ? valueText(now) : 'nothing readable'}`);
+    }
+    todo = left;
   }
   if (off.length) throw new Error(`${off.length} of ${plural(changes.length, 'setting', 'settings')} didn’t take: ${off.slice(0, 6).join('; ')}${off.length > 6 ? '; …' : ''}`);
   return `${plural(missing.length, 'effect', 'effects')} added${missing.length ? ` (${missing.map(e => e.name).join(', ')})` : ''}, `
-    + `${plural(changes.length, 'setting', 'settings')} set`;
+    + `${plural(changes.length, 'setting', 'settings')} set${retried ? ` (${retried} set again)` : ''}`;
 }
 
 // The open project as saved, as text: a .prproj is gzipped XML.

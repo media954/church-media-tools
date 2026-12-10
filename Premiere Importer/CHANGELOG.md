@@ -5,6 +5,17 @@ of the repository, under the Media Tools release they came with. A panel release
 number, so the Media Downloader app doesn't offer an update for it. Update the panel from its own **Update to …**
 button, or install the `.ccx` from `release/`.
 
+## 2.8.2: A glow setting that doesn't take is set again
+
+**Import Styled Captions 2.8.2** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.2%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.2.ccx))
+
+On the Mac (2.8.1), Update Bold White took the caption's text record (492 bytes) and its glow (Tint, Drop Shadow
+×5: white, opacity 25.5, distance 0, softness 400/200/100/50/…). Add put Bold White on 72 captions on V6, and
+every glow setting was checked. All took except one: caption 4's fourth Drop Shadow kept Softness 10, not 50.
+
+- Settings that didn't take are set again, up to 3 tries in all, before the caption is reported.
+- Tests: panel 107/107, core 49/49. Not yet run in Premiere.
+
 ## 2.8.1: Updating a style works when the caption's text isn't in the project
 
 **Import Styled Captions 2.8.1** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.1%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.1.ccx))

@@ -83,7 +83,11 @@ const MOCK = String.raw`
       let value = v;
       // settingsIgnored: Premiere accepts a setting and leaves the value as it was
       return {displayName: displayName + ' ' + (i + 1), isTimeVarying: () => false, getStartValue: async () => ({value}),
-              createKeyframe: x => ({x}), createSetValueAction: kf => { needLock(); return {run() { if (!T.settingsIgnored) value = kf.x; }}; }, _get: () => value};
+              createKeyframe: x => ({x}), createSetValueAction: kf => { needLock(); return {run() {
+                // settingIgnoredOnce: the first try of that many settings in a run is ignored (the Mac, 2.8.1, caption 4's Softness)
+                if (T.settingIgnoredOnce) { T.settingIgnoredOnce--; return; }
+                if (!T.settingsIgnored) value = kf.x;
+              }}; }, _get: () => value};
     });
     return {getMatchName: async () => matchName, getDisplayName: async () => displayName,
             getParamCount: () => params.length, getParam: i => params[i], _params: params, _name: displayName};
@@ -893,6 +897,24 @@ test('The text record is found under its BinaryHash when Premiere keeps it elsew
     + `<Blob Encoding="base64" BinaryHash="${hash}">${record}</Blob>`;
   const look = M.clipTextLook(xml, {name: 'Caption 0001 [mtx]'});
   ok(look.record && M.recordStrings(look.record.raw).has('Coolvetica-Regular'), 'found by its hash');
+});
+
+test('A setting Premiere doesn’t keep the first time is set again, and the caption gets its full look', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, standardComps: true, effectNames: {'AE.ADBE Glo2': 'Glow'}});
+  await P.select('preset', 'white');
+  styledCaption(P);
+  await styleFromSelection(P, 'updateStyle');
+  P.click('styleSave');
+  await tick(); await tick();
+  P.T._seq._video[1].length = 0;
+  P.T.settingIgnoredOnce = 1;
+  await P.choose(ONE_CUE);
+  const said = await P.add();
+  ok(/^Added \d+ captions on V2\.$/.test(said), said);
+  for (const item of P.T._seq._video[1]) eq(item._comps.find(c => c._name === 'Glow')._params.map(p => p._get()), [25, 3, true], 'the glow, in full');
+  P.click('troubleToggle');
+  ok(/ok look \(caption 1: 1 effect added \(Glow\), 4 settings set \(1 set again\)\)/.test(P.text('lastReport')),
+     (P.text('lastReport').match(/.*look.*/g) || []).join(' // '));
 });
 
 test('A style of your own stays after the panel closes, and Remove takes it away after asking', async () => {
