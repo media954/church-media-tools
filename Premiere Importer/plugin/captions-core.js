@@ -9,16 +9,16 @@
   'use strict';
 
   const TICKS_PER_SECOND = 254016000000;   // Premiere's tick, the same at every frame rate
-  const PLUGIN_VERSION = '2.7.2';   // keep in step with manifest.json
+  const PLUGIN_VERSION = '2.8.0';   // keep in step with manifest.json
   const MAX_WORDS = 12;
   /* The two looks the editor designed in Premiere and exported as Motion Graphics templates (issue #3).
      Each template is 1080 × 1350 (4:5) and has one editable text control, TextLayer. The look (font,
      size, colour, box, place in the frame) lives in the template; the plugin only fills in the words.
      The preview values here only imitate it. */
   const PRESETS = {
-    white: {label: 'White single-word', template: 'White single-word.mogrt', lockedWords: 1, glow: true,
+    white: {label: 'Bold White', template: 'White single-word.mogrt', lockedWords: 1, glow: true,
             font: 'Bebas Neue', fontSize: 109, color: '#ffffff', box: false},
-    gold: {label: 'Gold with black box', template: 'Gold with black box.mogrt', lockedWords: null, glow: false,
+    gold: {label: 'Classic Gold', template: 'Gold with black box.mogrt', lockedWords: null, glow: false,
            font: 'Coolvetica', fontSize: 65, color: '#e8b84a', box: true},
   };
   const DESIGN = {width: 1080, height: 1350};
@@ -291,6 +291,11 @@
                    font: s.font || 'Arial', fontSize: 60, color: '#ffffff', box: false, custom: true,
                    design: s.width > 0 && s.height > 0 ? {width: s.width, height: s.height} : DESIGN};
     return PRESETS[id];
+  }
+  // A new name for any style, Gold and White included; their template files keep their own names.
+  function renameStyle(id, label) {
+    const name = clean(label);
+    if (PRESETS[id] && name) PRESETS[id].label = name;
   }
   function removeStyle(id) {
     if (PRESETS[id] && PRESETS[id].custom) delete PRESETS[id];
@@ -648,7 +653,7 @@
     return out.replace(/(?:[A-Za-z]:)?(?:[\\/][^\\/\s"'<>|]+){2,}[\\/]?/g, '<path>');
   }
 
-  return {PLUGIN_VERSION, TICKS_PER_SECOND, DEFAULTS, MAX_WORDS, PRESETS, addStyle, removeStyle, DESIGN, TEXT_CONTROL, TEMPLATE_SOURCE, readFile, parseSrt, groupWords, splitCue,
+  return {PLUGIN_VERSION, TICKS_PER_SECOND, DEFAULTS, MAX_WORDS, PRESETS, addStyle, removeStyle, renameStyle, DESIGN, TEXT_CONTROL, TEMPLATE_SOURCE, readFile, parseSrt, groupWords, splitCue,
           buildCaptions, overLimit, frameAt, toFrames, ticks, toSrt, srtName, framesPerSecond, timecode, validate, fit, importId, itemName,
           pending, preset, wordsFor, textColour, rgb, COLOURS, OUTPUTS, utf8Bytes, designFit, setLegacyText, readTemplateText, errorInfo, scrub,
           textKind, unwrapValue, describeValue, textProblem, paramLine, newerVersion};

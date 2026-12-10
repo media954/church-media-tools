@@ -476,7 +476,7 @@ async function panel(config = {}) {
     localStorage.removeItem('mediaTools.styledCaptions.look');
     localStorage.removeItem('mediaTools.styledCaptions.lastImport');
     localStorage.removeItem('mediaTools.styledCaptions.lastTest');
-    for (const k of ['resume', 'leftovers', 'placed', 'lastAudio', 'lastHandoff', 'updateLog', 'styles', 'looks', 'lastStyle']) localStorage.removeItem('mediaTools.styledCaptions.' + k);
+    for (const k of ['resume', 'leftovers', 'placed', 'lastAudio', 'lastHandoff', 'updateLog', 'styles', 'looks', 'lastStyle', 'names']) localStorage.removeItem('mediaTools.styledCaptions.' + k);
     // Graphics is the default everywhere; the CEP panel's tests below were written for its captions track, so they
     // start on it unless cepDefaults starts the panel as an editor would.
     if (config.cep && !config.cepDefaults) localStorage.setItem('mediaTools.styledCaptions.look', JSON.stringify({v: 3, output: 'captions'}));
@@ -590,7 +590,7 @@ test('Whole-caption files: original timing by default, splitting is an explicit 
   }
 });
 
-test('White single-word shows “One word at a time”; Gold brings back the editor’s count; remembered', async () => {
+test('Bold White shows “One word at a time”; Gold brings back the editor’s count; remembered', async () => {
   const P = await panel();
   await P.select('maxWords', '6');
   await P.select('preset', 'white');
@@ -787,14 +787,14 @@ test('Update White from the selected caption; it stays, and Put back the origina
   const P = await panel({sequence: {name: 'Short 4x5'}, standardComps: true, effectNames: {'AE.ADBE Glo2': 'Glow'}});
   const original = P.w.MTTemplateKits['White single-word.mogrt'].record;
   await P.select('preset', 'white');
-  eq(P.text('updateStyle'), 'Update White single-word from selected caption', 'names the style');
+  eq(P.text('updateStyle'), 'Update Bold White from selected caption', 'names the style');
   styledCaption(P);
   await styleFromSelection(P, 'updateStyle');
-  ok(P.hidden('styleNameRow') && P.hidden('styleOneWordRow') && /It replaces White single-word’s look/.test(P.text('styleFrom')), P.text('styleFrom'));
-  eq(P.text('styleSave'), 'Update White single-word', 'the button');
+  ok(P.hidden('styleNameRow') && P.hidden('styleOneWordRow') && /It replaces Bold White’s look/.test(P.text('styleFrom')), P.text('styleFrom'));
+  eq(P.text('styleSave'), 'Update Bold White', 'the button');
   P.click('styleSave');
   await tick(); await tick();
-  ok(/Updated “White single-word” with Glow/.test(P.text('styleNote')), P.text('styleNote'));
+  ok(/Updated “Bold White” with Glow/.test(P.text('styleNote')), P.text('styleNote'));
   eq(P.$('preset').value, 'white', 'still White');
   ok(P.w.MTTemplateKits['White single-word.mogrt'].record !== original, 'White’s template has the new look');
   const Q = await panel({sequence: {name: 'Short 4x5'}, keepSettings: true, standardComps: true});
@@ -806,7 +806,7 @@ test('Update White from the selected caption; it stays, and Put back the origina
   ok(Q.T._seq._video[1][0]._comps.some(c => c._name === 'AE.ADBE Glo2' || c._name === 'Glow'), 'White captions get the glow');
   Q.click('removeStyle');
   await tick(); await tick();
-  ok(/Click again to put back the original White single-word/.test(Q.text('removeStyle')), Q.text('removeStyle'));
+  ok(/Click again to put back the original Bold White/.test(Q.text('removeStyle')), Q.text('removeStyle'));
   Q.click('removeStyle');
   await tick(); await tick();
   eq(Q.w.MTTemplateKits['White single-word.mogrt'].record, original, 'White’s own template again');
@@ -830,7 +830,7 @@ test('Without a TextDecoder, as in Premiere, bytes that aren’t text don’t st
   ok(/From “Caption 0001 \[mt0000abcd\]”: Coolvetica-Regular/.test(P.text('styleFrom')), P.text('styleFrom'));
   P.click('styleSave');
   await tick(); await tick();
-  ok(/Updated “White single-word”/.test(P.text('styleNote')), P.text('styleNote'));
+  ok(/Updated “Bold White”/.test(P.text('styleNote')), P.text('styleNote'));
 });
 
 test('Settings Premiere says yes to but doesn’t keep are found and named; a glow on a caption several times is pointed out', async () => {
@@ -839,7 +839,7 @@ test('Settings Premiere says yes to but doesn’t keep are found and named; a gl
   const item = styledCaption(P);
   for (let i = 0; i < 9; i++) item._comps.push(P.T.makeComp('AE.ADBE Drop Shadow', 'Drop Shadow', [{red: 1, green: 0.8, blue: 0.2, alpha: 1}, 50]));
   await styleFromSelection(P, 'updateStyle');
-  ok(/and Glow, Drop Shadow ×9\. It replaces White single-word’s look\. That’s 10 effects on every caption\. If the glow went on this caption more than once/.test(P.text('styleFrom')), P.text('styleFrom'));
+  ok(/and Glow, Drop Shadow ×9\. It replaces Bold White’s look\. That’s 10 effects on every caption\. If the glow went on this caption more than once/.test(P.text('styleFrom')), P.text('styleFrom'));
   ok(/Drop Shadow: Drop Shadow 1 rgba\(1, 0\.8, 0\.2, 1\) \| Drop Shadow 2 50/.test(localStorage.getItem('mediaTools.styledCaptions.lastStyle')), localStorage.getItem('mediaTools.styledCaptions.lastStyle'));
   P.click('styleSave');
   await tick(); await tick();
@@ -902,7 +902,7 @@ test('Taking a style says plainly what’s missing: no caption selected, two, an
   ok(P.hidden('styleForm'), 'no form');
   item._rename('Caption 0001 [mt0000abcd]');
   await styleFromSelection(P, 'addStyle');
-  P.$('styleName').value = 'gold with BLACK box';
+  P.$('styleName').value = 'classic GOLD';
   P.click('styleSave');
   await tick(); await tick();
   ok(/already a style called/.test(P.text('styleError')), P.text('styleError'));
@@ -996,7 +996,7 @@ test('Many cues, double-clicked: each caption once; adding again adds nothing', 
   ok(words.every(w => w && w.split(' ').length <= 4), 'each with its own words, 4 at most');
   ok(P.hidden('stop') && P.hidden('copy'), 'no Stop or Copy after success');
   const again = await P.add();
-  eq(again, 'These captions are already on V2. Nothing was added.', 'second time');
+  eq(again, 'These captions are already on V2. Nothing was added. To add them again, pick an empty track under Track.', 'second time');
   eq(P.T.inserts, n, 'no doubles');
 });
 
@@ -1154,11 +1154,11 @@ test('A broken prepared template is named, and nothing is placed', async () => {
   P.w.MTTemplateKits['Gold with black box.mogrt'] = Object.assign({}, P.w.MTTemplateKits['Gold with black box.mogrt'], {old: 'Not in it'});
   await P.choose(ONE_CUE);
   const said = await P.add();
-  ok(/^Stopped at template on caption 1 of 1: The words couldn’t be written into a copy of the Gold with black box template: The template’s words aren’t in its text record\./.test(said), said);
+  ok(/^Stopped at template on caption 1 of 1: The words couldn’t be written into a copy of the Classic Gold template: The template’s words aren’t in its text record\./.test(said), said);
   eq(P.T.inserts, 0, 'nothing placed');
   delete P.w.MTTemplateKits['Gold with black box.mogrt'];
   P.$('feedback').className = 'feedback is-hidden';
-  ok(/missing the prepared template for Gold with black box/.test(await P.add()), 'a missing one too');
+  ok(/missing the prepared template for Classic Gold/.test(await P.add()), 'a missing one too');
 });
 
 
@@ -1226,7 +1226,7 @@ test('Copy details: stage, counts, settings and steps, with no file, timeline or
   const t = P.T.clipboard;
   ok(t.startsWith(`Import Styled Captions ${P.w.MTCaptions.PLUGIN_VERSION} · Premiere Pro 27.0.0`), t.split('\n')[0]);
   ok(/Result: Failed at length on caption 2 of \d+ \(frames \d+–\d+\)\. Added and verified: 1\./.test(t), t);
-  ok(/Settings: Gold with black box, Style default text, 4 words, word timing, start at timeline start/.test(t), 'settings');
+  ok(/Settings: Classic Gold, Style default text, 4 words, word timing, start at timeline start/.test(t), 'settings');
   ok(/Target: V2 \(empty track\)/.test(t) && /Steps:\n  ok sequence/.test(t) && /FAIL length \(caption 2\)/.test(t), t);
   ok(!/Secret Service|Pastor Smith|Private Project|someone|AppData|plugins/.test(t), 'names and paths removed:\n' + t);
   ok(!/Grace|God|Jesus|church/i.test(t), 'no transcript text');
@@ -1363,14 +1363,14 @@ test('CEP: Add as Captions track makes one from an SRT saved on the Desktop; add
   eq([P.hidden('outputRow'), P.$('output').value, P.hidden('outputNote'), P.hidden('colourRow')], [false, 'captions', false, true], 'the choice');
   eq(P.text('import'), 'Add 1 caption as a captions track', 'label');
   const said = await P.add();
-  ok(/^Added 1 caption as a captions track, from “Styled captions, Gold with black box \[mt[0-9a-f]{8}\]\.srt”/.test(said) && /Track Style/.test(said), said);
+  ok(/^Added 1 caption as a captions track, from “Styled captions, Classic Gold \[mt[0-9a-f]{8}\]\.srt”/.test(said) && /Track Style/.test(said), said);
   eq(P.feedbackKind(), 'done');
   eq(P.T.captionTracks.length, 1, 'one captions track');
   const [made] = P.T.captionTracks;
   eq([made.start, made.format], [0, 'subtitle'], 'from the sequence start, as subtitles');
   eq(made.srt, '\uFEFF1\r\n00:00:01,001 --> 00:00:03,003\r\nGrace and peace "to you" \\ $1 $&\r\n', 'the SRT, on its frames');
   const path = Object.keys(P.T.files)[0];
-  ok(/^C:\/Users\/someone\/Desktop\/Styled Captions\/Styled captions, Gold with black box \[mt[0-9a-f]{8}\]\.srt$/.test(path), path);
+  ok(/^C:\/Users\/someone\/Desktop\/Styled Captions\/Styled captions, Classic Gold \[mt[0-9a-f]{8}\]\.srt$/.test(path), path);
   ok(P.text('feedback').includes('saved in “C:/Users/someone/Desktop/Styled Captions”'), P.text('feedback'));
   eq([P.T.inserts, (P.T._seq._video[1] || []).length], [0, 0], 'no graphics');
   P.$('feedback').className = 'feedback is-hidden';
@@ -1385,7 +1385,7 @@ test('CEP: Add as Captions track makes one from an SRT saved on the Desktop; add
   await Q.select('preset', 'white');
   await Q.choose(ONE_CUE);
   ok(/^Added \d+ captions/.test(await Q.add()), 'unsaved project, no Desktop folder');
-  ok(/^C:\/Users\/someone\/Documents\/Styled Captions\/Styled captions, White single-word/.test(Object.keys(Q.T.files)[0]), Object.keys(Q.T.files)[0]);
+  ok(/^C:\/Users\/someone\/Documents\/Styled Captions\/Styled captions, Bold White/.test(Object.keys(Q.T.files)[0]), Object.keys(Q.T.files)[0]);
 });
 
 test('CEP: a captions track Premiere won’t make is a plain failure', async () => {
@@ -1482,7 +1482,7 @@ test('UXP plugin: Add as offers graphics (the default) or an SRT file; Save asks
   await Q.choose(ONE_CUE);
   eq(Q.text('import'), 'Save 1 caption as an SRT');
   const said = await Q.add();
-  ok(/^Saved 1 caption as “C:\\Users\\someone\\Desktop\\Styled captions, Gold with black box \[mt[0-9a-f]{8}\]\.srt”/.test(said), said);
+  ok(/^Saved 1 caption as “C:\\Users\\someone\\Desktop\\Styled captions, Classic Gold \[mt[0-9a-f]{8}\]\.srt”/.test(said), said);
   ok(/File › Import/.test(said) && /at the very start/.test(said) && /Track Style/.test(said) && /CEP panel/.test(said), said);
   ok(!/playhead start is already/.test(said), 'no playhead note at the timeline start');
   eq(Q.T.saveAsked[1], ['srt'], 'an SRT save dialog');
@@ -1958,12 +1958,85 @@ test('If GitHub won’t open with the report in the link, it opens an empty file
   ok(/Paste \(⌘V\) into it/.test(P.text('sendNote')), P.text('sendNote'));
 });
 
+test('Track: pick an empty track, and the same captions go on it again as a copy; tracks with clips can’t be picked', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5', tracks: [{clips: 1}, {}, {}, {locked: true}]}});
+  await P.choose(file(SERMON));
+  await P.refresh();
+  eq([...P.$('track').options].map(o => o.textContent + (o.disabled ? ' (off)' : '')),
+     ['Next empty track', 'V1 · 1 clip (off)', 'V2 · empty', 'V3 · empty', 'V4 · locked (off)'], 'the tracks');
+  const first = await P.add();
+  ok(/^Added \d+ captions on V2\.$/.test(first), first);
+  const again = await P.add();
+  ok(/already on V2\. Nothing was added\. To add them again, pick an empty track under Track\./.test(again), again);
+  await P.refresh();
+  ok(P.$('track').querySelector('option[value="1"]').disabled, 'V2 has clips now');
+  await P.select('track', '2');
+  ok(/Goes on V3\. .*adds a copy/.test(P.text('trackNote')), P.text('trackNote'));
+  const copy = await P.add();
+  ok(/^Added \d+ captions on V3\.$/.test(copy), copy);
+  const v2 = P.T._seq._video[1], v3 = P.T._seq._video[2];
+  eq(v3.length, v2.length, 'the same number on both');
+  const idOf = async item => (await item.getName()).match(/\[(mt[0-9a-f]+)\]/)[1];
+  ok(await idOf(v2[0]) !== await idOf(v3[0]), 'the copy is its own import');
+  eq(await v2[0].getName(), 'Caption 0001 [' + await idOf(v2[0]) + ']', 'V2’s captions untouched');
+  // The picked track gets clips before Add: refused, nothing placed
+  await P.select('track', 'auto');
+  await P.refresh();
+  P.T._seq._video.push([]);
+  await P.refresh();
+  await P.select('track', '4');
+  P.T._seq._video[4].push(P.T.makeItemAt(4, 0));
+  const refused = await P.add();
+  ok(/V5 has clips on it now\. Pick an empty track/.test(refused), refused);
+});
+
+test('Style cards: each style’s own thumbnail and name; clicking one chooses it; the effects it adds are shown', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}, standardComps: true, effectNames: {'AE.ADBE Glo2': 'Glow'}});
+  const cards = () => [...P.$('styleCards').querySelectorAll('.style-card')];
+  eq(cards().map(c => c.querySelector('.name').textContent), ['Classic Gold', 'Bold White'], 'one per style, short names');
+  ok(cards().every(c => /^data:image\/png;base64,iVBOR/.test(c.querySelector('img').src)), 'Premiere’s own thumbnails');
+  ok(cards()[0].className.includes('chosen'), 'Gold chosen');
+  eq(cards().map(c => c.querySelector('.extra').textContent), ['Phrases', 'One word at a time'], 'what each does');
+  cards()[1].click();
+  await tick(); await tick();
+  eq(P.$('preset').value, 'white', 'White chosen by its card');
+  ok(cards()[1].className.includes('chosen') && !cards()[0].className.includes('chosen'), 'marked');
+  styledCaption(P);
+  await styleFromSelection(P, 'updateStyle');
+  P.click('styleSave');
+  await tick(); await tick();
+  eq(cards()[1].querySelector('.extra').textContent, '+ Glow', 'White now adds a glow');
+});
+
+test('Rename any style: Gold keeps its new name after the panel closes; a name in use is refused', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5'}});
+  P.click('renameStyle');
+  await tick(); await tick();
+  eq(P.$('styleName').value, 'Classic Gold', 'starts with its name');
+  ok(P.hidden('styleOneWordRow') && P.text('styleSave') === 'Rename', 'just the name');
+  P.$('styleName').value = 'bold white';
+  P.click('styleSave');
+  await tick(); await tick();
+  ok(/already a style called/.test(P.text('styleError')), P.text('styleError'));
+  P.$('styleName').value = '  Sunday   Gold ';
+  P.click('styleSave');
+  await tick(); await tick();
+  ok(/Renamed “Classic Gold” to “Sunday Gold”/.test(P.text('styleNote')), P.text('styleNote'));
+  eq(P.$('preset').selectedOptions[0].textContent, 'Sunday Gold', 'in the menu');
+  const Q = await panel({sequence: {name: 'Short 4x5'}, keepSettings: true});
+  eq(Q.$('styleCards').querySelector('.name').textContent, 'Sunday Gold', 'kept');
+  await Q.choose(ONE_CUE);
+  await Q.add();
+  Q.click('troubleToggle');
+  ok(/Settings: Sunday Gold, /.test(Q.text('lastReport')), 'the report uses it');
+});
+
 test('Keyboard order follows the page: file, style, placement, Add, Troubleshooting', async () => {
   const P = await panel({sequence: {name: 'Short 4x5'}});
   await P.choose(file(SERMON));
   const order = Array.from(P.d.querySelectorAll('button, select, input'))
     .filter(el => !/\bis-hidden\b/.test(el.className) && el.offsetParent !== null).map(el => el.id);
-  eq(order, ['captionsTab', 'troubleToggle', 'fromAudio', 'change', 'preset', 'addStyle', 'updateStyle', 'output', 'placement', 'maxWords', 'import'], 'tab order');
+  eq(order, ['captionsTab', 'troubleToggle', 'fromAudio', 'change', 'preset', 'card-gold', 'card-white', 'addStyle', 'updateStyle', 'renameStyle', 'output', 'track', 'placement', 'maxWords', 'import'], 'tab order');
 });
 
 // ---- Updates ---------------------------------------------------------------------------------------

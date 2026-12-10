@@ -110,3 +110,14 @@ pre.log:empty { display: none; }
 #styleName { flex: 1; margin-left: 8px; min-width: 0; }
 #styleForm .row.check { justify-content: flex-start; }
 .confirm button { margin-right: 6px; margin-top: 6px; }
+
+/* A preview card per style: the style's own thumbnail from Premiere, cropped to where its words sit. */
+.style-cards { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.style-card { width: 104px; padding: 0; background: #1b1b1e; border: 2px solid transparent; border-radius: 4px; cursor: pointer;
+              text-align: left; color: inherit; overflow: hidden; }
+.style-card.chosen { border-color: #4f8ff7; }
+.style-card .thumb { height: 52px; overflow: hidden; background: #000000; }
+.style-card .thumb img { display: block; width: 166px; height: 208px; margin: -78px 0 0 -31px; max-width: none; }
+.style-card .name { display: block; padding: 3px 5px 0; font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; }
+.style-card .extra { display: block; padding: 0 5px 4px; font-size: 10px; opacity: .7; white-space: nowrap; overflow: hidden; }
+

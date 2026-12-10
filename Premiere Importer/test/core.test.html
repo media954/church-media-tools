@@ -48,7 +48,7 @@ test('Captions track: an SRT on the captions’ own frames, CRLF, text tidied; n
   eq(C.toSrt([{start: 0, end: 25, text: ' Grace  and\npeace '}, {start: 30, end: 90000, text: 'Amen.'}], at25),
      '1\r\n00:00:00,000 --> 00:00:01,000\r\nGrace and peace\r\n\r\n2\r\n00:00:01,200 --> 01:00:00,000\r\nAmen.\r\n');
   eq(C.toSrt([{start: 1, end: 2, text: 'a'}], 8475667200), '1\r\n00:00:00,033 --> 00:00:00,067\r\na\r\n', '29.97 fps');
-  eq(C.srtName('mt0123abcd', {preset: 'white'}), 'Styled captions, White single-word [mt0123abcd].srt');
+  eq(C.srtName('mt0123abcd', {preset: 'white'}), 'Styled captions, Bold White [mt0123abcd].srt');
   eq(C.toSrt([{start: 60, end: 121, text: 'b'}], C.TICKS_PER_SECOND * 1001 / 60000), '1\r\n00:00:01,001 --> 00:00:02,019\r\nb\r\n', '59.94 fps');
   eq([C.DEFAULTS.output, Object.keys(C.OUTPUTS)], ['captions', ['captions', 'srt', 'graphics']]);
   eq([...C.utf8Bytes('\uFEFFCaf\u00e9 \u2019\ud83d\ude4f')], [0xEF, 0xBB, 0xBF, 0x43, 0x61, 0x66, 0xC3, 0xA9, 0x20, 0xE2, 0x80, 0x99, 0xF0, 0x9F, 0x99, 0x8F], 'UTF-8 bytes, BOM first');
@@ -319,7 +319,7 @@ test('Clear messages for files and settings that can’t be used', () => {
   throws(() => C.buildCaptions(file, {preset: 'purple', maxWords: 4}), /caption style/);
 });
 
-test('White single-word keeps one word per caption, whatever the setting says', () => {
+test('Bold White keeps one word per caption, whatever the setting says', () => {
   const file = read('Sunday Sermon - SEND FOR SHORTS.json');
   eq(C.wordsFor({preset: 'white', maxWords: 6}), 1);
   const captions = C.buildCaptions(file, {preset: 'white', maxWords: 6});
@@ -327,7 +327,7 @@ test('White single-word keeps one word per caption, whatever the setting says', 
   ok(captions.every(c => words(c.text) === 1));
 });
 
-test('Gold with black box uses the chosen words per caption', () => {
+test('Classic Gold uses the chosen words per caption', () => {
   const file = read('Sunday Sermon - SEND FOR SHORTS.json');
   eq(C.wordsFor({preset: 'gold', maxWords: 3}), 3);
   ok(C.buildCaptions(file, {preset: 'gold', maxWords: 3}).every(c => words(c.text) <= 3));
@@ -335,7 +335,7 @@ test('Gold with black box uses the chosen words per caption', () => {
   eq(C.DEFAULTS.maxWords, 4);
 });
 
-test('Cue-only files with White single-word split to one word, marked estimated', () => {
+test('Cue-only files with Bold White split to one word, marked estimated', () => {
   const file = read('Sunday Welcome - SEND FOR SHORTS.json');
   const captions = C.buildCaptions(file, {preset: 'white', maxWords: 4, cueMode: 'split'});
   ok(captions.every(c => words(c.text) === 1));

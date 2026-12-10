@@ -5,6 +5,23 @@ of the repository, under the Media Tools release they came with. A panel release
 number, so the Media Downloader app doesn't offer an update for it. Update the panel from its own **Update to …**
 button, or install the `.ccx` from `release/`.
 
+## 2.8.0: Pick the track, see the styles, shorter names
+
+**Import Styled Captions 2.8.0** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.0%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.0.ccx))
+
+The editor couldn't add the same captions a second time ("already on V5"). They asked to choose the track, to
+see the styles and not just their names, and for shorter, better names.
+
+- **Track** (under Placement): Next empty track, or any empty track of the timeline. Tracks with clips and
+  locked ones are listed but can't be picked. The same captions on a picked track are a copy with their own
+  import: the ones already on another track stay. If a picked track gets clips before Add, it is refused.
+- "Already on V5" now says to pick an empty track under Track to add them again.
+- **Style cards**: one per style, with the thumbnail Premiere saved in its template, its name, and what it does
+  (Phrases, One word at a time, or the effects it adds, e.g. + Tint, Drop Shadow ×5). Click one to choose it.
+  Styles taken from a caption show their template's thumbnail.
+- **Shorter names**: Gold is Classic Gold, White is Bold White. **Rename** names any style, and the name is kept.
+- Tests: panel 104/104, core 49/49. Not yet run in Premiere.
+
 ## 2.7.2: Each caption's effect settings are checked
 
 **Import Styled Captions 2.7.2** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.7.2%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.7.2.ccx))

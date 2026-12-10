@@ -176,6 +176,7 @@ function buildMenus(look) {
   clear($('maxWords'));
   addOption($('preset'), 'gold', C.PRESETS.gold.label);
   addOption($('preset'), 'white', C.PRESETS.white.label);
+  cardsKey = '';
   for (const s of myStyles()) addOption($('preset'), s.id, s.label);
   clear($('colour'));
   for (const id of Object.keys(C.COLOURS)) addOption($('colour'), id, C.COLOURS[id].label);
@@ -249,6 +250,10 @@ async function refreshSequence() {
   const before = keyOf(seq);
   try { seq = await readSequence(); seqProblem = ''; }
   catch (e) { seq = null; seqProblem = C.errorInfo(e).message; }
+  if (seq) {
+    if (seq.demo) seq.tracks = [{index: 0, count: 1, locked: false}, {index: 1, count: 0, locked: false}, {index: 2, count: 0, locked: false}];
+    else try { seq.tracks = await scanTracks(seq); } catch (e) { seq.tracks = []; }
+  }
   if (keyOf(seq) !== before) rebuild = null;   // a confirmation is for the timeline it was asked on
   if (!busy) render();
 }
@@ -281,6 +286,8 @@ function importIdFor(info, look, words, offset) {
   const settings = {preset: look.preset, words, cueMode: look.cueMode, offset, sequence: String(info.guid)};
   if (look.output !== 'graphics') settings.output = look.output;   // older ids stay as they were
   else if (look.colour && look.colour !== 'style') settings.colour = C.textColour(look).hex;
+  const pick = look.output === 'graphics' ? trackChoice() : null;
+  if (pick !== null) settings.track = pick;   // the same captions on another track are another import
   return C.importId(picked.text, settings);
 }
 
@@ -332,6 +339,8 @@ function render() {
   setHidden($('cueNote'), !cueFile || look.cueMode === 'split');
   setHidden($('splitRow'), !cueFile);
   sample(captions, look);
+  styleCards(look.preset);
+  trackMenu();
   const own = C.PRESETS[look.preset] && C.PRESETS[look.preset].custom, updated = isUpdated(look.preset);
   setHidden($('removeStyle'), !(own || updated));
   if (removeArmed !== look.preset) $('removeStyle').textContent = own ? 'Remove this style' : 'Put back the original';
@@ -372,7 +381,7 @@ function render() {
   $('import').disabled = !ready || !!busy;
   $('importReason').textContent = ready && !busy ? '' : reason;
   for (const id of ['choose', 'change', 'preset', 'colour', 'output', 'maxWords', 'split', 'placement', 'testInsert', 'testGo',
-                    'addStyle', 'updateStyle', 'removeStyle', 'styleSave']) $(id).disabled = !!busy;
+                    'addStyle', 'updateStyle', 'renameStyle', 'removeStyle', 'styleSave', 'track']) $(id).disabled = !!busy;
   $('addStyle').disabled = $('updateStyle').disabled = !!busy || readingLook;
   $('fromAudio').disabled = !!busy || transcribing || !inPremiere;
   $('fromAudio').textContent = transcribing ? 'Transcribing…' : 'Transcribe timeline audio';
@@ -402,6 +411,88 @@ function showWarnings(plan, look, words) {
 }
 
 // A small sample of the first caption in the chosen style, cut short so long text stays readable.
+/* A card per style, each with the style's own thumbnail (the one Premiere saved in its template), its name and
+   the effects it adds. Clicking one chooses it. Styles taken from a caption show their template's thumbnail;
+   the effects line says what they add. */
+let cardsKey = '';
+function thumbOf(style) {
+  const kit = (window.MTTemplateKits || {})[style.template];
+  const thumb = kit && kit.files && kit.files.find(f => /thumb\.png$/i.test(f.name) && f.b64);
+  return thumb ? 'data:image/png;base64,' + thumb.b64 : '';
+}
+function styleCards(chosen) {
+  const box = $('styleCards');
+  if (!box) return;
+  const ids = ['gold', 'white'].concat(myStyles().map(s => s.id)).filter(id => C.PRESETS[id]);
+  const extra = id => effectCounts(addedEffects(styleEffects(id)));
+  const key = ids.map(id => `${id}:${C.PRESETS[id].label}:${extra(id)}:${isUpdated(id)}`).join('|');
+  if (key !== cardsKey) {
+    cardsKey = key;
+    clear(box);
+    for (const id of ids) {
+      const style = C.PRESETS[id];
+      const card = document.createElement('button');
+      card.className = 'style-card';
+      card.dataset.id = id;
+      card.id = 'card-' + id;
+      card.title = style.label;
+      const thumb = document.createElement('span');
+      thumb.className = 'thumb';
+      thumb.style.display = 'block';
+      const src = thumbOf(style);
+      if (src) { const img = document.createElement('img'); img.src = src; img.alt = ''; thumb.appendChild(img); }
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = style.label;
+      const more = document.createElement('span');
+      more.className = 'extra';
+      const effects = extra(id);
+      more.textContent = effects ? '+ ' + effects : style.lockedWords === 1 ? 'One word at a time' : 'Phrases';
+      card.append(thumb, name, more);
+      card.addEventListener('click', () => {
+        if (busy || $('preset').value === id) return;
+        setSelect($('preset'), id);
+        $('preset').dispatchEvent(new Event('change'));
+      });
+      box.appendChild(card);
+    }
+  }
+  for (const card of box.querySelectorAll('.style-card')) {
+    setClass(card, 'chosen', card.dataset.id === chosen);
+    card.disabled = !!busy;
+  }
+}
+
+// ---- Which track: the next empty one, or one the editor picks -------------------------------------------
+
+let trackKey = '';
+function trackChoice() {
+  const v = $('track').value;
+  return v && v !== 'auto' ? Number(v) : null;
+}
+function trackMenu() {
+  const menu = $('track'), tracks = (seq && seq.tracks) || [];
+  const key = tracks.map(t => `${t.count}:${t.locked}`).join(',');
+  if (key !== trackKey) {
+    trackKey = key;
+    const was = menu.value;
+    clear(menu);
+    addOption(menu, 'auto', 'Next empty track');
+    for (const t of tracks) {
+      addOption(menu, String(t.index), `V${t.index + 1} · ${t.locked ? 'locked' : t.count ? plural(t.count, 'clip', 'clips') : 'empty'}`);
+      const option = menu.options[menu.options.length - 1];
+      option.disabled = t.locked || t.count > 0;
+    }
+    const keep = tracks.find(t => String(t.index) === was && !t.locked && !t.count);
+    setSelect(menu, keep ? was : 'auto');
+  }
+  const pick = trackChoice();
+  show('trackNote', pick === null
+    ? (tracks.length && !tracks.some(t => !t.locked && !t.count && t.index > Math.max(-1, ...tracks.filter(x => x.count).map(x => x.index)))
+      ? 'No empty track above your clips: add one (Sequence › Add Tracks…).' : '')
+    : `Goes on V${pick + 1}. Captions already on another track stay there; this adds a copy.`);
+}
+
 function sample(captions, look) {
   try {
     const style = C.preset(look.preset);
@@ -1541,8 +1632,15 @@ async function addCaptions() {
       if (fixed.length) noteStep(attempt, 'track', true, `gave ${fixed.length === 1 ? `caption ${fixed[0]} its name` : `captions ${fixed.join(', ')} their names`} back on V${known.track + 1}; Premiere had undone ${fixed.length === 1 ? 'it' : 'them'}`);
     }
     const earlier = await earlierImport(info, id);
+    const pick = trackChoice();
     let track;
-    if (earlier.track !== null) {
+    if (pick !== null && earlier.track === null) {
+      const t = tracks[pick];
+      if (!t) throw staged(problem(`V${pick + 1} isn’t on this timeline any more. Pick another track.`, 'track'), 'track');
+      if (t.locked) throw staged(problem(`V${pick + 1} is locked. Unlock it or pick another track, then click Add again.`, 'track'), 'track');
+      if (t.count) throw staged(problem(`V${pick + 1} has clips on it now. Pick an empty track, then click Add again.`, 'track'), 'track');
+      track = {index: pick, isNew: false};
+    } else if (earlier.track !== null) {
       track = {index: earlier.track, isNew: false, earlier: true};
       if (tracks[earlier.track] && tracks[earlier.track].locked)
         throw staged(problem(`V${earlier.track + 1}, where these captions are, is locked. Unlock it, then click Add again.`, 'track'), 'track');
@@ -1552,7 +1650,7 @@ async function addCaptions() {
     const todo = C.pending(plan.frames, id, earlier.names);
     attempt.committed = earlier.names.length;
     if (!todo.length) {
-      feedback(`These captions are already on V${track.index + 1}. Nothing was added.`, 'done');
+      feedback(`These captions are already on V${track.index + 1}. Nothing was added. To add them again, pick an empty track under Track.`, 'done');
       finished = true;
       return;
     }
@@ -1993,6 +2091,7 @@ function storedTest() {
 const STYLES_KEY = 'mediaTools.styledCaptions.styles';
 const STYLE_LOG_KEY = 'mediaTools.styledCaptions.lastStyle';   // what the last try read, or why it stopped, for Send to GitHub
 const LOOKS_KEY = 'mediaTools.styledCaptions.looks';
+const NAMES_KEY = 'mediaTools.styledCaptions.names';   // Gold's and White's names, if the editor renamed them
 let pendingStyle = null;   // a caption's look just read, waiting to be saved: {mode: 'new'|'update', target, kit, effects, ...}
 let removeArmed = null;    // the style a first click on Remove (or Put back) asked about
 let readingLook = false;
@@ -2019,6 +2118,8 @@ function loadStyles() {
   for (const s of myStyles()) {
     try { C.addStyle(s.id, s); kits[s.id + '.mogrt'] = s.kit; } catch (e) { /* a broken entry is left out */ }
   }
+  const names = stored(NAMES_KEY, {}) || {};
+  for (const id of Object.keys(names)) if (C.PRESETS[id] && !C.PRESETS[id].custom) C.renameStyle(id, names[id]);
   const looks = updatedLooks();
   for (const id of Object.keys(looks)) {
     const style = C.PRESETS[id];
@@ -2209,6 +2310,21 @@ async function selectedLook(log = []) {
   return Object.assign(M.restyleKit(kit, look), {effects, clipName: want.name});
 }
 
+function startRename() {
+  if (busy || readingLook) return;
+  const id = currentLook().preset, style = C.preset(id);
+  setHidden($('styleError'), true);
+  setHidden($('styleNote'), true);
+  pendingStyle = {mode: 'rename', target: id};
+  $('styleFrom').textContent = `A new name for ${style.label}.`;
+  setHidden($('styleNameRow'), false);
+  setHidden($('styleOneWordRow'), true);
+  $('styleName').value = style.label;
+  $('styleSave').textContent = 'Rename';
+  setHidden($('styleForm'), false);
+  try { $('styleName').focus(); } catch (e) { /* focus is a nicety */ }
+}
+
 async function styleFromCaption(mode) {
   if (busy || readingLook) return;
   setHidden($('styleError'), true);
@@ -2256,6 +2372,28 @@ function saveStyle() {
   if (!pendingStyle || busy) return;
   const p = pendingStyle, kits = window.MTTemplateKits || (window.MTTemplateKits = {});
   const when = new Date().toISOString();
+  if (p.mode === 'rename') {
+    const label = String($('styleName').value || '').replace(/\s+/g, ' ').trim();
+    const style = C.PRESETS[p.target];
+    if (!label) { show('styleError', 'Give the style a name.'); return; }
+    if (!style) { show('styleError', 'That style isn’t there any more.'); return; }
+    if (Object.keys(C.PRESETS).some(id => id !== p.target && C.PRESETS[id].label.toLowerCase() === label.toLowerCase())) {
+      show('styleError', `There’s already a style called “${label}”. Pick another name.`); return;
+    }
+    const was = style.label;
+    try {
+      if (style.custom) saveStyles(myStyles().map(s => s.id === p.target ? Object.assign({}, s, {label}) : s));
+      else { const names = stored(NAMES_KEY, {}) || {}; names[p.target] = label; store(NAMES_KEY, names); }
+    } catch (e) { show('styleError', e.message); return; }
+    C.renameStyle(p.target, label);
+    pendingStyle = null;
+    setHidden($('styleForm'), true);
+    setHidden($('styleError'), true);
+    buildMenus(currentLook());
+    render();
+    show('styleNote', `Renamed “${was}” to “${C.PRESETS[p.target].label}”.`);
+    return;
+  }
   const effects = addedEffects(p.effects);
   const withEffects = effects.length ? ` with ${effects.join(', ')}` : '';
   if (p.mode === 'update') {
@@ -2476,6 +2614,8 @@ function start() {
   on('preset', 'change', () => { removeArmed = null; pendingStyle = null; setHidden($('styleForm'), true); changed(); });
   on('addStyle', 'click', () => styleFromCaption('new'));
   on('updateStyle', 'click', () => styleFromCaption('update'));
+  on('renameStyle', 'click', startRename);
+  on('track', 'change', () => { rebuild = null; render(); });
   on('styleSave', 'click', saveStyle);
   on('styleCancel', 'click', () => { pendingStyle = null; setHidden($('styleForm'), true); });
   on('removeStyle', 'click', removeStyle);
