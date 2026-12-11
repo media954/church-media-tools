@@ -2690,11 +2690,53 @@ function start() {
   }
 }
 
+// ---- Premiere's theme: Darkest, Dark or Light, followed live -------------------------------------
+// UXP: document.theme (Premiere 25.6+). CEP: the host's panel colour, and its ThemeColorChanged event.
+// Premiere doesn't give UXP plugins its colours (no --uxp-host-* variables yet), so panel.css holds a set per
+// theme under body.theme-*. A demo page can pick one with ?theme=light|dark|darkest.
+
+function themeName(value) {
+  const v = String(value || '').toLowerCase();
+  return v.includes('light') ? 'light' : v.includes('darkest') ? 'darkest' : v.includes('dark') ? 'dark' : '';
+}
+function cepTheme() {
+  const skin = JSON.parse(window.__adobe_cep__.getHostEnvironment()).appSkinInfo;
+  const c = skin.panelBackgroundColor.color;
+  const grey = (c.red + c.green + c.blue) / 3;
+  return grey > 160 ? 'light' : grey > 40 ? 'dark' : 'darkest';
+}
+function applyTheme(value) {
+  const name = themeName(value);
+  if (!name || !document.body) return;
+  const rest = document.body.className.split(' ').filter(c => c && !/^theme-/.test(c));
+  rest.push('theme-' + name);
+  document.body.className = rest.join(' ');
+}
+function followTheme() {
+  try {
+    const asked = /[?&]theme=(\w+)/.exec(typeof location !== 'undefined' && location.search || '');
+    if (asked) return applyTheme(asked[1]);
+    if (env.kind === 'cep') {
+      applyTheme(cepTheme());
+      window.__adobe_cep__.addEventListener('com.adobe.csxs.events.ThemeColorChanged', () => {
+        try { applyTheme(cepTheme()); } catch (e) { /* keep the last theme */ }
+      });
+      return;
+    }
+    const theme = document.theme;
+    if (theme && typeof theme.getCurrent === 'function') {
+      applyTheme(theme.getCurrent());
+      if (theme.onUpdated && typeof theme.onUpdated.addListener === 'function') theme.onUpdated.addListener(applyTheme);
+    }
+  } catch (e) { /* the look is a nicety: stay on the default (Darkest) */ }
+}
+
 // Once, when the panel's elements exist (the script is at the end of the page, so usually at once).
 let started = false;
 function startOnce() {
   if (started) return;
   started = true;
+  followTheme();
   try { start(); } catch (e) { show('startup', `The panel didn’t start: ${e.message}`); }
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startOnce);

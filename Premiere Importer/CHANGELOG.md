@@ -5,6 +5,21 @@ of the repository, under the Media Tools release they came with. A panel release
 number, so the Media Downloader app doesn't offer an update for it. Update the panel from its own **Update to …**
 button, or install the `.ccx` from `release/`.
 
+## 2.8.5: A Premiere-style look that follows Premiere's theme
+
+**Import Styled Captions 2.8.5** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.5%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.5.ccx))
+
+Only the look changed: no caption, style or import code was touched.
+
+- The panel follows Premiere's theme (Darkest, Dark or Light, under Preferences > Appearance), and changes with it
+  while open. It used to be dark grey whatever Premiere showed.
+- Spectrum 2, Premiere's own design since 2025: Adobe Clean, pill-shaped buttons, Premiere's accent blue on the
+  one main action only.
+- Laid out like a Mac app: rounded grouped sections like System Settings, sentence-case headings, the Captions /
+  Troubleshooting switch as a segmented control, a clear focus ring, thin scroll bars in the CEP panel.
+- Style cards and the style buttons are spaced with margins: UXP ignores `gap`, so in the UXP plugin they touched.
+- Tests: panel 110/110 (one new: the theme follows Premiere), core 49/49. Not yet seen in Premiere.
+
 ## 2.8.4: Effects stay out of the templates again (2.8.3 crashed Premiere)
 
 **Import Styled Captions 2.8.4** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.4%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.4.ccx))

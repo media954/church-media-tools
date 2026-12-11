@@ -1,123 +1,171 @@
-/* The look of The Anime Scripter panel: Adobe's dark grey (#1d1d1d) with raised cards (#2d2d2d tint,
-   8px corners, a 10% white hairline), Spectrum blue for the action, tabs along the top. One scroll area:
-   main is pinned to the panel's own edges and scrolls inside them, so nothing jumps when sections appear or
-   disappear. UXP has no flex gap, so spacing is margins. */
+/* The panel's look: Premiere's own Spectrum 2 interface (2025 on), laid out the way a Mac app is.
+   - It follows Premiere's theme (Darkest, Dark or Light: main.js puts theme-* on body). Premiere doesn't hand UXP
+     plugins its colours, so each theme's set is here as variables. Darkest is the default.
+   - Mac: the system's text sizes (13 px body, 11 px small), an 8 px spacing grid, rounded grouped sections like
+     System Settings, a segmented control for the two pages, and a clear focus ring for keyboard use.
+   - Spectrum 2: Adobe Clean, pill-shaped buttons, the accent blue only on the one main action.
+   One scroll area: main is pinned to the panel's own edges and scrolls inside them, so nothing jumps when sections
+   appear or disappear. UXP has no flex gap and no grid, so spacing is margins. */
+
+body.theme-darkest {
+  --bg: #1d1d1d; --group: #262626; --field: #2e2e2e; --field-line: rgba(255, 255, 255, .12);
+  --line: rgba(255, 255, 255, .08); --text: #ebebeb; --text-2: rgba(235, 235, 235, .62); --text-3: rgba(235, 235, 235, .38);
+  --button: #353535; --button-hover: #404040; --segment: #141414; --segment-on: #3a3a3a;
+  --accent: #4b75ff; --accent-hover: #5e84ff; --accent-soft: rgba(75, 117, 255, .14); --accent-line: rgba(75, 117, 255, .5);
+  --link: #86a5ff; --focus: #6d8fff; --danger: #ff7b72; --danger-soft: rgba(255, 92, 82, .1); --code: rgba(0, 0, 0, .3);
+  --shadow: rgba(0, 0, 0, .35);
+}
+body.theme-dark {
+  --bg: #323232; --group: #3b3b3b; --field: #444444; --field-line: rgba(255, 255, 255, .14);
+  --line: rgba(255, 255, 255, .09); --text: #f0f0f0; --text-2: rgba(240, 240, 240, .66); --text-3: rgba(240, 240, 240, .4);
+  --button: #4a4a4a; --button-hover: #545454; --segment: #262626; --segment-on: #4f4f4f;
+  --accent: #4b75ff; --accent-hover: #5e84ff; --accent-soft: rgba(75, 117, 255, .18); --accent-line: rgba(75, 117, 255, .55);
+  --link: #95b0ff; --focus: #7d9bff; --danger: #ff8a82; --danger-soft: rgba(255, 92, 82, .12); --code: rgba(0, 0, 0, .25);
+  --shadow: rgba(0, 0, 0, .3);
+}
+body.theme-light {
+  --bg: #f3f3f3; --group: #ffffff; --field: #ffffff; --field-line: rgba(0, 0, 0, .16);
+  --line: rgba(0, 0, 0, .08); --text: #1f1f1f; --text-2: rgba(31, 31, 31, .66); --text-3: rgba(31, 31, 31, .38);
+  --button: #e6e6e6; --button-hover: #dcdcdc; --segment: #e3e3e3; --segment-on: #ffffff;
+  --accent: #3b63fb; --accent-hover: #2f55e8; --accent-soft: rgba(59, 99, 251, .09); --accent-line: rgba(59, 99, 251, .45);
+  --link: #2a54e6; --focus: #3b63fb; --danger: #c9252d; --danger-soft: rgba(215, 50, 60, .07); --code: rgba(0, 0, 0, .04);
+  --shadow: rgba(0, 0, 0, .12);
+}
+
 html, body { height: 100%; margin: 0; overflow: hidden; }
-body { color: #ffffff; background: #1d1d1d;
-       font: 13px/1.4 adobe-clean, "Adobe Clean", "Source Sans Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+body { color: var(--text); background: var(--bg); -webkit-font-smoothing: antialiased;
+       font: 13px/1.4 "Adobe Clean Spectrum VF", adobe-clean, "Adobe Clean", -apple-system, BlinkMacSystemFont,
+             "SF Pro Text", "Helvetica Neue", "Segoe UI", sans-serif; }
 main { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow-x: hidden; overflow-y: auto;
-       box-sizing: border-box; padding: 12px 12px 16px; background: #1d1d1d; }
+       box-sizing: border-box; padding: 14px 12px 20px; background: var(--bg); }
 p, .file-name, .warning, pre, .feedback { overflow-wrap: break-word; word-wrap: break-word; word-break: break-word; }
 p { margin: 0; }
 /* Doubled so it outranks every display rule below (flex rows, block buttons). */
 .is-hidden.is-hidden { display: none; }
 
-/* Header: title and version (or the update pill), the timeline, then the tabs. */
-.head { margin-bottom: 12px; }
+/* Thin Mac-style scroll bars where the engine allows it (CEP); UXP keeps its own. */
+main::-webkit-scrollbar { width: 8px; }
+main::-webkit-scrollbar-thumb { background: var(--text-3); border-radius: 4px; border: 2px solid var(--bg); }
+main::-webkit-scrollbar-track { background: transparent; }
+
+/* Header: title and version (or the update pill), the timeline, then the page switch. */
+.head { margin-bottom: 14px; }
 .title-row { display: flex; align-items: center; }
-h1 { flex: 1; font-size: 16px; font-weight: 700; margin: 0; color: #ffffff; }
-.version { font-size: 11px; color: rgba(255, 255, 255, .5); }
-.timeline { font-size: 12px; color: rgba(255, 255, 255, .7); margin-top: 2px; }
-.timeline.missing { color: #ff7b72; }
+h1 { flex: 1; font-size: 15px; font-weight: 700; margin: 0; color: var(--text); letter-spacing: -.01em; }
+.version { font-size: 11px; color: var(--text-3); }
+.timeline { font-size: 12px; color: var(--text-2); margin-top: 2px; }
+.timeline.missing { color: var(--danger); }
 
-.tabs { display: flex; margin-top: 10px; border-bottom: 1px solid rgba(255, 255, 255, .1); }
-button.tab { flex: 1; background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
-             color: rgba(255, 255, 255, .6); font-size: 12.5px; font-weight: 600; padding: 6px 4px 7px; margin-bottom: -1px; }
-button.tab:hover { background: transparent; color: #ffffff; }
-button.tab.is-active { color: #ffffff; border-bottom-color: #2680eb; }
+/* The two pages as a Mac segmented control. */
+.tabs { display: flex; margin-top: 12px; padding: 2px; border-radius: 8px; background: var(--segment); }
+button.tab { flex: 1; height: 26px; padding: 0 8px; background: transparent; border: 0; border-radius: 6px;
+             color: var(--text-2); font-size: 12px; font-weight: 600; box-shadow: none; }
+button.tab:hover { background: transparent; color: var(--text); }
+button.tab.is-active { color: var(--text); background: var(--segment-on); box-shadow: 0 1px 2px var(--shadow); }
 
-/* Cards: one per part of the job. */
-.card { padding: 12px; margin-bottom: 10px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .1);
-        background: rgba(255, 255, 255, .03); }
-.card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+/* Grouped sections, one per part of the job. */
+.card { padding: 12px; margin-bottom: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--group); }
+.card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .card-head h2 { margin: 0; }
-h2 { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; margin: 0 0 8px;
-     color: rgba(255, 255, 255, .7); }
-h2 label { font: inherit; }
-.hint { color: rgba(255, 255, 255, .6); font-size: 12px; margin-top: 6px; }
-.error-text { color: #ff7b72; font-size: 12.5px; margin-top: 6px; }
+h2 { font-size: 13px; font-weight: 700; margin: 0 0 8px; color: var(--text); }
+h2 label { font: inherit; color: inherit; }
+.hint { color: var(--text-2); font-size: 11.5px; line-height: 1.45; margin-top: 8px; }
+.error-text { color: var(--danger); font-size: 12px; margin-top: 8px; }
+label { color: var(--text); }
 
-button { color: #ffffff; background: #3a3a3a; border: 1px solid rgba(255, 255, 255, .1); border-radius: 4px;
-         padding: 4px 10px; font-size: 12.5px; font-family: inherit; }
-button:hover { background: #454545; }
-button:focus, select:focus, input:focus { outline: 2px solid #82baff; outline-offset: 1px; }
-button.primary { font-weight: 700; color: #ffffff; background: #2680eb; border-color: #2680eb; border-radius: 16px; }
-button.primary:hover { background: #378ef0; border-color: #378ef0; }
-button.primary:enabled, button.pill:enabled { box-shadow: 0 0 4px 0 rgba(38, 128, 235, .2); }
-button:disabled, button.primary:disabled { color: rgba(255, 255, 255, .35); background: #2d2d2d;
-                                           border-color: rgba(255, 255, 255, .1); box-shadow: none; }
-button.quiet { background: transparent; border-color: transparent; color: #82baff; padding: 2px 4px; }
-button.quiet:hover { background: rgba(255, 255, 255, .06); }
+/* Buttons: Spectrum 2 pills. Secondary grey, the main action accent blue, links as plain blue text. */
+button { color: var(--text); background: var(--button); border: 1px solid transparent; border-radius: 14px;
+         height: 28px; padding: 0 14px; font-size: 12.5px; font-weight: 600; font-family: inherit; cursor: pointer; }
+button:hover { background: var(--button-hover); }
+button:focus, select:focus, input:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
+button.primary { color: #ffffff; background: var(--accent); border-color: var(--accent); font-weight: 700; }
+button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+button:disabled, button.primary:disabled { color: var(--text-3); background: var(--button); border-color: transparent;
+                                           box-shadow: none; cursor: default; }
+button.quiet { height: auto; background: transparent; border-color: transparent; color: var(--link); font-weight: 600;
+               padding: 3px 6px; border-radius: 6px; }
+button.quiet:hover { background: var(--accent-soft); }
+button.quiet:disabled { background: transparent; }
 button.wide, select.wide { display: block; width: 100%; box-sizing: border-box; }
-button.tall { height: 34px; }
-.action button.tall { height: 38px; }
-select { color: #ffffff; background: #2d2d2d; border: 1px solid rgba(255, 255, 255, .15); border-radius: 4px; height: 28px;
-         font-family: inherit; }
-select:disabled { color: rgba(255, 255, 255, .35); }
+button.tall { height: 32px; border-radius: 16px; }
+.action button.tall { height: 36px; border-radius: 18px; font-size: 13px; }
+
+/* Menus and fields: rounded like Mac pop-up buttons. */
+select, input[type="text"] { color: var(--text); background: var(--field); border: 1px solid var(--field-line);
+                             border-radius: 7px; height: 28px; font-size: 12.5px; font-family: inherit; box-sizing: border-box; }
+input[type="text"] { padding: 0 8px; }
+select:disabled { color: var(--text-3); }
+option { color: var(--text); background: var(--field); }
 
 /* The update offer: a small blue pill in place of the version. */
-button.pill { font-size: 11px; font-weight: 700; padding: 2px 10px; border-radius: 11px; background: #2680eb; border-color: #2680eb; }
-button.pill:hover { background: #378ef0; }
-button.pill:disabled { color: rgba(255, 255, 255, .6); background: #2d2d2d; border-color: rgba(255, 255, 255, .1); }
+button.pill { height: 22px; font-size: 11px; font-weight: 700; padding: 0 10px; border-radius: 11px; color: #ffffff;
+              background: var(--accent); border-color: var(--accent); }
+button.pill:hover { background: var(--accent-hover); }
+button.pill:disabled { color: var(--text-2); background: var(--button); border-color: transparent; }
 
-.file-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; background: rgba(0, 0, 0, .2);
-            border: 1px solid rgba(255, 255, 255, .1); border-radius: 6px; }
-.file-name { flex: 1; min-width: 0; margin-right: 8px; }
+.file-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 6px 6px 10px; background: var(--field);
+            border: 1px solid var(--field-line); border-radius: 8px; }
+.file-name { flex: 1; min-width: 0; margin-right: 8px; font-weight: 600; }
 
 /* Text colour, directly under Style: label, a dot of the colour, and its named menu. */
-.colour-row { display: flex; align-items: center; margin-top: 8px; }
+.colour-row { display: flex; align-items: center; margin-top: 10px; }
 .colour-row label { flex: 1; }
-.colour-dot { width: 12px; height: 12px; border-radius: 6px; margin-right: 8px; border: 1px solid rgba(255, 255, 255, .25);
+.colour-dot { width: 14px; height: 14px; border-radius: 7px; margin-right: 8px; border: 1px solid var(--field-line);
               box-sizing: border-box; }
 .colour-row select { width: 150px; }
-.sample { position: relative; height: 56px; margin-top: 8px; background: #111111; border: 1px solid rgba(255, 255, 255, .1);
-          border-radius: 6px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+/* A picture of the video frame, so it stays dark in every theme. */
+.sample { position: relative; height: 56px; margin-top: 10px; background: #111111; border: 1px solid var(--line);
+          border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
 #sampleText { max-width: 92%; text-align: center; line-height: 1.15; padding: 1px 6px; overflow: hidden; }
 
-/* One list of settings: label left, control right, hairlines between rows. */
+/* One list of settings, like a Mac settings group: label left, control right, hairlines between rows. */
 .settings { padding: 0; }
-.row { display: flex; justify-content: space-between; align-items: center; min-height: 34px; }
-.settings .row { border-top: 1px solid rgba(255, 255, 255, .07); }
+.row { display: flex; justify-content: space-between; align-items: center; min-height: 36px; }
+.settings .row { border-top: 1px solid var(--line); }
 .settings .row:first-child { border-top: 0; }
-.row select { width: 150px; }
-.row-note { color: rgba(255, 255, 255, .6); font-size: 12px; margin-top: -4px; padding-bottom: 8px; }
+.row select { width: 160px; }
+.row-note { color: var(--text-2); font-size: 11.5px; margin-top: -4px; padding-bottom: 8px; }
 .check { display: flex; align-items: center; }
 .settings .check { justify-content: flex-start; padding: 8px 0; }
-.check input { margin-right: 6px; }
+.check input { margin: 0 8px 0 0; }
 
-.warning { background: rgba(38, 128, 235, .12); border: 1px solid rgba(38, 128, 235, .4); border-radius: 8px;
-           padding: 8px 10px; margin-bottom: 10px; }
-.action { margin: 4px 0 10px; }
-.feedback { margin-top: 8px; padding: 10px 12px; border-radius: 8px; background: rgba(255, 255, 255, .03);
-            border: 1px solid rgba(255, 255, 255, .1); }
-.feedback.done { border-color: rgba(38, 128, 235, .6); background: rgba(38, 128, 235, .08); }
-.feedback.error { border-color: rgba(211, 21, 16, .5); background: rgba(211, 21, 16, .08); }
-.feedback.error #feedbackText { color: #ff7b72; }
-.feedback-actions { margin-top: 4px; }
+.warning { color: var(--text); background: var(--accent-soft); border: 1px solid var(--accent-line); border-radius: 10px;
+           padding: 10px 12px; margin-bottom: 10px; }
+.action { margin: 6px 0 10px; }
+.feedback { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--group); border: 1px solid var(--line); }
+.feedback.done { border-color: var(--accent-line); background: var(--accent-soft); }
+.feedback.error { border-color: var(--danger); background: var(--danger-soft); }
+.feedback.error #feedbackText { color: var(--danger); }
+.feedback-actions { margin-top: 6px; }
 .feedback-actions button { margin-right: 6px; }
 
-/* Troubleshooting: reports as dark code boxes. */
-pre.log { white-space: pre-wrap; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-          color: rgba(255, 255, 255, .8); background: rgba(0, 0, 0, .25); border: 1px solid rgba(255, 255, 255, .07);
-          border-radius: 6px; padding: 8px; margin: 0 0 8px; max-height: 260px; overflow-y: auto; }
+/* Troubleshooting: reports as code boxes. */
+pre.log { white-space: pre-wrap; font: 11px/1.45 ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+          color: var(--text-2); background: var(--code); border: 1px solid var(--line);
+          border-radius: 8px; padding: 8px 10px; margin: 0 0 8px; max-height: 260px; overflow-y: auto; }
 pre.log:empty { display: none; }
-#sendLogs { margin-top: 4px; height: 32px; }
+#sendLogs { margin-top: 4px; height: 32px; border-radius: 16px; }
 #testInsert { margin: 8px 0; }
 .confirm { margin-bottom: 8px; }
-.style-tools { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; }
-#styleForm { margin-top: 6px; }
+.style-tools { display: flex; flex-wrap: wrap; margin: 6px 0 0 -6px; }
+.style-tools button { margin: 0 6px 2px 0; }
+#styleForm { margin-top: 8px; padding: 10px 12px; border-radius: 8px; background: var(--field); border: 1px solid var(--line); }
 #styleForm .row { display: flex; align-items: center; justify-content: space-between; padding: 6px 0; }
 #styleName { flex: 1; margin-left: 8px; min-width: 0; }
 #styleForm .row.check { justify-content: flex-start; }
-.confirm button { margin-right: 6px; margin-top: 6px; }
+.confirm button { margin-right: 6px; margin-top: 8px; }
 
 /* A preview card per style: the style's own thumbnail from Premiere, cropped to where its words sit. */
-.style-cards { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.style-card { width: 104px; padding: 0; background: #1b1b1e; border: 2px solid transparent; border-radius: 4px; cursor: pointer;
-              text-align: left; color: inherit; overflow: hidden; }
-.style-card.chosen { border-color: #4f8ff7; }
+.style-cards { display: flex; flex-wrap: wrap; margin: 8px -8px 0 0; }
+.style-card { width: 104px; height: auto; margin: 0 8px 8px 0; padding: 0; background: var(--field);
+              border: 2px solid var(--line); border-radius: 8px; cursor: pointer; text-align: left; color: inherit;
+              overflow: hidden; font-weight: 400; }
+.style-card:hover { background: var(--field); border-color: var(--field-line); }
+.style-card.chosen { border-color: var(--accent); }
 .style-card .thumb { height: 52px; overflow: hidden; background: #000000; }
 .style-card .thumb img { display: block; width: 166px; height: 208px; margin: -78px 0 0 -31px; max-width: none; }
-.style-card .name { display: block; padding: 3px 5px 0; font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; }
-.style-card .extra { display: block; padding: 0 5px 4px; font-size: 10px; opacity: .7; white-space: nowrap; overflow: hidden; }
+.style-card .name { display: block; padding: 4px 6px 0; font-size: 11px; font-weight: 700; white-space: nowrap; overflow: hidden; }
+.style-card .extra { display: block; padding: 0 6px 5px; font-size: 10px; color: var(--text-2); white-space: nowrap; overflow: hidden; }
 
+/* Fewer moving parts for anyone who asks the Mac for that. */
+@media (prefers-reduced-motion: reduce) { * { transition: none; animation: none; } }

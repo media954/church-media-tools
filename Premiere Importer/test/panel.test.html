@@ -620,6 +620,24 @@ test('The sample shows the first caption in the style and stays readable with lo
   ok(P.$('sampleText').getBoundingClientRect().right <= box.right + 1, 'text inside the sample');
 });
 
+test('The panel follows Premiere’s theme: Darkest by default, then Dark or Light as Premiere says, live', async () => {
+  const P = await panel();
+  const bg = () => P.w.getComputedStyle(P.d.body).backgroundColor;
+  ok(/\btheme-darkest\b/.test(P.d.body.className), 'Darkest to start: ' + P.d.body.className);
+  eq(bg(), 'rgb(29, 29, 29)', 'Darkest grey');
+  let changed = null;
+  P.d.theme = {getCurrent: () => 'Dark', onUpdated: {addListener: fn => { changed = fn; }}};
+  P.w.followTheme();
+  eq(P.d.body.className.match(/theme-\w+/g), ['theme-dark'], 'Dark from document.theme');
+  eq(bg(), 'rgb(50, 50, 50)', 'Dark grey');
+  ok(typeof changed === 'function', 'listens for changes');
+  changed('light');
+  eq(P.d.body.className.match(/theme-\w+/g), ['theme-light'], 'Light when the editor switches');
+  eq(bg(), 'rgb(243, 243, 243)', 'Light grey');
+  changed('something new');
+  eq(P.d.body.className.match(/theme-\w+/g), ['theme-light'], 'an unknown name keeps the last theme');
+});
+
 test('Cancel keeps the file; Change replaces it', async () => {
   const P = await panel();
   await P.choose(file(SERMON));
@@ -1674,14 +1692,14 @@ test('At 360×520: one column, exact spacing, and Add is on screen or one short 
     await P.choose(file(SERMON));
     const cs = el => P.w.getComputedStyle(el);
     eq(cs(P.main).paddingLeft, '12px', 'outer padding');
-    eq([cs(P.d.querySelector('h1')).fontSize, cs(P.d.querySelector('h1')).fontWeight], ['16px', '700'], 'title');
-    eq([cs(P.d.querySelector('h2')).fontSize, cs(P.d.querySelector('h2')).textTransform], ['11px', 'uppercase'], 'small group label');
+    eq([cs(P.d.querySelector('h1')).fontSize, cs(P.d.querySelector('h1')).fontWeight], ['15px', '700'], 'title');
+    eq([cs(P.d.querySelector('h2')).fontSize, cs(P.d.querySelector('h2')).textTransform], ['13px', 'none'], 'group heading (sentence case, as on a Mac)');
     eq(cs(P.d.querySelector('.card')).marginBottom, '10px', 'card gap');
-    eq(Math.round(P.$('import').getBoundingClientRect().height), 38, 'Add height');
+    eq(Math.round(P.$('import').getBoundingClientRect().height), 36, 'Add height');
     const scrollbar = P.main.offsetWidth - P.main.clientWidth;
     eq(Math.round(P.$('import').getBoundingClientRect().width), 360 - 24 - scrollbar, 'Add full width');
     const choose = await panel();
-    eq(Math.round(choose.$('choose').getBoundingClientRect().height), 34, 'Choose height');
+    eq(Math.round(choose.$('choose').getBoundingClientRect().height), 32, 'Choose height');
     const page = P.d.scrollingElement;
     ok(page.scrollHeight <= page.clientHeight + 1, 'the page itself doesn’t scroll');
     const below = P.$('import').getBoundingClientRect().bottom - P.main.getBoundingClientRect().bottom;
