@@ -1,0 +1,65 @@
+/* Home keeps the native window and existing tool pages. */
+.topbar button.brand { background: transparent; border: none; padding: 0; justify-self: start; color: var(--ink); }
+.tab-glider[hidden], #homeTab [hidden] { display: none !important; }
+#appShell:has(#homeTab:not(.hidden)) { background: #0e0e0f; }
+#appShell:has(#homeTab:not(.hidden)) .topbar { background: #101011; border-color: #222; }
+#homeTab {
+  width: min(100%, 1540px); display: grid; grid-template-columns: clamp(158px,16vw,242px) minmax(0,1fr);
+  align-items: start; gap: 18px; padding: 30px 24px 36px 12px;
+  color: #f4f4f4; font-size: clamp(14px,1.33vw,20px); line-height: 1.4;
+}
+#homeTab button { background: transparent; border: 0; box-shadow: none; padding: 6px 8px; color: inherit; font: inherit; text-align: left; white-space: normal; justify-content: start; }
+#homeTab button:hover, #hubNav button[aria-current=page] { background: #ffffff12; }
+#homeTab svg { width: 1.24em; height: 1.24em; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+#hubNav { position: sticky; top: 18px; display: grid; gap: 4px; margin-top: 60px; }
+#hubNav button { display: flex; align-items: center; gap: 1em; padding: .65em .9em; border-radius: 10px; }
+#hubContent { min-width: 0; }
+#hubContent > header { margin: 0 0 1.5em 1em; }
+#hubDate, #hubGrid small, #hubGrid p { color: #c4c4c7; font-size: .93em; }
+#hubError { color: var(--danger); }
+#hubError:empty { display: none; }
+#homeTab :is(h1,h2,h3) { margin: 0; line-height: 1.2; font-weight: 650; letter-spacing: -.02em; }
+#hubTitle, #hubGrid h3 { font-size: 1.85em; margin-top: .15em; }
+#homeTab h2 { font-size: 1.36em; }
+#hubGrid { display: grid; gap: 12px; overflow-wrap: anywhere; }
+#hubGrid.hubOverview { grid-template-columns: minmax(0,1.75fr) minmax(270px,1fr); }
+#hubGrid article, #hubDialog {
+  background: linear-gradient(120deg,#1b1b1c,#161617); border: 1px solid #353536;
+  padding: clamp(16px,1.8vw,30px); border-radius: 13px; min-width: 0;
+}
+#hubGrid article { display: flex; flex-direction: column; gap: .45em; }
+#hubGrid header, #hubForm footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#hubGrid header button { color: #d5d5d8; font-size: .94em; }
+#hubGrid.hubOverview article:nth-child(2) h2 { font-size: .98em; font-weight: 400; color: #ccc; }
+#hubGrid .hubRow { display: flex; align-items: center; gap: 1em; min-height: 3em; padding: .35em 0; }
+#hubGrid .hubRow + .hubRow { border-top: 1px solid #303031; }
+#hubGrid .hubRow button { flex: 1; min-width: 0; }
+#hubGrid .hubRow small { max-width: 35%; }
+#hubGrid input { width: 1.12em; height: 1.12em; margin: 0; cursor: pointer; flex: none; accent-color: white; }
+#hubGrid .hubDone { text-decoration: line-through; color: #aaa; }
+#homeTab button.hubPrimary { margin-top: 1em; padding: .6em; background: #fafafa; color: #121212; font-weight: 700; justify-content: center; text-align: center; }
+#homeTab button.hubPrimary:hover { background: #dedede; }
+.hubMeter { display: flex; gap: 6px; margin-top: 1em; width: 70%; }
+.hubMeter i { flex: 1; height: 9px; border-radius: 2px; background: #606062; }
+.hubMeter i.ready { background: white; }
+.hubTiles { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+#hubGrid .hubTiles button { display: grid; align-content: end; justify-content: stretch; min-height: 9em; padding: 1em; border-radius: 9px; background: linear-gradient(155deg,#656569 0%,#303034 46%,#171719 46.2%,#101011); border: 1px solid #444; }
+#hubGrid .hubTiles button:nth-child(even) { background: radial-gradient(ellipse at 85% -20%,#777,#202022 52%,#101011); }
+#hubGrid .hubTiles button:hover { border-color: white; }
+#hubDialog { width: min(420px,90vw); margin: auto; color: white; }
+#hubDialog::backdrop { background: #000a; }
+#hubForm, #hubForm label { display: grid; gap: 8px; }
+#hubForm { gap: 16px; }
+#hubForm input { width: 100%; min-height: 40px; }
+#hubForm footer { justify-content: flex-end; }
+#hubForm button.hubPrimary { margin: 0; padding-inline: 20px; }
+#hubForm #hubDelete { margin-right: auto; color: var(--danger); }
+@media (max-width: 940px) {
+  #homeTab { display: block; padding: 12px 16px; }
+  #hubNav { position: static; display: flex; margin: 0 0 18px; }
+  #hubNav button { gap: 6px; }
+}
+@media (max-width: 710px) {
+  #hubNav { flex-wrap: wrap; }
+  #hubGrid.hubOverview { grid-template-columns: 1fr; }
+}
