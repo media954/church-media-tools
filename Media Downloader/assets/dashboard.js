@@ -43,6 +43,7 @@
     if (saving) return;
     saving = true;
     grid.inert = true;
+    profileButton.disabled = true;
     const next = structuredClone(state);
     change(next);
     try {
@@ -50,8 +51,8 @@
       $('hubError').textContent = '';
       dialog.close();
     } catch (e) {
-      dialog.close();
-      error(e);
+      if (dialog.open) $('hubFormError').textContent = e.message;
+      else error(e);
     } finally {
       saving = false;
       grid.inert = false;
@@ -59,13 +60,18 @@
     }
   }
   function edit(key, item, project = '') {
-    const service = key === 'services', index = state[key].indexOf(item);
+    const profile = key === 'displayName', service = key === 'services';
+    const index = profile ? -1 : state[key].indexOf(item);
+    $('hubFormError').textContent = '';
+    $('hubNameLabel').textContent = profile ? 'Display name on this Mac' : 'Title';
+    $('hubName').maxLength = profile ? 40 : 100;
     $('hubPrompt').textContent = (item ? 'Edit ' : 'New ') + (service ? 'service' : 'task');
-    $('hubName').value = item?.title || '';
+    if (profile) $('hubPrompt').textContent = 'Your profile';
+    $('hubName').value = profile ? state.displayName || '' : item?.title || '';
     $('hubWhen').hidden = !service;
     $('hubTime').required = service;
     $('hubTime').value = item?.when || '';
-    $('hubGroup').hidden = service;
+    $('hubGroup').hidden = service || profile;
     $('hubProject').value = item?.project || project;
     $('hubSuggestions').replaceChildren(...projects().map(name => new Option(name)));
     $('hubDelete').hidden = !item;
@@ -80,6 +86,7 @@
       event.preventDefault();
       const title = $('hubName').value.trim();
       if (!title) return;
+      if (profile) return save(next => next.displayName = title);
       const record = service
         ? {title, when: $('hubTime').value, checks: item?.checks || steps.map(() => false)}
         : {title, project: $('hubProject').value.trim(), done: item?.done || false};
@@ -101,6 +108,9 @@
   for (const [name, path] of Object.entries(sections)) {
     icon(button($('hubNav'), name, () => open(name)), path);
   }
+  const profileButton = button($('hubNav'), '', () => edit('displayName'), 'hubProfile');
+  icon(profileButton, 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21v-2a8 6 0 0 1 16 0v2Z');
+  const profileName = el('span', profileButton, '');
   function panel(title, label, action) {
     const card = el('article', grid);
     const head = el('header', card);
@@ -170,8 +180,11 @@
     const now = new Date(), home = view === 'Home';
     $('hubDate').textContent = now.toLocaleDateString(undefined, {weekday:'long', month:'long', day:'numeric'});
     const greeting = now.getHours() < 12 ? 'morning' : now.getHours() < 18 ? 'afternoon' : 'evening';
-    $('hubTitle').textContent = home ? 'Good ' + greeting + '.' : view;
-    for (const node of $('hubNav').children) node.setAttribute('aria-current', node.textContent === view ? 'page' : 'false');
+    const name = state?.displayName;
+    profileName.textContent = name || 'Set name';
+    profileButton.disabled = !state || saving;
+    $('hubTitle').textContent = home ? 'Good ' + greeting + (name ? ', ' + name : '') + '.' : view;
+    for (const node of $('hubNav').children) node.setAttribute('aria-current', node !== profileButton && node.textContent === view ? 'page' : 'false');
     grid.replaceChildren();
     grid.classList.toggle('hubOverview', home);
     if (!state) {
@@ -215,6 +228,15 @@
     }
   }
   window.vf.renderHome = render;
+  // Refresh date and readiness after sleep or a service start without disturbing an edit.
+  let lastMinute = Math.floor(Date.now() / 60000);
+  setInterval(() => {
+    const minute = Math.floor(Date.now() / 60000);
+    if (minute === lastMinute || view !== 'Home' || page !== 'home' || dialog.open || saving) return;
+    if (grid.contains(document.activeElement)) return;
+    lastMinute = minute;
+    render();
+  }, 15000);
   open('Home');
   load();
 })();
