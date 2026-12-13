@@ -63,3 +63,30 @@
   #hubNav { flex-wrap: wrap; }
   #hubGrid.hubOverview { grid-template-columns: 1fr; }
 }
+
+#hubFormError { color: var(--danger); }
+#hubFormError:empty { display: none; }
+#hubNav .hubProfile { overflow-wrap: anywhere; color: #ceced2; }
+@media (min-width: 941px) {
+  #hubNav { min-height: calc(100vh - 190px); grid-template-rows: repeat(5,auto) 1fr; }
+  #hubNav .hubProfile { align-self: end; }
+}
+@media (max-width: 940px) {
+  #hubNav { flex-wrap: wrap; }
+}
+#hubGrid.hubOverview article { min-height: clamp(205px, 32vh, 365px); }
+#hubGrid.hubOverview article > .hubPrimary { margin-top: auto; }
+#hubGrid.hubOverview article > p { margin-block: auto; max-width: 33ch; }
+#hubGrid.hubOverview .hubTiles { flex: 1; }
+#hubGrid .hubTiles button { position: relative; overflow: hidden; isolation: isolate; }
+#hubGrid .hubTiles button::before {
+  content: ''; position: absolute; inset: 0; z-index: -1;
+  background: linear-gradient(180deg,#ebecef,#858589 32%,#202022 74%);
+  clip-path: polygon(0 50%,20% 26%,29% 33%,45% 10%,66% 46%,80% 29%,100% 50%,100% 100%,0 100%);
+}
+#hubGrid .hubTiles button:nth-child(even)::before {
+  inset: 6% auto auto 50%; transform: translateX(-50%); height: 53%; aspect-ratio: 1;
+  background: repeating-conic-gradient(#fff 0deg,#858588 22.5deg,#444 22.5deg,#ccc 45deg);
+  clip-path: polygon(50% 0,59% 28%,85% 15%,72% 41%,100% 50%,72% 59%,85% 85%,59% 72%,50% 100%,41% 72%,15% 85%,28% 59%,0 50%,28% 41%,15% 15%,41% 28%);
+}
+#hubGrid .hubTiles strong, #hubGrid .hubTiles small { text-shadow: 0 1px 4px #000; }
