@@ -49,10 +49,11 @@
       <dialog id="hubDialog">
         <form id="hubForm">
           <h2 id="hubPrompt"></h2>
-          <label>Title<input id="hubName" required maxlength="100" pattern=".*\S.*"></label>
+          <label><span id="hubNameLabel">Title</span><input id="hubName" required maxlength="100" pattern=".*\S.*"></label>
           <label id="hubWhen">Local date and time<input id="hubTime" type="datetime-local"></label>
           <label id="hubGroup">Project<input id="hubProject" maxlength="60" list="hubSuggestions"></label>
           <datalist id="hubSuggestions"></datalist>
+          <p id="hubFormError" role="alert"></p>
           <footer><button type="button" id="hubDelete">Delete</button><button type="button" id="hubCancel">Cancel</button><button class="hubPrimary">Save</button></footer>
         </form>
       </dialog>
