@@ -27,6 +27,9 @@
   --danger: #ef8a7d;
   --danger-surface: #3b2422;
   --top: 56px;
+  --workspace-width: clamp(960px, 87vw, 1480px);
+  --panel-gap: clamp(12px, 1vw, 20px);
+  --panel-pad: clamp(16px, 1.3vw, 24px);
   /* Accent: the selected tab, focus rings and highlights. Blue is the default; Settings › Appearance
      offers three more with the same OKLCH lightness and similar chroma, rotated in hue. Status
      colours (saved, failed, danger) never follow the accent. */
@@ -265,7 +268,7 @@ button.icon-button.active, button.icon-button.active:hover:not(:disabled) { back
 .background-job { border-top: 1px solid var(--line-strong); background: var(--panel); }
 .background-inner {
   display: flex; align-items: center; gap: 12px;
-  width: min(100%, 960px); margin-inline: auto; padding: 8px 20px;
+  width: min(100%, var(--workspace-width)); margin-inline: auto; padding: 8px 20px;
 }
 .background-copy { display: grid; flex: 1; min-width: 0; }
 .background-copy span { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
@@ -275,13 +278,14 @@ button.icon-button.active, button.icon-button.active:hover:not(:disabled) { back
 /* ---------- Pages ---------- */
 #workspace { min-height: 0; overflow: auto; overflow-x: hidden; }
 .page {
-  width: min(100%, 960px); min-height: 100%; margin-inline: auto;
-  display: flex; flex-direction: column; gap: 12px;
-  padding: 20px 28px;
+  width: min(100%, var(--workspace-width)); min-height: 100%; margin-inline: auto;
+  display: flex; flex-direction: column;
+  padding: clamp(20px, 2.6vh, 36px) clamp(24px, 2vw, 38px);
+  gap: var(--panel-gap);
 }
 .page > * { flex: none; }
 .page-head { display: grid; gap: 4px; margin-bottom: 4px; }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 13px; padding: calc(var(--panel-pad) - 2px) var(--panel-pad); }
 .page > .section-label { margin: 6px 2px -4px; }
 
 
@@ -826,4 +830,54 @@ button.primary:hover:not(:disabled) { box-shadow: 0 8px 20px -10px #ffffff80; }
   .rail button, .rail button:hover:not(:disabled), .rail button:active:not(:disabled) { transform: translate(-50%, -50%) !important; }
   .toggle-glider, .link-form, .link-form::after, .option-tile { transition: none !important; }
   .loader svg, .loader-orbit, .loader { animation: none !important; }
+}
+
+/* Give large workspaces more room without stretching a single line of controls
+   all the way across a wide display. Keep existing compact window layouts. */
+#downloadRecent { gap: 12px; margin-top: 8px; }
+#downloadRecent .section-head h2 { color: var(--ink); font-size: 15px; }
+#historyList { padding-inline: var(--panel-pad); }
+#historyList > .muted:only-child { text-align: center; padding-block: 32px; }
+@media (min-width: 1200px) {
+  #downloadTab:has(#emptyState:not(.hidden)) { max-width: 1140px; }
+  #downloadTab:has(#emptyState:not(.hidden)) #linkForm { padding: 8px 8px 8px 18px; }
+  .history-item { padding-block: 16px; gap: 14px; }
+  .screen { max-height: 54vh; }
+  .lyric-workflow {
+    grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+    grid-template-rows: auto 1fr; gap: 16px 0;
+  }
+  #lyricDrop, #lyricRecentOptions { grid-column: 1; margin-right: var(--panel-pad); min-width: 0; }
+  .lyric-timing {
+    grid-column: 2; grid-row: 1 / span 2; align-content: start; gap: 14px; min-width: 0;
+    border-top: 0; padding: 0 0 0 var(--panel-pad); border-left: 1px solid var(--line);
+  }
+  .settings-grid.lyrics-grid { grid-template-columns: auto minmax(0,1fr); }
+  #updatesTab {
+    display: grid; align-content: start; grid-template-columns: repeat(2,minmax(0,1fr));
+    grid-template-areas: "title title" "updates updates" "update update"
+                         "engine looks" "download appearance" "about about" "info info";
+  }
+  #updatesTab > .page-head { grid-area: title; }
+  #updatesTab > .section-label:nth-of-type(1) { grid-area: updates; }
+  #updatesTab > .section-label:nth-of-type(2) { grid-area: engine; }
+  #updatesTab > .section-label:nth-of-type(3) { grid-area: looks; }
+  #updatesTab > .section-label:nth-of-type(4) { grid-area: about; }
+  #updatesTab > .update-card { grid-area: update; }
+  #updatesTab > .download-settings { grid-area: download; }
+  #updatesTab > .appearance-card { grid-area: appearance; align-content: start; gap: 22px; }
+  #updatesTab > .about-card { grid-area: info; }
+  #updatesTab > .card { min-width: 0; }
+  .update-card { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; }
+  .update-card .job-controls { justify-content: end; }
+  .update-card .job-details { grid-column: 1 / -1; }
+}
+@media (min-width: 1440px) and (min-height: 840px) {
+  :root { --top: 62px; }
+  body { font-size: 15px; }
+  h1 { font-size: 23px; }
+  h2, .setting-row h2, #downloadRecent .section-head h2 { font-size: 16px; }
+  .field, .download-settings p, .settings-grid > label:not(.check) { font-size: 14px; }
+  .history-item { padding-block: 18px; }
+  .job-controls, .setting-row { gap: 16px; }
 }
