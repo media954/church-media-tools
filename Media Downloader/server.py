@@ -76,7 +76,13 @@ def client_preferences():
         warmth = old_tone(warmth)
     lightness = saved.get('lightness')
     if not valid_lightness(lightness): lightness = 0
-    return dict(saved, destination=saved.get('destination',str(default_library())), warmth=warmth, lightness=lightness)
+    # Since 1.27.0 the accent and the grey tone are hues. Older choices keep their look.
+    accent_hue = saved.get('accent_hue')
+    if not valid_hue(accent_hue): accent_hue = ACCENT_HUES.get(saved.get('accent'), 274)
+    grey_hue = saved.get('grey_hue')
+    if not valid_hue(grey_hue): grey_hue = 265 if warmth <= 25 else 75 if warmth >= 75 else 286
+    return dict(saved, destination=saved.get('destination',str(default_library())), warmth=warmth, lightness=lightness,
+                accent_hue=accent_hue, grey_hue=grey_hue)
 
 def history_records():
     try:
@@ -85,6 +91,11 @@ def history_records():
         return []
 
 ACCENTS=('blue','violet','mint','apricot','sky','coral')
+# The named accents of 1.6–1.26, as hues of the one accent (the same lightness and colourfulness).
+ACCENT_HUES={'blue':274,'sky':235,'violet':301,'mint':170,'apricot':60,'coral':32}
+
+def valid_hue(value):
+    return type(value) is int and 0 <= value <= 359
 
 
 def valid_warmth(value):
@@ -113,9 +124,13 @@ def save_preferences(req):
         if 'accent' in req:
             if req['accent'] not in ACCENTS: raise ValueError('Choose one of the accent colours.')
             data['accent']=req['accent']
+        for key in ('accent_hue','grey_hue'):
+            if key in req:
+                if not valid_hue(req[key]): raise ValueError('Choose a colour on the slider.')
+                data[key]=req[key]
         if 'lightness' in req:
             if not valid_lightness(req['lightness']):
-                raise ValueError('Choose a grey lightness between -100 and 100 in steps of 5.')
+                raise ValueError('Choose a lightness between -100 and 100 in steps of 5.')
             data['lightness'] = req['lightness']
         if 'warmth' in req:
             if not valid_warmth(req['warmth']):
@@ -1494,10 +1509,9 @@ class Handler(BaseHTTPRequestHandler):
             # JSON stays inert inside the script element, including user-controlled media titles.
             saved = client_preferences()
             initial = json.dumps({'preferences':saved,'history':recent,'build':build_summary()}).replace('<','\\u003c')
-            accent = saved.get('accent')
             body = (ROOT/'index.html').read_text() \
-                .replace('__ACCENT__',accent if accent in ACCENTS else 'blue') \
-                .replace('__WARMTH__',str(saved['warmth'])) \
+                .replace('__ACCENT_HUE__',str(saved['accent_hue'])) \
+                .replace('__GREY_HUE__',str(saved['grey_hue'])) \
                 .replace('__LIGHTNESS__',str(saved['lightness'])) \
                 .replace('__BOOTSTRAP__',initial).encode()
             self.send_response(200)

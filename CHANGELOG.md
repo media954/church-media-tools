@@ -2,6 +2,18 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.27.0: Colour sliders, update dot, scrolling History, full-screen Home
+
+- Accent colour and grey tone are now hue sliders. "Grey lightness" is now "Lightness".
+- The Settings gear gets a dot when an app update is waiting. The app checks on its own every 6 hours.
+- The download engine is folded into one row in Settings, because it updates itself weekly. It opens on its own
+  if something goes wrong.
+- Update notes are shorter.
+- History is one panel that scrolls inside the window, with a visible scroll bar and "1–9 of 40".
+- Home: the folder button is an open folder with an arrow. Only the icon you hover floats.
+- Home in full screen shows My work, Projects, Services and Calendar together.
+- Captions buttons are restyled to match the app.
+
 ## 1.26.2: Smoother page changes, and Home's row only grows on hover
 
 - **No more preview on hover.** Hovering All tasks, Projects, Services or Calendar on Home just makes them grow a

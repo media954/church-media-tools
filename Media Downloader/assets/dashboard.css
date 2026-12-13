@@ -135,7 +135,7 @@ button.hubProjectRow:hover:not(:disabled) { background: var(--control); transfor
   .hubGroup { padding-top: 10px; }
 }
 
-#hubContent:has(.hubWork:not(.withAside), .hub-all-tasks, .hub-projects, .hub-home > .hubEmpty) #hubHead {
+#hubContent:has(.hubWork:not(.withAside):not(.overview), .hub-all-tasks, .hub-projects, .hub-home > .hubEmpty) #hubHead {
   max-width: 860px; margin-inline:auto;
 }
 #hubGrid { grid-template-columns: minmax(0,1fr); }
@@ -157,8 +157,11 @@ button.hubProjectRow:hover:not(:disabled) { background: var(--control); transfor
 }
 .hubFace {
   pointer-events:none; display:grid; justify-items:center; gap:6px;
-  font-size:12px; font-weight:500; transform-origin:bottom; transition:transform .15s ease-out, color .16s;
+  font-size:12px; font-weight:500; transform-origin:bottom;
+  transition:transform .26s cubic-bezier(.34,1.5,.64,1), color .16s;
 }
+/* One icon floats at a time: the one under the pointer (or with keyboard focus) lifts and grows a little. */
+#hubNav .hubNavItem:is(:hover,:focus-visible) .hubFace { transform:translateY(-7px) scale(1.14); }
 #hubNav .hubFace svg { width:24px; height:24px; stroke-width:1.6; }
 #hubNav .hubNavItem:is(:hover,:focus-visible) { color:var(--ink); }
 #hubNav .hubNavItem[aria-current=page] { color:var(--accent); }
@@ -195,4 +198,39 @@ button.hubProjectRow:hover:not(:disabled) { background: var(--control); transfor
 }
 @media(prefers-reduced-motion:reduce) {
   #hubNav button,.hubFace,.hubMore { transition:none; }
+  #hubNav .hubNavItem:is(:hover,:focus-visible) .hubFace { transform:none; }
 }
+
+/* Full screen: My work, Projects, Services and Calendar side by side, with the same dividers and no boxes. */
+#homeTab.hubFull { max-width: none; }
+.hubWork.overview {
+  grid-template-columns: minmax(0, 1.45fr) repeat(3, minmax(0, 1fr)); justify-content: stretch;
+  gap: 0 clamp(28px, 2.4vw, 52px);
+}
+.hubOverview { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 6px; min-width: 0; padding-left: clamp(20px, 1.6vw, 32px); border-left: 1px solid var(--line); }
+button.hubOverviewHead {
+  justify-content: flex-start; gap: 8px; width: 100%; min-height: 0; padding: 4px 0 10px; border: 0; border-bottom: 1px solid var(--line);
+  border-radius: 0; background: transparent; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+}
+button.hubOverviewHead:hover:not(:disabled) { background: transparent; color: var(--ink); transform: none; }
+.hubOverviewHead .hubChevron { margin-left: auto; font-size: 16px; transition: transform .2s ease; }
+.hubOverviewHead:hover .hubChevron { transform: translateX(3px); }
+button.hubOverviewRow {
+  display: flex; min-width: 0; justify-content: space-between; gap: 12px; width: 100%; min-height: 38px; padding: 6px 4px;
+  border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; text-align: left; font-weight: 500;
+}
+.hubOverviewRow span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hubOverviewRow small { flex: none; }
+button.hubOverviewRow:hover:not(:disabled) { background: var(--control); transform: none; }
+.hubOverviewTitle { font-size: 16px; margin-top: 4px; }
+.hubOverview .hubCheck { min-height: 30px; font-size: 13px; }
+.hubMiniMonth { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; margin-bottom: 8px; }
+.hubMiniTitle { grid-column: 1 / -1; font-weight: 600; padding: 2px 0 6px; }
+.hubMiniMonth small { text-align: center; color: var(--muted); font-size: 11px; padding-bottom: 2px; }
+button.hubMiniDay {
+  position: relative; min-height: 30px; padding: 0; border: 1px solid transparent; background: transparent; font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+button.hubMiniDay:hover:not(:disabled) { background: var(--control); transform: none; }
+.hubMiniDay[aria-current=date] { color: var(--accent); border-color: var(--accent); font-weight: 700; }
+.hubMiniDay.hasEvents::after { content: ''; position: absolute; bottom: 3px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--accent); }

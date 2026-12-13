@@ -571,6 +571,19 @@
     return /^\d+\.\d+\.\d+$/.test(text || '') ? `Version ${text}` : /^[0-9a-f]{7}$/.test(text || '') ? `build ${text}` : text;
   }
 
+  // What a release did, in its own words: the commit title without the version in front ("1.27.0: Hue sliders").
+  function summary(build) {
+    const text = String(build.message || '').replace(/^\d+\.\d+\.\d+:\s*/, '').trim();
+    return text ? text.replace(/[.!]?$/, '.') : '';
+  }
+  // The Settings gear carries a dot while an update is waiting, so it shows from any page.
+  function markUpdate(waiting, latest) {
+    const gear = $('updatesNav');
+    gear.classList.toggle('has-update', !!waiting);
+    gear.title = waiting ? `Settings: ${named(latest)} is ready to install` : 'Settings';
+    gear.setAttribute('aria-label', waiting ? 'Settings, update available' : 'Settings');
+  }
+
   async function checkUpdates() {
     if (checking || updateJob || readyJob) return;
     checking = true;
@@ -591,14 +604,14 @@
         $('updateHeadline').textContent = 'Updates are off in this copy';
         $('updateDetail').textContent = `${r.reason} Newest on GitHub: ${named(latest)} · ${latest.message} (${when}).`;
       } else if (r.available) {
-        $('updateHeadline').textContent = 'An update is available';
-        $('updateDetail').textContent = `${named(latest)}: ${latest.message} (${when}). You have ${named(r.current)}. ` +
-          'Updating takes a minute or two and you can keep working meanwhile. When it’s ready the app restarts on its own, after any download or captions job finishes.';
+        $('updateHeadline').textContent = `${named(latest)} is ready`;
+        $('updateDetail').textContent = `${summary(latest)} You have ${named(r.current)}. It takes a minute or two, then the app restarts when no job is running.`;
         show('updateNow', true);
       } else {
         $('updateHeadline').textContent = 'Media Tools is up to date';
-        $('updateDetail').textContent = `${named(latest)} · ${latest.message} (${when}).`;
+        $('updateDetail').textContent = `${named(latest)}: ${summary(latest)}`;
       }
+      markUpdate(r.can_update && r.available, latest);
     } catch (error) {
       $('updateHeadline').textContent = 'Could not check for updates';
       $('updateDetail').textContent = error.message;
@@ -706,6 +719,9 @@
   // ---------- Navigation ----------
   $('lyricsNav').onclick = () => vf.tab('lyrics');
   $('updatesNav').onclick = () => vf.tab('updates');
+  // Look for an app update a little after opening and every six hours, quietly; Settings shows the result.
+  setTimeout(checkUpdates, 5000);
+  setInterval(() => { if (!document.hidden) checkUpdates(); }, 6 * 3600 * 1000);
   vf.onTab = name => {
     currentTab = name;
     window.fileDragEnd();

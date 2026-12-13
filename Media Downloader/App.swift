@@ -58,6 +58,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
   web=DropWebView(frame:.zero,configuration:config); web.navigationDelegate=self; web.underPageBackgroundColor=NSColor(white:0.13,alpha:1)
   window=NSWindow(contentRect:NSRect(x:0,y:0,width:1200,height:820),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
   window.appearance=NSAppearance(named:.darkAqua);window.title="Media Tools";window.minSize=NSSize(width:760,height:620);window.collectionBehavior.insert(.fullScreenPrimary);window.contentView=web;window.center();window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
+  // Home shows every panel in full screen: tell the page when the window goes in and out.
+  NotificationCenter.default.addObserver(forName:NSWindow.didEnterFullScreenNotification,object:window,queue:.main){ [weak self] _ in self?.tellFullScreen(true) }
+  NotificationCenter.default.addObserver(forName:NSWindow.didExitFullScreenNotification,object:window,queue:.main){ [weak self] _ in self?.tellFullScreen(false) }
   guard let root=Bundle.main.resourceURL else{return}
   let p=Process();process=p;p.executableURL=root.appendingPathComponent("python/bin/python3");p.arguments=[root.appendingPathComponent("tool/server.py").path,"--no-browser"]
   var env=ProcessInfo.processInfo.environment;env["PYTHONHOME"]=root.appendingPathComponent("python").path;env["PYTHONDONTWRITEBYTECODE"]="1";p.environment=env
@@ -105,6 +108,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
  }
  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
   initialPageLoaded = true
+  tellFullScreen(window.styleMask.contains(.fullScreen))
+ }
+ func tellFullScreen(_ on: Bool) {
+  web.evaluateJavaScript("window.vf && window.vf.setFullScreen && window.vf.setFullScreen(\(on))", completionHandler: nil)
  }
  func webView(_ webView:WKWebView,decidePolicyFor navigationAction:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void){
   if navigationAction.targetFrame == nil,let url=navigationAction.request.url{NSWorkspace.shared.open(url);decisionHandler(.cancel);return}

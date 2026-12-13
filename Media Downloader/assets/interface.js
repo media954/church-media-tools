@@ -1065,8 +1065,28 @@ function renderHistory() {
     $('historyList').append(empty);
   }
   pagers.download.render();
+  $('historyList').scrollTop = 0;
+  historyPlace();
 }
 $('historySearch').addEventListener('input', renderHistory);
+// Where you are in the list, beside the search: "1–9 of 40" (the rows in view), kept up while scrolling.
+let placeFrame = 0;
+function historyPlace() {
+  placeFrame = 0;
+  const list = $('historyList');
+  const rows = [...list.querySelectorAll('.history-item')];
+  if (!rows.length) { $('historyCount').textContent = ''; return; }
+  const box = list.getBoundingClientRect();
+  // Rows wholly in view; when none is (a very short window), the ones partly in view.
+  const boxes = rows.map((row, i) => [i + 1, row.getBoundingClientRect()]);
+  let seen = boxes.filter(([, r]) => r.top >= box.top - 1 && r.bottom <= box.bottom + 1).map(([i]) => i);
+  if (!seen.length) seen = boxes.filter(([, r]) => r.bottom > box.top && r.top < box.bottom).map(([i]) => i);
+  $('historyCount').textContent = !seen.length || seen.length === rows.length
+    ? `${rows.length} download${rows.length === 1 ? '' : 's'}`
+    : `${seen[0]}–${seen[seen.length - 1]} of ${rows.length}`;
+}
+$('historyList').addEventListener('scroll', () => { if (!placeFrame) placeFrame = requestAnimationFrame(historyPlace); }, {passive: true});
+new ResizeObserver(() => historyPlace()).observe($('historyList'));
 async function refreshHistory() {
   try { historyRows = await api('/history'); renderHistory(); }
   catch (error) { $('historyList').textContent = error.message || 'Could not read download history.'; }
@@ -1113,9 +1133,7 @@ function newer(a, b) {
   return false;
 }
 function renderEngine(status, note = '') {
-  $('engineLine').textContent = status.version
-    ? `Version ${status.version} · ${status.source === 'updated' ? 'updated from PyPI' : 'came with the app'}`
-    : 'Version unknown';
+  $('engineLine').textContent = (status.version ? status.version : 'Version unknown') + ' · updates itself weekly';
   const lines = [];
   if (note) lines.push(note);
   else if (status.latest && newer(status.latest, status.version)) lines.push(`Version ${status.latest} is available.`);
@@ -1124,6 +1142,8 @@ function renderEngine(status, note = '') {
   $('engineDetail').textContent = lines.join(' ');
   $('engineBack').textContent = `Use previous version (${status.previous})`;
   show('engineBack', !!status.previous);
+  // Only something to act on opens it: a failed update or a newer version it hasn't picked up yet.
+  if (status.error || (status.latest && newer(status.latest, status.version))) $('engineBox').open = true;
 }
 async function loadEngine() {
   try { renderEngine(await api('/engine')); } catch (error) { $('engineDetail').textContent = error.message; }
@@ -1131,6 +1151,7 @@ async function loadEngine() {
 async function watchEngine(id) {
   $('engineUpdate').disabled = true;
   $('engineBack').disabled = true;
+  $('engineBox').open = true;
   show('engineMetrics', true);
   engineMeter.reset();
   try {
@@ -1187,46 +1208,27 @@ function saveAppearance(preference) {
   });
 }
 
-const accentOptions = Array.from(document.querySelectorAll('.swatch'));
-function setAccent(name) {
-  const selected = accentOptions.find(option => option.dataset.swatch === name) ?? accentOptions[0];
-  document.documentElement.dataset.accent = selected.dataset.swatch;
-  for (const option of accentOptions) {
-    option.setAttribute('aria-checked', String(option === selected));
-    option.tabIndex = option === selected ? 0 : -1;
-  }
-}
-
-for (const [index, option] of accentOptions.entries()) {
-  const choose = target => {
-    const accent = target.dataset.swatch;
-    setAccent(accent);
-    saveAppearance({accent});
+// Accent colour and grey tone: one hue each (0–359), previewed while dragging, saved when let go.
+const HUE_NAMES = [[15, 'red'], [45, 'orange'], [75, 'amber'], [105, 'yellow green'], [150, 'green'], [190, 'teal'],
+                   [230, 'sky blue'], [265, 'blue'], [300, 'violet'], [335, 'magenta'], [360, 'red']];
+const hueName = value => HUE_NAMES.find(([top]) => value < top)[1];
+function hueSlider(id, property, key, fallback, reset) {
+  const input = $(id);
+  const preview = () => {
+    document.documentElement.style.setProperty(property, String(input.valueAsNumber));
+    input.setAttribute('aria-valuetext', `${hueName(input.valueAsNumber)} (${input.value}°)` +
+      (input.valueAsNumber === fallback ? ', the original' : ''));
+    $(reset).disabled = input.valueAsNumber === fallback;
   };
-  option.onclick = () => choose(option);
-  option.onkeydown = event => {
-    const step = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[event.key];
-    if (!step) return;
-    event.preventDefault();
-    const next = accentOptions[(index + step + accentOptions.length) % accentOptions.length];
-    choose(next);
-    next.focus();
-  };
+  const commit = value => { input.value = value; preview(); saveAppearance({[key]: input.valueAsNumber}); };
+  input.oninput = preview;
+  input.onchange = () => commit(input.valueAsNumber);
+  $(reset).onclick = () => { commit(fallback); input.focus(); };
+  return value => { input.value = Number.isInteger(value) ? value : fallback; preview(); };
 }
-
-const warmth = $('warmth');
-function previewWarmth() {
-  document.documentElement.style.setProperty('--warmth', warmth.value + '%');
-  const value = warmth.valueAsNumber;
-  warmth.setAttribute('aria-valuetext', value === 50 ? 'Cool grey (default)'
-    : value < 50 ? `${(50 - value) * 2}% toward blue grey` : `${(value - 50) * 2}% toward warm grey`);
-}
-warmth.oninput = previewWarmth;
-warmth.onchange = () => {
-  previewWarmth();
-  saveAppearance({warmth: warmth.valueAsNumber});
-};
-// Grey lightness: darker or lighter greys, keeping the tint. 0 is the original look.
+const setAccentHue = hueSlider('accentHue', '--accent-hue', 'accent_hue', 274, 'accentReset');
+const setGreyHue = hueSlider('greyHue', '--grey-hue', 'grey_hue', 286, 'greyReset');
+// Lightness: darker or lighter greys, keeping their tint. 0 is the original look.
 const lightness = $('lightness');
 function previewLightness() {
   const value = lightness.valueAsNumber || 0;
@@ -1253,9 +1255,8 @@ setDestination(saved.destination || 'Downloads');
 $('level').checked = saved.level === true;
 if (Array.from($('cookies').options).some(option => option.value === saved.cookies)) $('cookies').value = saved.cookies;
 noteCookies();
-setAccent(saved.accent);
-warmth.value = saved.warmth ?? 50;
-previewWarmth();
+setAccentHue(saved.accent_hue);
+setGreyHue(saved.grey_hue);
 lightness.value = saved.lightness ?? 0;
 previewLightness();
 qualities();

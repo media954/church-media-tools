@@ -7,12 +7,13 @@
     Projects: 'M4 6h16 M4 12h16 M4 18h10',
     Services: 'M2 7l10-5 10 5-10 5Z M2 12l10 5 10-5 M2 17l10 5 10-5',
     Calendar: 'M3 5h18v16H3Z M3 10h18 M8 3v4 M16 3v4',
-    folder: 'M2 5h8l2 3h10v12H2Z',
+    // An open-folder: the folder with an arrow up out of it (opens the download folder in Finder).
+    folder: 'M2 5h7l2 3h11v12H2Z M12 17.5v-6.5 M9 13.5l3-3 3 3',
     profile: 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21v-2a8 6 0 0 1 16 0v2Z',
   };
   const GROUPS = {overdue: 'Overdue', today: 'Today', upcoming: 'Upcoming', none: 'No date'};
   const steps = ['Confirm the service order', 'Check slides and lyrics', 'Test audio', 'Check cameras and stream', 'Confirm recording is ready'];
-  let selectedProject = '', view = 'Home', state = null, loadError = '', saving = false;
+  let selectedProject = '', view = 'Home', state = null, loadError = '', saving = false, fullScreen = false;
   let today = W.localKey(new Date()), focusAfter = null;
   const home = $('homeTab'), grid = $('hubGrid'), dialog = $('hubDialog'), nav = $('hubNav');
 
@@ -132,7 +133,6 @@
 
   // Keep button hit areas stationary. Only the inner artwork responds to proximity.
   const canvas = $('hubContent');
-  const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const destinations = ['All tasks', 'Projects', 'Services', 'Calendar'];
   const dock = destinations.map(name => {
     const control = button(nav, '', () => open(name), 'hubNavItem');
@@ -149,7 +149,6 @@
   const profileButton = button(tools, '', () => { if (state) edit('displayName'); }, 'ghost hubProfile');
   icon(profileButton, ICONS.profile);
 
-  let frame = 0, cursorX = 0;
   let month = new Date(), selectedDay = '';
   const ORDER = ['Home', ...destinations];
   function open(name) {
@@ -169,33 +168,8 @@
   }
   $('brandHome').onclick = $('homeNav').onclick = () => open('Home');
 
-  // The row's items grow a little toward the pointer; nothing else happens on hover.
-  function resetDock() {
-    cancelAnimationFrame(frame);
-    frame = 0;
-    for (const node of dock) node.firstChild.style.removeProperty('transform');
-  }
-  function followPointer() {
-    frame = 0;
-    const boxes = dock.map(node => node.getBoundingClientRect());
-    dock.forEach((node, i) => {
-      const b = boxes[i];
-      const weight = Math.exp(-Math.pow((cursorX - b.left - b.width / 2) / (b.width * .79), 2));
-      node.firstChild.style.transform = 'translateY(' + (-9 * weight) + 'px) scale(' + (1 + .19 * weight) + ')';
-    });
-  }
-  nav.addEventListener('pointermove', e => {
-    if (motion.matches || e.pointerType === 'touch') return;
-    cursorX = e.clientX;
-    if (!frame) frame = requestAnimationFrame(followPointer);
-  });
-  nav.addEventListener('pointerleave', resetDock);
-  nav.addEventListener('pointercancel', resetDock);
-  window.addEventListener('blur', resetDock);
-  motion.addEventListener('change', resetDock);
   document.addEventListener('keydown', e => {
     if (page !== 'home' || dialog.open || e.defaultPrevented) return;
-    resetDock();
     if (e.key === 'Escape') {
       if (view !== 'Home') { open('Home'); $('homeNav').focus(); }
     }
@@ -367,6 +341,7 @@
     sourceLine(main);
     asideNode = el('aside', work, null, 'hubAside');
     asideNode.setAttribute('aria-label', 'Coming up');
+    if (fullScreen) return overview(work, all, now);
     const next = upcomingServices(now)[0];
     if (next) {
       work.classList.add('withAside');
@@ -376,6 +351,74 @@
       el('span', line, `${date(next).toLocaleDateString(undefined, {weekday: 'short', month: 'short', day: 'numeric'})} · ${hour(next)} · ${next.checks.filter(Boolean).length} of 5 ready`, 'hubMuted');
     }
   }
+
+  // ---- Full screen: every panel at once ----
+  function overviewPanel(work, name) {
+    const box = el('section', work, null, 'hubOverview');
+    box.setAttribute('aria-label', name);
+    const head = button(box, '', () => open(name), 'hubOverviewHead');
+    icon(head, ICONS[name]);
+    el('span', head, name);
+    el('span', head, '›', 'hubChevron');
+    return box;
+  }
+  function overview(work, all, now) {
+    work.classList.add('overview');
+    asideNode.hidden = true;
+    // Projects: each with how many tasks are open; a click opens it.
+    const projectBox = overviewPanel(work, 'Projects');
+    const names = projects();
+    if (!names.length) el('p', projectBox, 'No projects yet. Give a task a project name to group it.', 'hubMuted');
+    for (const name of names.slice(0, 8)) {
+      const open = all.filter(r => r.project === name && !r.done).length;
+      const row = button(projectBox, '', () => { openView('Projects'); selectedProject = name; render(); }, 'hubOverviewRow');
+      el('span', row, name);
+      el('small', row, open ? open + ' open' : 'all done', 'hubMuted');
+    }
+    if (names.length > 8) button(projectBox, `All ${names.length} projects`, () => openView('Projects'), 'hubMore');
+    // Services: the next one, with its checklist to tick off right here.
+    const serviceBox = overviewPanel(work, 'Services');
+    const next = upcomingServices(now)[0];
+    if (!next) el('p', serviceBox, 'No services coming up.', 'hubMuted');
+    else {
+      el('strong', serviceBox, next.title, 'hubOverviewTitle');
+      el('span', serviceBox, `${date(next).toLocaleDateString(undefined, {weekday: 'long', month: 'short', day: 'numeric'})} · ${hour(next)}`, 'hubMuted');
+      const meter = el('div', serviceBox, null, 'hubMeter');
+      for (const ready of next.checks) el('i', meter, '', ready ? 'ready' : '');
+      steps.forEach((step, i) => {
+        const row = el('label', serviceBox, null, 'hubCheck');
+        const box = el('input', row);
+        box.type = 'checkbox';
+        box.checked = next.checks[i];
+        box.onchange = () => save(n => n.services[state.services.indexOf(next)].checks[i] = !next.checks[i]);
+        el('span', row, step);
+      });
+    }
+    // Calendar: this month, with today and the days that have something; then the next few things.
+    const calendarBox = overviewPanel(work, 'Calendar');
+    const events = agenda();
+    const days = el('div', calendarBox, null, 'hubMiniMonth');
+    const first = new Date(now.getFullYear(), now.getMonth(), 1, 12);
+    el('span', days, now.toLocaleDateString(undefined, {month: 'long', year: 'numeric'}), 'hubMiniTitle');
+    for (let d = 0; d < 7; d++) el('small', days, new Date(2023, 0, 1 + d).toLocaleDateString(undefined, {weekday: 'narrow'}));
+    for (let d = new Date(first); d.getMonth() === first.getMonth(); d.setDate(d.getDate() + 1)) {
+      const key = W.localKey(d);
+      const count = events.filter(e => e.key === key).length;
+      const cell = button(days, String(d.getDate()), () => { openView('Calendar'); month = new Date(first); selectedDay = key; render(); }, 'hubMiniDay');
+      if (d.getDate() === 1) cell.style.gridColumnStart = String(d.getDay() + 1);
+      if (key === today) cell.setAttribute('aria-current', 'date');
+      if (count) cell.classList.add('hasEvents');
+      cell.setAttribute('aria-label', W.fullDate(key) + (count ? ', ' + count + ' scheduled' : ''));
+    }
+    const soon = events.filter(e => e.key >= today).slice(0, 5);
+    if (!soon.length) el('p', calendarBox, 'Nothing dated coming up.', 'hubMuted');
+    for (const e of soon) {
+      const row = button(calendarBox, '', () => { openView('Calendar'); month = new Date(e.key + 'T12:00'); selectedDay = e.key; render(); }, 'hubOverviewRow');
+      el('span', row, e.title);
+      el('small', row, W.dueLabel(e.key, today), 'hubMuted');
+    }
+  }
+  const openView = name => open(name);
 
   function renderAll(all, queue) {
     const main = el('section', grid, null, 'hubMain');
@@ -538,7 +581,7 @@
       const reserve = [...work.querySelectorAll('.hubSource')].reduce((s, n) => s + n.offsetHeight + 10, 0);
       return W.fitCount(entries, canvas.clientHeight - (top - canvas.getBoundingClientRect().top + canvas.scrollTop) - reserve - 3, footer);
     }
-    const wide = canvas.clientWidth >= 880 && canvas.clientHeight >= 385;
+    const wide = !fullScreen && canvas.clientWidth >= 880 && canvas.clientHeight >= 385;
     let count = measure(wide && service);
     if (wide && !service && lastQueue[count]?.due) count = measure(true);
     const focused = rows.findIndex(r => r.contains(document.activeElement));
@@ -573,9 +616,25 @@
   window.addEventListener('focus', scheduleFit);
 
   window.vf.renderHome = render;
-  // Leaving Home (interface.js tab) settles the row once. Never watch Home's class for this: 1.26.0 did, and the
-  // cleanup's own class write woke that watcher again, forever, freezing the app on leaving Home.
-  window.vf.leaveHome = resetDock;
+  // Never watch Home's class to tidy up on leaving: 1.26.0 did, and the cleanup's own class write woke that
+  // watcher again, forever, freezing the app. interface.js tab() calls vf.leaveHome if anything needs it.
+
+  // Full screen: Home shows every panel at once. The Mac app says when it enters or leaves full screen
+  // (App.swift); elsewhere (the Windows preview) a window as big as the screen counts.
+  let toldFullScreen = false;
+  window.vf.setFullScreen = on => {
+    toldFullScreen = true;
+    setFull(!!on);
+  };
+  function setFull(on) {
+    if (on === fullScreen) return;
+    fullScreen = on;
+    home.classList.toggle('hubFull', on);
+    if (page === 'home' && view === 'Home') render();
+  }
+  window.addEventListener('resize', () => {
+    if (!toldFullScreen) setFull(innerWidth >= screen.width - 1 && innerHeight >= screen.height - 1);
+  });
   // A new day (after sleep or at midnight) redraws the labels and order, but never under an edit.
   setInterval(() => {
     if (W.localKey(new Date()) === today || page !== 'home' || dialog.open || saving) return;

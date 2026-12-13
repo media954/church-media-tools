@@ -39,10 +39,13 @@ function harness(cap) {
     {id: 'aaaaaa3', title: 'Made-up task without a date', project: 'Sample', done: false, due: ''},
   ], services: [], remote: [], sources: []};
   const replies = {
-    '/dashboard': () => planner, '/history': () => [], '/active': () => ({}), '/preferences': () => ({}),
+    '/dashboard': () => planner,
+    '/history': () => Array.from({length: 40}, (_, i) => ({title: 'Made-up download ' + (i + 1), file: '/made/up/' + i + '.mp4',
+      date: '2030-01-01 10:00', request: {kind: 'mp4', url: 'https://example.invalid/' + i}})), '/active': () => ({}), '/preferences': () => ({}),
     '/engine': () => ({version: '2030.1.1', source: 'bundled', bundled: '2030.1.1', latest: '2030.1.1', error: ''}),
     '/clipboard': () => ({links: []}), '/lyrics/status': () => ({state: 'ready', message: 'Ready.', recent: []}),
-    '/update/check': () => ({available: false}),
+    '/update/check': () => ({available: true, can_update: true, current: {version: '0.0.0'},
+      latest: {version: '9.9.9', message: '9.9.9: Made-up release', date: '2030-01-01T00:00:00Z'}}),
   };
   window.__requests = 0;
   window.fetch = async path => {
@@ -61,7 +64,7 @@ async function boot() {
   const page = source
     .replaceAll('/assets/', '../assets/')
     .replace('__BOOTSTRAP__', JSON.stringify(initial))
-    .replace('__ACCENT__', 'blue').replaceAll('__WARMTH__', '50').replaceAll('__LIGHTNESS__', '0')
+    .replaceAll('__ACCENT_HUE__', '274').replaceAll('__GREY_HUE__', '286').replaceAll('__LIGHTNESS__', '0')
     .replace('<head>', '<head><script>(' + harness + ')(' + CAP + ')<\/script>');
   frame = document.createElement('iframe');
   document.body.append(frame);
@@ -93,23 +96,67 @@ test('Leaving Home for each page leaves the page responsive', async () => {
   }
 });
 
-test('Hovering the row below only enlarges it: no preview, nothing opens, nothing dims', async () => {
+test('Hovering the row below floats one icon at a time: no preview, nothing opens, nothing dims', async () => {
   click('homeNav');
   await sleep(50);
   const nav = d.getElementById('hubNav'), item = dock('Projects'), r = item.getBoundingClientRect();
   ok(!d.getElementById('hubPeek'), 'there is no preview layer');
-  item.dispatchEvent(new w.PointerEvent('pointerenter', {pointerType: 'mouse', bubbles: true}));
+  const rules = [...d.styleSheets].flatMap(sheet => { try { return [...sheet.cssRules]; } catch { return []; } })
+    .map(rule => rule.cssText).join('\n');
+  ok(/\.hubNavItem:is\(:hover, :focus-visible\) \.hubFace \{ transform: translateY/.test(rules), 'the hovered icon lifts (CSS)');
   nav.dispatchEvent(new w.PointerEvent('pointermove', {pointerType: 'mouse', clientX: r.left + r.width / 2, clientY: r.top + 10, bubbles: true}));
-  let frameRan = false;
-  w.requestAnimationFrame(() => { frameRan = true; });
-  await sleep(400);
-  // Headless Edge with virtual time never runs animation frames; the growing is checked in a visible browser.
-  if (frameRan) ok(/scale/.test(item.firstChild.style.transform), `the item under the pointer grows (transform "${item.firstChild.style.transform}", reduce motion ${w.matchMedia('(prefers-reduced-motion: reduce)').matches})`);
+  await sleep(100);
+  ok([...nav.querySelectorAll('.hubFace')].every(face => !face.style.transform), 'no icon is moved by the pointer’s distance');
   eq(d.getElementById('hubTitle').textContent, 'My work', 'hovering opens nothing');
   eq(w.getComputedStyle(d.getElementById('hubContent')).opacity, '1', 'the list stays fully visible');
   click('historyNav');
   await settled('History after a hover');
-  eq(item.firstChild.style.transform, '', 'leaving Home settles the row');
+});
+
+test('Full screen shows My work, Projects, Services and Calendar together, and leaves again', async () => {
+  click('homeNav');
+  w.vf.setFullScreen(true);
+  await sleep(30);
+  ok(d.getElementById('homeTab').classList.contains('hubFull'), 'full screen is on');
+  eq([...d.querySelectorAll('.hubOverview')].map(b => b.getAttribute('aria-label')), ['Projects', 'Services', 'Calendar'], 'the panels');
+  ok(d.querySelectorAll('#hubGrid .hubRow').length >= 1, 'My work is there too');
+  ok(d.querySelector('.hubMiniDay[aria-current=date]'), 'today is marked in the month');
+  d.querySelector('.hubOverview[aria-label=Projects] .hubOverviewRow').click();
+  await sleep(30);
+  eq(d.getElementById('hubTitle').textContent, 'Sample', 'a project opens from its row');
+  click('homeNav');
+  w.vf.setFullScreen(false);
+  await sleep(30);
+  eq(d.querySelectorAll('.hubOverview').length, 0, 'out of full screen, the panels go');
+  await settled('after full screen');
+});
+
+test('History is one panel: the page stays put, the list scrolls inside it and says where you are', async () => {
+  click('historyNav');
+  await sleep(150);
+  d.getAnimations().forEach(a => a.finish());
+  const ws = d.getElementById('workspace'), list = d.getElementById('historyList');
+  eq(d.querySelectorAll('.history-item').length, 40, 'forty downloads');
+  ok(ws.scrollHeight - ws.clientHeight <= 1, `the page doesn't scroll (${ws.scrollHeight - ws.clientHeight})`);
+  ok(list.scrollHeight > list.clientHeight + 100, 'the list scrolls');
+  const bottom = list.getBoundingClientRect().bottom;
+  ok(bottom <= ws.getBoundingClientRect().bottom, 'the panel ends inside the window');
+  ok(/^1–\d+ of 40$/.test(d.getElementById('historyCount').textContent), 'place: ' + d.getElementById('historyCount').textContent);
+  list.scrollTop = list.scrollHeight;
+  list.dispatchEvent(new Event('scroll'));
+  await sleep(50);
+  w.historyPlace?.();
+  ok(/\d+–40 of 40$/.test(d.getElementById('historyCount').textContent), 'at the end: ' + d.getElementById('historyCount').textContent);
+});
+
+test('An update waiting puts a dot on the Settings gear', async () => {
+  for (let i = 0; i < 40 && !d.getElementById('updatesNav').classList.contains('has-update'); i++) await sleep(250);
+  ok(d.getElementById('updatesNav').classList.contains('has-update'), 'the gear has its dot');
+  eq(d.getElementById('updatesNav').getAttribute('aria-label'), 'Settings, update available', 'and says so');
+  click('updatesNav');
+  await sleep(50);
+  ok(/Made-up release\./.test(d.getElementById('updateDetail').textContent), 'the notes say what it did: ' + d.getElementById('updateDetail').textContent);
+  ok(!/9\.9\.9:/.test(d.getElementById('updateDetail').textContent), 'without the version in front');
 });
 
 test('Captions to Home: no sideways scroll bar while the page slides in', async () => {

@@ -37,42 +37,49 @@
   --accent-surface: #30364c;
   --accent-hover: #3a4260;
 }
-/* Grey tone (Settings › Appearance): the slider blends every surface from a blue grey (0), through the
-   cool default (50), to the warm grey from the brief (100, #191816 canvas, #272421 card…), all tuned to
-   about the same lightness so contrast holds all the way along. The warm end has to be warm enough to see: a few RGB steps
-   (as in the previous version) made the slider look broken. */
-@supports (color: color-mix(in srgb, black, white)) {
+/* Accent (Settings › Appearance): one hue, 0–359, at the lightness and colourfulness every accent shared
+   before (the six named colours differed only in hue). 274 is the original blue. */
+@supports (color: oklch(0 0 0)) {
   :root {
-    /* 0 blue, 50 the cool default, 100 warm: blue to cool over the first half, cool to warm over the second. */
-    --to-cool: clamp(0%, var(--warmth) * 2, 100%);
-    --to-warm: clamp(0%, (var(--warmth) - 50%) * 2, 100%);
-    --bg-tone: color-mix(in srgb, color-mix(in srgb, #111621, #171719 var(--to-cool)), #181715 var(--to-warm));
+    --accent-hue: 274;
+    --accent: oklch(.805 .086 var(--accent-hue));
+    --accent-surface: oklch(.337 .04 var(--accent-hue));
+    --accent-hover: oklch(.385 .052 var(--accent-hue));
+  }
+}
+/* Grey tone (Settings › Appearance): one hue (--grey-hue, 0–359) tints every grey surface. Each surface keeps
+   the lightness of the original cool greys and a small, rising colourfulness, so contrast holds at every hue
+   and the tint reads as a tone, not a colour. 286 is the original cool grey. */
+@supports (color: oklch(0 0 0)) {
+  :root {
+    --grey-hue: 286;
+    --bg-tone: oklch(.205 .006 var(--grey-hue));
     --bg: var(--bg-tone);
-    --panel-tone: color-mix(in srgb, color-mix(in srgb, #151b27, #1c1c1f var(--to-cool)), #1e1c1a var(--to-warm));
+    --panel-tone: oklch(.228 .0085 var(--grey-hue));
     --panel: var(--panel-tone);
-    --card-tone: color-mix(in srgb, color-mix(in srgb, #1a212f, #222225 var(--to-cool)), #25221f var(--to-warm));
+    --card-tone: oklch(.253 .0085 var(--grey-hue));
     --card: var(--card-tone);
-    --control-tone: color-mix(in srgb, color-mix(in srgb, #212a3b, #29292e var(--to-cool)), #2c2925 var(--to-warm));
+    --control-tone: oklch(.283 .0135 var(--grey-hue));
     --control: var(--control-tone);
-    --control-hover-tone: color-mix(in srgb, color-mix(in srgb, #293346, #323238 var(--to-cool)), #35322e var(--to-warm));
+    --control-hover-tone: oklch(.319 .016 var(--grey-hue));
     --control-hover: var(--control-hover-tone);
-    --line-tone: color-mix(in srgb, color-mix(in srgb, #2e3950, #38383f var(--to-cool)), #3b3834 var(--to-warm));
+    --line-tone: oklch(.343 .018 var(--grey-hue));
     --line: var(--line-tone);
-    --line-strong-tone: color-mix(in srgb, color-mix(in srgb, #39465f, #45454d var(--to-cool)), #494541 var(--to-warm));
+    --line-strong-tone: oklch(.393 .02 var(--grey-hue));
     --line-strong: var(--line-strong-tone);
-    --hover-border-tone: color-mix(in srgb, color-mix(in srgb, #45536f, #50505a var(--to-cool)), #54514c var(--to-warm));
+    --hover-border-tone: oklch(.435 .024 var(--grey-hue));
     --hover-border: var(--hover-border-tone);
-    --focus-border-tone: color-mix(in srgb, color-mix(in srgb, #5e6b8a, #6e6e78 var(--to-cool)), #726f6a var(--to-warm));
+    --focus-border-tone: oklch(.542 .023 var(--grey-hue));
     --focus-border: var(--focus-border-tone);
-    --screen-tone: color-mix(in srgb, color-mix(in srgb, #0b1019, #111113 var(--to-cool)), #13110d var(--to-warm));
+    --screen-tone: oklch(.179 .006 var(--grey-hue));
     --screen: var(--screen-tone);
-    --ink-tone: color-mix(in srgb, color-mix(in srgb, #edf1f8, #eeeef1 var(--to-cool)), #f1eeea var(--to-warm));
+    --ink-tone: oklch(.95 .005 var(--grey-hue));
     --ink: var(--ink-tone);
-    --muted-tone: color-mix(in srgb, color-mix(in srgb, #a0a9bd, #a5a5ae var(--to-cool)), #aba59e var(--to-warm));
+    --muted-tone: oklch(.725 .018 var(--grey-hue));
     --muted: var(--muted-tone);
   }
 }
-/* Grey lightness (Settings › Appearance), -100 (darker) to 100 (lighter), 0 by default. Every grey
+/* Lightness (Settings › Appearance), -100 (darker) to 100 (lighter), 0 by default. Every grey
    surface and border moves by the same step in perceived lightness (OKLCH), so the sidebar, page,
    panels and buttons keep the same difference between them and keep their tint. Text stays put, and
    the secondary grey lifts a little at the light end so it stays readable. The accent is separate. */
@@ -91,9 +98,6 @@
     --muted: oklch(from var(--muted-tone) calc(l + max(0, var(--lightness)) * 0.0006) c h);
   }
 }
-:root[data-accent=violet] { --accent: #c8b3ef; --accent-surface: #3a3349; --accent-hover: #473e5c; }
-:root[data-accent=mint] { --accent: #85d2b7; --accent-surface: #213e33; --accent-hover: #244d3f; }
-:root[data-accent=apricot] { --accent: #e9b388; --accent-surface: #473222; --accent-hover: #593d27; }
 /* One very soft glow for deliberately coloured UI, from the colour in use: 4px, no spread, about 10%.
    --glow follows the accent; --glow-own and --glow-text follow the element's own colour (currentColor),
    so every palette works. Text gets the lighter one so it stays crisp. Never pulses, never stacks. */
@@ -102,8 +106,6 @@
   --glow-own: 0 0 4px 0 color-mix(in srgb, currentColor 11%, transparent);
   --glow-text: 0 0 3px color-mix(in srgb, currentColor 8%, transparent);
 }
-:root[data-accent=sky] { --accent: #8bd4ff; --accent-surface: #1f3c4f; --accent-hover: #264a62; }
-:root[data-accent=coral] { --accent: #ff9c88; --accent-surface: #4a2a24; --accent-hover: #5c332b; }
 
 * { box-sizing: border-box; }
 body {
@@ -117,7 +119,7 @@ body {
 button, input, select { font: inherit; color: inherit; }
 /* Interface chrome isn't text to select: dragging across the header or a button shouldn't highlight
    words. Fields, paths, status messages, transcripts and error details stay selectable and copyable. */
-.topbar, button, summary, label, .toggle, .pager, .rail, .ticks, .metrics, .section-label, .swatches, img, svg {
+.topbar, button, summary, label, .toggle, .pager, .rail, .ticks, .metrics, .section-label, img, svg {
   -webkit-user-select: none; user-select: none;
 }
 input, textarea, pre, [role=status], .stage-detail { -webkit-user-select: text; user-select: text; }
@@ -480,6 +482,18 @@ summary:hover { color: var(--ink); }
 .download-settings p { font-size: 13px; }
 .setting-row .update-text { flex: 1; min-width: min(280px, 100%); }
 .setting-row h2 { font-size: 15px; }
+/* The download engine updates itself; its controls sit behind one quiet line. */
+.engine-box { padding-top: 10px; border-top: 1px solid var(--line); }
+.engine-box > summary { display: flex; align-items: baseline; gap: 10px; width: 100%; color: var(--ink); font-weight: 600; font-size: 14px; }
+.engine-box > summary small { font-weight: 400; font-size: 12.5px; }
+.engine-box[open] > .setting-row { padding-top: 10px; }
+.engine-box .meter { margin-top: 8px; }
+/* An app update is waiting: a small accent dot on the gear, on every page. */
+#updatesNav { position: relative; }
+#updatesNav.has-update::after {
+  content: ""; position: absolute; top: 5px; left: 21px; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 2px var(--bg);
+}
 #engineDetail:empty, #cookiesNote:empty { display: none; }
 #cookies { min-width: 140px; }
 .appearance-card { display: grid; gap: 14px; }
@@ -488,56 +502,41 @@ summary:hover { color: var(--ink); }
 }
 .appearance-row > label, .appearance-row > h2 { font-size: 14px; font-weight: 600; }
 .tone-control { max-width: 300px; }
-/* The slider's track runs from cool grey to warm grey, so it shows what it does; the knob grows
-   a little while held and springs back. */
-#warmth, #lightness {
+/* The hue sliders' tracks show every colour they can pick, at the brightness they'll be used at; the knob
+   takes the picked colour, grows a little while held and springs back. */
+#accentHue, #greyHue, #lightness {
   display: block; width: 100%; height: 24px; margin: 0; padding: 0; cursor: pointer;
   -webkit-appearance: none; appearance: none; background: transparent;
 }
-#warmth::-webkit-slider-runnable-track {
-  height: 8px; border-radius: 4px;
-  background: linear-gradient(to right, #34456f, #4a4a55, #5a4c3c); box-shadow: inset 0 0 0 1px #ffffff14;
+#accentHue { --track: linear-gradient(to right, oklch(.805 .086 0), oklch(.805 .086 60), oklch(.805 .086 120),
+  oklch(.805 .086 180), oklch(.805 .086 240), oklch(.805 .086 300), oklch(.805 .086 360)); --knob: var(--accent); }
+#greyHue { --track: linear-gradient(to right, oklch(.42 .045 0), oklch(.42 .045 60), oklch(.42 .045 120),
+  oklch(.42 .045 180), oklch(.42 .045 240), oklch(.42 .045 300), oklch(.42 .045 360)); --knob: var(--control-hover); }
+#lightness { --track: linear-gradient(to right, #0c0c0d, #3d3d42); --knob: var(--ink); }
+#accentHue::-webkit-slider-runnable-track, #greyHue::-webkit-slider-runnable-track, #lightness::-webkit-slider-runnable-track {
+  height: 8px; border-radius: 4px; background: var(--track); box-shadow: inset 0 0 0 1px #ffffff1f;
 }
-#warmth::-moz-range-track { height: 8px; border-radius: 4px; background: linear-gradient(to right, #34456f, #4a4a55, #5a4c3c); }
-#lightness::-webkit-slider-runnable-track {
-  height: 8px; border-radius: 4px;
-  background: linear-gradient(to right, #0c0c0d, #3d3d42); box-shadow: inset 0 0 0 1px #ffffff1f;
-}
-#lightness::-moz-range-track { height: 8px; border-radius: 4px; background: linear-gradient(to right, #0c0c0d, #3d3d42); }
-#warmth::-webkit-slider-thumb, #lightness::-webkit-slider-thumb {
+#accentHue::-moz-range-track, #greyHue::-moz-range-track, #lightness::-moz-range-track { height: 8px; border-radius: 4px; background: var(--track); }
+#accentHue::-webkit-slider-thumb, #greyHue::-webkit-slider-thumb, #lightness::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none; width: 20px; height: 20px; margin-top: -6px; border-radius: 50%;
-  background: var(--ink); border: 3px solid var(--accent); box-shadow: 0 2px 6px #0009;
+  background: var(--knob); border: 3px solid var(--ink); box-shadow: 0 2px 6px #0009;
   transition: transform .28s cubic-bezier(.34, 1.56, .64, 1);
 }
-#warmth::-moz-range-thumb, #lightness::-moz-range-thumb {
-  width: 14px; height: 14px; border-radius: 50%; background: var(--ink); border: 3px solid var(--accent);
+#accentHue::-moz-range-thumb, #greyHue::-moz-range-thumb, #lightness::-moz-range-thumb {
+  width: 14px; height: 14px; border-radius: 50%; background: var(--knob); border: 3px solid var(--ink);
 }
-#warmth:hover::-webkit-slider-thumb, #lightness:hover::-webkit-slider-thumb { transform: scale(1.08); }
-#warmth:active::-webkit-slider-thumb, #lightness:active::-webkit-slider-thumb { transform: scale(1.22); transition-duration: .12s; }
-#warmth:focus-visible, #lightness:focus-visible { outline: none; }
-#warmth:focus-visible::-webkit-slider-thumb, #lightness:focus-visible::-webkit-slider-thumb {
+:is(#accentHue, #greyHue, #lightness):hover::-webkit-slider-thumb { transform: scale(1.08); }
+:is(#accentHue, #greyHue, #lightness):active::-webkit-slider-thumb { transform: scale(1.22); transition-duration: .12s; }
+:is(#accentHue, #greyHue, #lightness):focus-visible { outline: none; }
+:is(#accentHue, #greyHue, #lightness):focus-visible::-webkit-slider-thumb {
   box-shadow: 0 0 0 3px var(--accent-surface), 0 0 0 5px var(--accent), 0 2px 6px #0009;
 }
-.lightness-control { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
-.lightness-control .tone-control { flex: 1 1 220px; }
-#lightnessReset { min-height: 28px; padding: 2px 10px; font-size: 12.5px; }
+.lightness-control, .hue-control { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.lightness-control .tone-control, .hue-control .tone-control { flex: 1 1 220px; }
+#lightnessReset, .hue-control button { min-height: 28px; padding: 2px 10px; font-size: 12.5px; }
 .tone-ends { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
 #appearanceStatus { color: var(--danger); font-size: 13px; }
 #appearanceStatus:empty { display: none; }
-.swatches { display: flex; flex-wrap: wrap; gap: 4px; }
-.swatch { min-height: 32px; gap: 7px; padding: 4px 9px; background: transparent; color: var(--muted); }
-.swatch-dot {
-  width: 14px; height: 14px; border-radius: 50%; display: grid; place-items: center;
-  background: var(--dot); color: #18181a; font-size: 10px; font-weight: 700; line-height: 1;
-}
-.swatch[aria-checked=true] { background: var(--control); color: var(--ink); }
-.swatch[aria-checked=true] .swatch-dot::before { content: "✓"; }
-.swatch[data-swatch=blue] { --dot: #aebcf7; }
-.swatch[data-swatch=violet] { --dot: #c8b3ef; }
-.swatch[data-swatch=mint] { --dot: #85d2b7; }
-.swatch[data-swatch=apricot] { --dot: #e9b388; }
-.swatch[data-swatch=sky] { --dot: #8bd4ff; }
-.swatch[data-swatch=coral] { --dot: #ff9c88; }
 .about-card { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 
 /* ---------- Workflow controls ---------- */
@@ -685,7 +684,67 @@ summary:hover { color: var(--ink); }
 .premiere-guide summary { color: var(--ink); min-height: 30px; padding-block: 5px; cursor: pointer; }
 .premiere-guide ol { margin: 4px 0 8px; padding-left: 20px; display: grid; gap: 5px; font-size: 13px; }
 .premiere-guide p { margin: 4px 0; font-size: 12.5px; }
-.history-head input { width: min(275px, 55%); }
+/* ---------- Captions controls (1.27.0) ----------
+   One family with the rest of the app: the recording picker is a drop area, its one action is accent-tinted,
+   shortcuts are chips, the sections open with a turning chevron, and the timing stepper is a pill. */
+#lyricsTab .drop-zone .destination {
+  padding: 5px; border: 1.5px dashed var(--line-strong); border-radius: 12px; background: var(--bg);
+  transition: border-color .16s ease, background-color .16s ease;
+}
+#lyricsTab .drop-zone .destination:hover, #lyricsTab .drop-zone.drop-ready .destination { border-color: var(--accent); }
+#lyricsTab #lyricSource { border: 0; background: transparent; min-height: 32px; cursor: default; }
+#lyricsTab #chooseRecording {
+  min-height: 32px; border-radius: 9px; background: var(--accent-surface); color: var(--accent); font-weight: 600;
+}
+#lyricsTab #chooseRecording:hover:not(:disabled) { background: var(--accent-hover); }
+#lyricsTab #useLatest {
+  min-height: 28px; padding: 3px 12px; border: 1px solid var(--line-strong); border-radius: 999px;
+  background: transparent; color: var(--ink); font-size: 12.5px;
+}
+#lyricsTab #useLatest::before {
+  content: ""; flex: none; width: 13px; height: 13px; background: var(--accent);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v12M6 11l6 6 6-6M5 21h14'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v12M6 11l6 6 6-6M5 21h14'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+#lyricsTab #useLatest:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-surface); }
+#lyricsTab summary {
+  list-style: none; display: inline-flex; align-items: center; gap: 9px; width: fit-content;
+  min-height: 30px; padding: 4px 10px 4px 8px; margin-left: -8px; border-radius: 8px; color: var(--ink);
+  transition: background-color .16s ease, color .16s ease;
+}
+#lyricsTab summary::-webkit-details-marker { display: none; }
+#lyricsTab summary::before {
+  content: ""; flex: none; width: 6px; height: 6px; margin-inline: 2px;
+  border-right: 1.75px solid var(--muted); border-bottom: 1.75px solid var(--muted);
+  transform: rotate(-45deg); transition: transform .22s cubic-bezier(.34, 1.4, .64, 1), border-color .16s ease;
+}
+#lyricsTab details[open] > summary::before { transform: rotate(45deg) translate(-1px, -1px); }
+#lyricsTab summary:hover { background: var(--control); }
+#lyricsTab summary:hover::before { border-color: var(--accent); }
+#lyricsTab .other-files summary { color: var(--muted); font-size: 13px; }
+#lyricsTab .stepper { border-radius: 999px; background: var(--control); border-color: var(--line); }
+#lyricsTab .stepper .step-button { min-width: 38px; min-height: 34px; color: var(--muted); font-size: 18px; }
+#lyricsTab .stepper .step-button:hover:not(:disabled) { color: var(--accent); background: var(--accent-surface); }
+#lyricsTab .stepper .step-value { background: transparent; border-color: var(--line); }
+#lyricsTab #wordTimings, #lyricsTab .other-actions button {
+  min-height: 30px; border: 1px solid var(--line-strong); border-radius: 9px; background: transparent; color: var(--ink); font-size: 12.5px;
+}
+#lyricsTab #wordTimings:hover:not(:disabled), #lyricsTab .other-actions button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: transparent; }
+#lyricsTab .job-actions button { min-height: 38px; padding-inline: 16px; border-radius: 10px; }
+.history-tools { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex: 1; min-width: 0; }
+.history-tools input { width: min(275px, 100%); }
+#historyCount { font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* History is one panel that fits the window: the page stays put and the list scrolls inside it, with a
+   scroll bar that's always shown so you can see where you are. */
+#historyTab.page { height: 100%; min-height: 0; }
+#historyTab > #historyList {
+  flex: 1 1 0; min-height: 140px; overflow-y: auto; overscroll-behavior: contain; padding-right: 6px;
+}
+#historyList::-webkit-scrollbar { width: 12px; }
+#historyList::-webkit-scrollbar-track { background: var(--control); border: 3px solid var(--card); border-radius: 8px; margin-block: 10px; }
+#historyList::-webkit-scrollbar-thumb { background: var(--focus-border); border: 3px solid transparent; border-radius: 8px; background-clip: padding-box; min-height: 36px; }
+#historyList::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }
+#historyList::-webkit-scrollbar-thumb:active { background-color: var(--accent); }
 .search-empty { padding-block: 12px; }
 .settings-grid {
   display: grid;
@@ -779,7 +838,7 @@ dialog .row { display: flex; align-items: center; justify-content: space-between
 }
 
 /* ---------- Motion: icons and small moments ---------- */
-.tab-icon, .gear-icon, .page-icon, .swatch-dot, #play img, .link-form img {
+.tab-icon, .gear-icon, .page-icon, #play img, .link-form img {
   transform-box: fill-box; transform-origin: center;
   transition: transform .4s cubic-bezier(.34, 1.56, .64, 1);
 }
@@ -797,9 +856,7 @@ dialog .row { display: flex; align-items: center; justify-content: space-between
 #historyNav:hover .tab-icon { transform: rotate(-35deg); }
 #updatesNav:hover .gear-icon { transform: rotate(60deg); }
 /* The page's title icon rides along with its heading's entrance (interface.js), so it has no motion of its own. */
-/* The chosen accent's dot pops; play and link icons nudge. */
-.swatch[aria-checked=true] .swatch-dot { animation: icon-pop .45s ease-out; }
-.swatch:hover .swatch-dot { transform: scale(1.15); }
+/* Play and link icons nudge. */
 #play:hover:not(:disabled) img { transform: scale(1.18); }
 .link-form:focus-within img { transform: rotate(-12deg) scale(1.08); }
 
@@ -822,17 +879,16 @@ button.primary:not(:disabled) { box-shadow: var(--glow-own); }
 .topbar-end .tabs button.active .tab-icon, .topbar-end button.icon-button.active svg { color: var(--accent); filter: none; }
 .topbar-end button.icon-button:hover:not(:disabled) { color: var(--ink); }
 button.primary:hover:not(:disabled) { box-shadow: 0 8px 20px -10px #ffffff80; }
-.swatch[aria-checked=true] .swatch-dot { box-shadow: 0 0 4px 0 color-mix(in srgb, var(--dot) 14%, transparent); }
 #warmth::-webkit-slider-thumb, #lightness::-webkit-slider-thumb { box-shadow: 0 2px 6px #0009, var(--glow); }
 #warmth::-moz-range-thumb, #lightness::-moz-range-thumb { box-shadow: var(--glow); }
 .loader-progress { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 12%, transparent)); }
 
 @media (prefers-reduced-motion: reduce) {
-  button, .tab-label, .tab-icon, .gear-icon, .page-icon, .swatch-dot, #play img, .link-form img {
+  button, .tab-label, .tab-icon, .gear-icon, .page-icon, #play img, .link-form img {
     transition: none !important; animation: none !important;
   }
   button:hover:not(:disabled), button:active:not(:disabled), .recent-grid .recent:hover:not(:disabled),
-  .tabs button:active:not(:disabled) .tab-label, .tab-icon, .gear-icon, .swatch-dot, #play img, .link-form img {
+  .tabs button:active:not(:disabled) .tab-label, .tab-icon, .gear-icon, #play img, .link-form img {
     transform: none !important;
   }
   .rail button, .rail button:hover:not(:disabled), .rail button:active:not(:disabled) { transform: translate(-50%, -50%) !important; }

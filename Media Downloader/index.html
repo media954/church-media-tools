@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-accent="__ACCENT__" style="--warmth: __WARMTH__%; --lightness: __LIGHTNESS__">
+<html lang="en" style="--accent-hue: __ACCENT_HUE__; --grey-hue: __GREY_HUE__; --lightness: __LIGHTNESS__">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -312,7 +312,10 @@
     <section id="historyTab" class="page hidden" aria-labelledby="historyHeading">
       <div class="page-head history-head">
         <h1 id="historyHeading"><svg class="page-icon" aria-hidden="true" focusable="false"><use href="#icon-history"/></svg>Download history</h1>
-        <input id="historySearch" type="search" aria-label="Search download history" placeholder="Search downloads">
+        <div class="history-tools">
+          <span id="historyCount" class="muted" aria-live="polite"></span>
+          <input id="historySearch" type="search" aria-label="Search download history" placeholder="Search downloads">
+        </div>
       </div>
       <div id="historyList" class="card list scroll-list"></div>
     </section>
@@ -344,18 +347,6 @@
       <div class="card download-settings">
         <div class="setting-row">
           <div class="update-text">
-            <h2>Download engine</h2>
-            <p id="engineLine" class="muted"></p>
-            <p id="engineDetail" class="muted"></p>
-          </div>
-          <div class="job-actions">
-            <button id="engineBack" class="ghost hidden">Use previous version</button>
-            <button id="engineUpdate">Update download engine</button>
-          </div>
-        </div>
-        <div id="engineMetrics" class="meter hidden"><progress id="engineProgress" max="100" aria-label="Download engine update progress"></progress><div class="metrics"><b id="enginePercent"></b><span id="engineElapsed"></span><span id="engineEta"></span></div></div>
-        <div class="setting-row">
-          <div class="update-text">
             <h2><label for="cookies">Sign in with your browser</label></h2>
             <p id="cookiesAbout" class="muted">For private, age-restricted or members-only videos. Uses that browser’s sign-in while downloading; passwords are never read.</p>
             <p id="cookiesNote" class="muted"></p>
@@ -365,29 +356,39 @@
             <option value="firefox">Firefox</option><option value="edge">Edge</option><option value="brave">Brave</option>
           </select>
         </div>
+        <details id="engineBox" class="engine-box">
+          <summary><span>Download engine</span><small id="engineLine" class="muted"></small></summary>
+          <div class="setting-row">
+            <div class="update-text">
+              <p id="engineDetail" class="muted"></p>
+              <p class="muted">It updates itself every week. Update it here only if a site stops downloading.</p>
+            </div>
+            <div class="job-actions">
+              <button id="engineBack" class="ghost hidden">Use previous version</button>
+              <button id="engineUpdate">Update download engine</button>
+            </div>
+          </div>
+          <div id="engineMetrics" class="meter hidden"><progress id="engineProgress" max="100" aria-label="Download engine update progress"></progress><div class="metrics"><b id="enginePercent"></b><span id="engineElapsed"></span><span id="engineEta"></span></div></div>
+        </details>
       </div>
       <h3 class="section-label">Appearance</h3>
       <div class="card appearance-card">
         <div class="appearance-row">
-          <h2 id="accentLabel">Accent colour</h2>
-          <div class="swatches" role="radiogroup" aria-labelledby="accentLabel">
-            <button type="button" class="swatch" role="radio" data-swatch="blue" aria-checked="true"><span class="swatch-dot" aria-hidden="true"></span>Blue</button>
-            <button type="button" class="swatch" role="radio" data-swatch="sky" aria-checked="false" tabindex="-1"><span class="swatch-dot" aria-hidden="true"></span>Sky Blue</button>
-            <button type="button" class="swatch" role="radio" data-swatch="violet" aria-checked="false" tabindex="-1"><span class="swatch-dot" aria-hidden="true"></span>Violet</button>
-            <button type="button" class="swatch" role="radio" data-swatch="mint" aria-checked="false" tabindex="-1"><span class="swatch-dot" aria-hidden="true"></span>Mint</button>
-            <button type="button" class="swatch" role="radio" data-swatch="apricot" aria-checked="false" tabindex="-1"><span class="swatch-dot" aria-hidden="true"></span>Apricot</button>
-            <button type="button" class="swatch" role="radio" data-swatch="coral" aria-checked="false" tabindex="-1"><span class="swatch-dot" aria-hidden="true"></span>Soft Coral</button>
+          <label for="accentHue">Accent colour</label>
+          <div class="hue-control">
+            <div class="tone-control"><input id="accentHue" type="range" min="0" max="359" step="1" value="__ACCENT_HUE__"></div>
+            <button type="button" id="accentReset" class="ghost">Reset</button>
           </div>
         </div>
         <div class="appearance-row">
-          <label for="warmth">Grey tone</label>
-          <div class="tone-control">
-            <input id="warmth" type="range" min="0" max="100" step="5" value="__WARMTH__" aria-describedby="toneEnds">
-            <div class="tone-ends" id="toneEnds"><span>Blue</span><span>Cool</span><span>Warm</span></div>
+          <label for="greyHue">Grey tone</label>
+          <div class="hue-control">
+            <div class="tone-control"><input id="greyHue" type="range" min="0" max="359" step="1" value="__GREY_HUE__"></div>
+            <button type="button" id="greyReset" class="ghost">Reset</button>
           </div>
         </div>
         <div class="appearance-row">
-          <label for="lightness">Grey lightness</label>
+          <label for="lightness">Lightness</label>
           <div class="lightness-control">
             <div class="tone-control">
               <input id="lightness" type="range" min="-100" max="100" step="5" value="__LIGHTNESS__" aria-describedby="lightnessEnds">

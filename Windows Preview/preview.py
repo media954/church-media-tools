@@ -258,8 +258,8 @@ class Handler(BaseHTTPRequestHandler):
                        'build': {'version': '1.8.1', 'commit': '15565de', 'built': '2026-12-07T18:00:00Z', 'bundled': True}}
             page = (APP / 'index.html').read_text(encoding='utf-8')
             page = page.replace('__BOOTSTRAP__', json.dumps(initial).replace('<', '\\u003c'))
-            page = page.replace('__ACCENT__', PREFERENCES.get('accent', 'blue'))
-            page = page.replace('__WARMTH__', str(PREFERENCES.get('warmth', 0)))
+            page = page.replace('__ACCENT_HUE__', str(PREFERENCES.get('accent_hue', 274)))
+            page = page.replace('__GREY_HUE__', str(PREFERENCES.get('grey_hue', 286)))
             page = page.replace('__LIGHTNESS__', str(PREFERENCES.get('lightness', 0)))
             page = page.replace('</body>', BADGE + '</body>')
             return self.send(200, page.encode(), 'text/html; charset=utf-8')

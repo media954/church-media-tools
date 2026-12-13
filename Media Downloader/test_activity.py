@@ -58,21 +58,43 @@ class AccentTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     server.save_preferences({'accent': 'red'})
 
-    def test_every_swatch_is_an_allowed_accent_with_colours(self):
-        import pathlib
+    def test_appearance_is_three_sliders_with_hue_tokens(self):
+        import pathlib, re
         here = pathlib.Path(server.__file__).parent
         page = (here / 'index.html').read_text(encoding='utf-8')
         css = (here / 'assets' / 'interface.css').read_text(encoding='utf-8')
-        import re
-        swatches = re.findall(r'data-swatch="(\w+)"', page)
-        self.assertEqual(sorted(swatches), sorted(server.ACCENTS))
-        for name in swatches:
-            self.assertIn(f'.swatch[data-swatch={name}]', css)
-            if name != 'blue':
-                self.assertIn(f':root[data-accent={name}]', css)
-        # Accent colour comes first in Appearance.
         appearance = page[page.index('appearance-card'):]
-        self.assertLess(appearance.index('accentLabel'), appearance.index('for="warmth"'))
+        order = [appearance.index(f'id="{name}"') for name in ('accentHue', 'greyHue', 'lightness')]
+        self.assertEqual(order, sorted(order))   # accent, grey tone, lightness
+        self.assertIn('>Lightness</label>', appearance)
+        self.assertNotIn('swatch', page)
+        for token in ('--accent-hue', '--grey-hue'):
+            self.assertIn(f'var({token})', css)
+            self.assertIn(token.replace('-', '_').upper().strip('_') + '__', page)   # filled in by the server
+        self.assertFalse(re.search(r'data-accent=', css))
+
+    def test_hues_migrate_and_save(self):
+        import tempfile, pathlib
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / 'preferences.json'
+            with mock.patch.object(server, 'PREFERENCES', path):
+                saved = server.client_preferences()
+                self.assertEqual((saved['accent_hue'], saved['grey_hue']), (274, 286))   # the original blue and cool grey
+                for accent, hue in server.ACCENT_HUES.items():
+                    path.write_text(json.dumps({'accent': accent}))
+                    self.assertEqual(server.client_preferences()['accent_hue'], hue, accent)
+                for warmth, hue in ((0, 265), (50, 286), (100, 75)):
+                    path.write_text(json.dumps({'warmth': warmth, 'tone_scale': server.TONE_SCALE}))
+                    self.assertEqual(server.client_preferences()['grey_hue'], hue, warmth)
+                server.save_preferences({'accent_hue': 0, 'grey_hue': 359})
+                saved = server.client_preferences()
+                self.assertEqual((saved['accent_hue'], saved['grey_hue']), (0, 359))
+                for value in (-1, 360, 12.5, '40', True, None):
+                    for key in ('accent_hue', 'grey_hue'):
+                        with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                            server.save_preferences({key: value})
+                self.assertEqual(server.client_preferences()['accent_hue'], 0)
 
     def test_lightness_is_checked_remembered_and_separate(self):
         import tempfile
