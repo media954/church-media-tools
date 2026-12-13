@@ -2,6 +2,28 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.25.0: Home is My work, one list in due-date order
+
+- **Home opens on My work:** one list of your open tasks, overdue first, then today, then upcoming (soonest first), then
+  tasks with no date. The first task is the strongest thing on the screen; overdue says so in words and in red. Tick
+  a task off and the next one moves up, with the keyboard on it. Done tasks leave Home and stay in All tasks, where
+  you can reopen them.
+- **Due dates:** New task and Edit have an optional due date (No date clears it). A date is a calendar day: it doesn't
+  move a day in other time zones, and today's tasks count as overdue tomorrow.
+- **Fits the window:** as many tasks as fit show, whole, with **View all N open tasks** below when there are more.
+  Bigger windows show more tasks, not taller boxes. It adjusts when the window is resized, goes full screen, or a
+  download's progress bar appears. New task and View all always stay on screen.
+- **Calmer layout:** a slim list on the left (All tasks, Projects, Services, Calendar, Open download folder, your
+  name) instead of boxed panels. In smaller windows it folds into a **Workspace** menu. Beside the list, when there
+  is something to show: the next service with its checklist progress, and **Coming up**, the dated tasks after the
+  ones shown, by day. The Quick actions panel and the big project tiles are gone; Projects lists projects with how
+  many tasks are done.
+- **Empty and finished:** no tasks shows one invitation to add the first; everything done shows a short All done.
+- Tasks now have their own ID, so editing or ticking always changes the task you see. Older planners are upgraded
+  when the app opens, keeping every task, project and service.
+- **Chaser and Slack aren't connected yet.** Home shows only tasks kept on this Mac, and never a pretend connection.
+  The app has a place ready to bring in work assigned to you once Chaser can be signed into from Media Tools.
+
 ## 1.24.2: One theme and wider layouts across Media Tools
 
 - Home now follows Settings → Appearance, including accent colour, grey tone and lightness. The centre tab uses a house icon with a Home tooltip.

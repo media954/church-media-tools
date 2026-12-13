@@ -1,8 +1,8 @@
 """Runs the project's tests from one command and prints a short result for each set.
 
     python scripts/run_tests.py            panel and core (the Premiere plugin's browser tests)
-    python scripts/run_tests.py panel      just one set: panel, core or downloader
-    python scripts/run_tests.py all        panel, core and Media Downloader's Python tests
+    python scripts/run_tests.py panel      just one set: panel, core, home or downloader
+    python scripts/run_tests.py all        all four: the panel's, Home's (Media Downloader/test) and Media Downloader's Python tests
 
 The Premiere tests are web pages (Premiere Importer/test/*.test.html) run against a pretend Premiere. This
 serves the repository on 127.0.0.1, opens each page in headless Edge or Chrome and reads the result the page
@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PAGES = {
     'core': 'Premiere%20Importer/test/core.test.html',
     'panel': 'Premiere%20Importer/test/panel.test.html',
+    'home': 'Media%20Downloader/test/home.test.html',
 }
 BROWSERS = [
     r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
@@ -105,10 +106,10 @@ def main(argv):
         sys.stdout.reconfigure(encoding='utf-8')   # test names use curly quotes
     wanted = argv or ['panel', 'core']
     if wanted == ['all']:
-        wanted = ['panel', 'core', 'downloader']
+        wanted = ['panel', 'core', 'home', 'downloader']
     unknown = [w for w in wanted if w not in PAGES and w != 'downloader']
     if unknown:
-        sys.exit(f'Unknown test set: {", ".join(unknown)}. Use panel, core, downloader or all.')
+        sys.exit(f'Unknown test set: {", ".join(unknown)}. Use panel, core, home, downloader or all.')
     all_ok = True
     server = exe = None
     for name in wanted:

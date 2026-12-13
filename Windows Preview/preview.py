@@ -18,6 +18,8 @@ APP = Path(__file__).resolve().parent.parent / 'Media Downloader'
 # The real caption grouping (standard library only), run on the test fixtures for the preview.
 sys.path.insert(0, str(APP.parent / 'Lyric Tools'))
 import caption_groups  # noqa: E402
+sys.path.insert(0, str(APP))
+import work_sources  # noqa: E402
 import caption_tracks  # noqa: E402
 import transcript_export  # noqa: E402
 FIXTURES = APP / 'fixtures'
@@ -67,6 +69,32 @@ VIDEO = {'site': 'Youtube', 'thumbnail': None, 'id': 'preview', 'title': 'Goodne
 PREFERENCES = {'destination': DOWNLOADS, 'kind': 'mp4', 'cookies': '', 'level': False, 'accent': 'blue', 'warmth': 50,
                'caption_words': 4}
 JOBS = {}
+# Home's planner: made-up tasks only, dated around today. GET /preview-planner?n=0|1|3|12|120&done=1 swaps in
+# another made-up set (done=1 marks them all complete), to see the empty, finished and busy screens.
+SAMPLE_TASKS = ['Export the Sunday highlight reel', 'Send lyrics to the projection team', 'Colour pass on the youth recap',
+                'Approve the thumbnail for the Christmas service announcement and send it to the team for the newsletter',
+                'Cut three shorts from the sermon', 'Archive last month\'s raw footage', 'Check the stream audio levels',
+                'Update the lower thirds', 'Book the camera for the baptism service', 'Back up the drive']
+SAMPLE_PROJECTS = ['Sunday service', '', 'Youth', 'Christmas', 'Sunday service', '', 'Live stream', '', 'Baptisms', '']
+SAMPLE_DUE = [-3, -1, 0, 0, 1, 2, 4, 9, None, None]
+
+
+def preview_planner(n=12, done=False):
+    import datetime
+    today = datetime.date.today()
+    tasks = []
+    for i in range(n):
+        offset = SAMPLE_DUE[i % len(SAMPLE_DUE)]
+        title = SAMPLE_TASKS[i % len(SAMPLE_TASKS)] + (f' ({i // len(SAMPLE_TASKS) + 1})' if i >= len(SAMPLE_TASKS) else '')
+        tasks.append({'id': f'preview{i:04d}', 'title': title, 'project': SAMPLE_PROJECTS[i % len(SAMPLE_PROJECTS)],
+                      'done': done or i % 11 == 10,
+                      'due': '' if offset is None else (today + datetime.timedelta(days=offset + i // 10)).isoformat()})
+    sunday = today + datetime.timedelta(days=(6 - today.weekday()) % 7 or 7)
+    return {'revision': 0, 'displayName': 'Preview', 'tasks': tasks,
+            'services': [{'title': 'Sunday morning', 'when': f'{sunday.isoformat()}T09:30', 'checks': [True, True, False, False, False]}]}
+
+
+PLANNER = preview_planner()
 LOCK = threading.Lock()
 lyrics_ready = False
 ENGINE = {'version': '2026.10.26', 'source': 'bundled', 'bundled': '2026.10.26', 'checked': time.time() - 3 * 86400,
@@ -258,6 +286,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({'state': 'ready', 'message': 'Ready.', 'recent': recent, 'latest': recent[0]})
             return self.reply({'state': 'needs-setup', 'recent': recent, 'latest': recent[0],
                                'message': 'Transcribing on this Mac needs a one-time setup (about 3.5 GB download).'})
+        if p.path == '/preview-planner':
+            global PLANNER
+            q = parse_qs(p.query)
+            PLANNER = preview_planner(int(q.get('n', ['12'])[0]), q.get('done') == ['1'])
+            return self.reply({'ok': True, 'tasks': len(PLANNER['tasks'])})
         if p.path == '/job':
             return self.reply(job_state(parse_qs(p.query).get('id', [''])[0]))
         self.reply({'error': 'Not found'}, 404)
@@ -276,6 +309,25 @@ class Handler(BaseHTTPRequestHandler):
             PREFERENCES.update({k: v for k, v in req.items() if k in ('kind', 'destination', 'cookies', 'level', 'accent', 'warmth',
                                                                        'caption_words', 'lightness')})
             return self.reply(PREFERENCES)
+        if path == '/dashboard':
+            reply = lambda state: {**state, 'remote': [], 'sources': work_sources.status()}
+            if not req:
+                return self.reply(reply(PLANNER))
+            if req.get('revision') != PLANNER['revision']:
+                return self.reply({'error': 'The planner changed in another window. Reload before editing.'}, 400)
+            try:
+                tasks = []
+                for i, t in enumerate(req.get('tasks', [])):
+                    tasks.append({'id': t.get('id') or uuid.uuid4().hex[:12], 'title': str(t['title'])[:100],
+                                  'project': str(t.get('project', ''))[:60], 'done': bool(t.get('done')),
+                                  'due': work_sources.valid_day(t.get('due', ''))})
+            except (ValueError, KeyError) as e:
+                return self.reply({'error': str(e)}, 400)
+            PLANNER.update(displayName=req.get('displayName', ''), tasks=tasks, services=req.get('services', []),
+                           revision=PLANNER['revision'] + 1)
+            return self.reply(reply(PLANNER))
+        if path == '/dashboard/destination':
+            return self.reply({'ok': True})
         if path == '/download-batch':
             urls = [str(u) for u in req.get('urls', [])][:20]
             saved = len(urls) - (1 if len(urls) > 1 else 0)

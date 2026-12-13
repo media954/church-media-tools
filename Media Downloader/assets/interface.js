@@ -119,7 +119,7 @@ new ResizeObserver(() => placeGlider(false)).observe(document.querySelector('.ta
 // the one above and easing out on its own, so the page flows in rather than moving as one slab.
 // Only transform and opacity change (layout and scroll stay put) and everything stays clickable.
 const ENTRANCE = {
-  home: () => ['#hubContent > header', '#hubGrid > article'],
+  home: () => ['#hubHead', '#hubGrid > *'],
   download: () => $('mediaWorkspace').classList.contains('hidden')
     ? ['#emptyState h1', '#emptyState p', '#linkForm', '#clipOffer', '#batchPanel', '#downloadRecent .section-head',
        '#recentList > *', '#exportOptions', '#jobFooter']

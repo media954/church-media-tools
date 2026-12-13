@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import server
+import work_sources
 
 
 class DashboardTests(unittest.TestCase):
@@ -71,3 +72,97 @@ class DashboardTests(unittest.TestCase):
             self.assertIn(name, server.ASSET_TYPES)
             self.assertIn('/assets/' + name, html)
             self.assertTrue((server.ROOT / 'assets' / name).is_file())
+
+    def test_due_dates_and_ids(self):
+        _, data = self.post({})
+        data['tasks'] = [dict(title='Cut the reel', project='', done=False, due='2028-02-29'),
+                         dict(title='Cut the reel', project='', done=False)]
+        code, saved = self.post(data)
+        self.assertEqual(code, 200)
+        first, second = saved['tasks']
+        self.assertEqual((first['due'], second['due']), ('2028-02-29', ''))
+        self.assertNotEqual(first['id'], second['id'], 'same title, two tasks')
+        saved['tasks'][1]['due'] = '2029-01-05'
+        _, again = self.post(saved)
+        self.assertEqual([t['id'] for t in again['tasks']], [first['id'], second['id']], 'ids stay put')
+        for bad in ('2027-02-29', '2026-13-01', '12/18/2026', '2026-12-18T00:00', 20261218):
+            broken = {**again, 'tasks': [{**again['tasks'][0], 'due': bad}]}
+            self.assertEqual(self.post(broken)[0], 400, bad)
+            self.assertEqual(self.post({})[1]['tasks'], again['tasks'])
+        # a repeated id (say, a copied record) gets a new one instead of making two tasks one
+        twin = {**again, 'tasks': [again['tasks'][0], dict(again['tasks'][0], title='Other')]}
+        _, fixed = self.post(twin)
+        self.assertEqual(len({t['id'] for t in fixed['tasks']}), 2)
+
+    def test_old_planner_is_read_and_upgraded_once(self):
+        old = {'revision': 4, 'displayName': 'User', 'services': [],
+               'tasks': [{'title': 'Old task', 'project': 'Sunday', 'done': False},
+                         {'title': 'Done task', 'project': '', 'done': True}]}
+        server.DASHBOARD.write_text(json.dumps(old), encoding='utf-8')
+        code, data = self.post({})
+        self.assertEqual(code, 200)
+        self.assertEqual(data['revision'], 4, 'reading is not an edit')
+        self.assertEqual([(t['title'], t['project'], t['done'], t['due']) for t in data['tasks']],
+                         [('Old task', 'Sunday', False, ''), ('Done task', '', True, '')])
+        self.assertTrue(all(t['id'] for t in data['tasks']))
+        self.assertEqual(self.post({})[1]['tasks'], data['tasks'], 'the same ids next time')
+        self.assertEqual(data['displayName'], 'User')
+
+    def test_remote_work_is_never_stored(self):
+        _, data = self.post({})
+        self.assertEqual(data['remote'], [])
+        self.assertTrue(all(s['state'] == 'not-connected' for s in data['sources']))
+        data['remote'] = [{'key': 'chaser:w:1', 'title': 'Not mine to save'}]
+        _, saved = self.post(data)
+        stored = json.loads(server.DASHBOARD.read_text(encoding='utf-8'))
+        self.assertNotIn('remote', stored)
+        self.assertNotIn('sources', stored)
+        self.assertEqual(saved['remote'], [])
+
+    def test_build_packages_every_module_the_server_imports(self):
+        build = (server.ROOT / 'build_app.py').read_text(encoding='utf-8')
+        for name in ('lyrics', 'updater', 'progress', 'engine', 'work_sources'):
+            self.assertIn(f"'{name}.py'", build)
+        self.assertIn('work.js', server.ASSET_TYPES)
+        self.assertIn('/assets/work.js', (server.ROOT / 'index.html').read_text(encoding='utf-8'))
+
+
+class WorkSourceTests(unittest.TestCase):
+    """The fictional acceptance fixture from the brief: only this person's work, once each."""
+    ME = 'U-me'
+
+    def record(self, rid, **extra):
+        return dict({'id': rid, 'workspace': 'W1', 'title': 'Task ' + rid}, **extra)
+
+    def test_only_my_work_once(self):
+        records = [
+            ('Chaser', self.record('1', assignees=[self.ME], due='2030-01-07')),                  # assigned to me
+            ('Chaser', self.record('2', assignees=['U-other'], owner=self.ME, due='2030-01-01')),  # I assigned it to someone else
+            ('Chaser', self.record('3', owner=self.ME, refs=['slack:C1:1700000000.1'])),           # self-assigned, linked in Slack
+            ('Slack', self.record('9', assignees=[self.ME], refs=['slack:C1:1700000000.1'])),     # the same task, in Slack
+            ('Slack', self.record('4', mentions=[self.ME])),                                       # only a mention
+            ('Chaser', self.record('5', assignees=[self.ME, 'U-other'], done_by=['U-other'])),    # someone else finished it
+            ('Chaser', self.record('6', assignees=[self.ME], title='Task 1')),                    # same title, other task
+        ]
+        items = work_sources.merge([work_sources.normalize(r, src, self.ME) for src, r in records])
+        self.assertEqual([i['key'] for i in items], ['chaser:W1:1', 'chaser:W1:3', 'chaser:W1:5', 'chaser:W1:6'])
+        self.assertFalse(items[2]['done'], 'done for them is not done for me')
+        self.assertTrue(all(i['readOnly'] for i in items))
+
+    def test_dates_and_links(self):
+        item = work_sources.normalize(self.record('1', assignees=[self.ME], due='2030-02-30',
+                                                  due_at='2030-01-08T23:30:00-05:00', link='javascript:alert(1)'),
+                                      'Chaser', self.ME)
+        self.assertEqual(item['due'], '', 'impossible date dropped, never invented')
+        self.assertEqual(item['dueAt'], '2030-01-08T23:30:00-05:00', 'the instant and its offset kept')
+        self.assertEqual(item['link'], '')
+        self.assertIsNone(work_sources.normalize(self.record('1', assignees=['me']), 'Chaser', ''), 'no identity, nothing')
+        self.assertEqual(work_sources.normalize(self.record('2', owner=self.ME, due_at='2030-01-08T10:00'), 'Chaser', self.ME)['dueAt'],
+                         '', 'an instant without a zone is not trusted')
+
+    def test_valid_day(self):
+        self.assertEqual(work_sources.valid_day('2028-02-29'), '2028-02-29')
+        self.assertEqual(work_sources.valid_day(''), '')
+        for bad in ('2027-02-29', '2026-1-5', ' 2026-01-05', '2026-01-05T00:00'):
+            with self.assertRaises(ValueError):
+                work_sources.valid_day(bad)

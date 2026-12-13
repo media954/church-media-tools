@@ -2,7 +2,7 @@
 """Local single-user media downloader. No remote UI access or shell interpolation."""
 import json, os, re, secrets, signal, subprocess, sys, threading, time, uuid, webbrowser, shutil, base64, math, platform, unicodedata
 from pathlib import Path
-import lyrics, updater, progress, engine
+import lyrics, updater, progress, engine, work_sources
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 ROOT=Path(__file__).resolve().parent
@@ -17,6 +17,7 @@ FRAME_LOCK = threading.Lock()
 FRAME_WORKERS = threading.BoundedSemaphore(2)
 ASSET_TYPES = {
     'dashboard.js': 'text/javascript; charset=utf-8',
+    'work.js': 'text/javascript; charset=utf-8',
     'dashboard.css': 'text/css; charset=utf-8',
     'interface.js': 'text/javascript; charset=utf-8',
     'tools.js': 'text/javascript; charset=utf-8',
@@ -1395,6 +1396,37 @@ DASHBOARD = STORAGE / 'dashboard.json'
 DASHBOARD_LOCK = threading.Lock()
 
 
+def _task_id():
+    return uuid.uuid4().hex[:12]
+
+
+def _write_dashboard(state):
+    temp = DASHBOARD.with_suffix('.tmp')
+    temp.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
+    temp.replace(DASHBOARD)
+
+
+def _clean_task(item, ids):
+    """One local task as stored: {id, title, project, done, due}. Keeps the id it had; gives one to a task
+    without (records from before 1.25.0) or with a repeated one, so edits always find the right task."""
+    if not isinstance(item, dict):
+        raise ValueError('Invalid task.')
+    title = item.get('title')
+    if not isinstance(title, str) or not title.strip() or len(title) > 100:
+        raise ValueError('Enter a title up to 100 characters.')
+    done, project = item.get('done', False), item.get('project', '')
+    if not isinstance(done, bool) or not isinstance(project, str) or len(project) > 60:
+        raise ValueError('Invalid task.')
+    due = work_sources.valid_day(item.get('due', ''))
+    tid = item.get('id')
+    if not isinstance(tid, str) or not re.fullmatch(r'[0-9a-z]{6,32}', tid) or tid in ids:
+        tid = _task_id()
+        while tid in ids:
+            tid = _task_id()
+    ids.add(tid)
+    return {'id': tid, 'title': title, 'project': project, 'done': done, 'due': due}
+
+
 def dashboard(change):
     """Store this Mac's planner independently of download preferences and history."""
     with DASHBOARD_LOCK:
@@ -1402,6 +1434,15 @@ def dashboard(change):
             'revision': 0, 'tasks': [], 'services': []
         }
         if not change:
+            # Older planners get task ids and an empty due date once, without a new revision.
+            tasks = state.get('tasks', [])
+            if any(not isinstance(t, dict) or 'id' not in t or 'due' not in t for t in tasks):
+                ids = set()
+                try:
+                    state['tasks'] = [_clean_task(t, ids) for t in tasks]
+                    _write_dashboard(state)
+                except ValueError:
+                    pass   # left as it was; the next valid save replaces it
             return state
         if change.get('revision') != state['revision']:
             raise ValueError('The planner changed in another window. Reload before editing.')
@@ -1413,24 +1454,30 @@ def dashboard(change):
             items = change[key]
             if not isinstance(items, list) or len(items) > 500:
                 raise ValueError('Planner limit reached. Remove some old items.')
-            for item in items:
+            for item in (items if key == 'services' else []):
                 title = item['title']
                 if not isinstance(title, str) or not title.strip() or len(title) > 100:
                     raise ValueError('Enter a title up to 100 characters.')
                 if key == 'tasks':
-                    if not isinstance(item['done'], bool) or not isinstance(item['project'], str) or len(item['project']) > 60:
-                        raise ValueError('Invalid task.')
+                    continue   # checked by _clean_task below
                 else:
                     time.strptime(item['when'], '%Y-%m-%dT%H:%M')
                     checks = item['checks']
                     if len(checks) != 5 or not isinstance(checks, list) or not all(isinstance(v, bool) for v in checks):
                         raise ValueError('Invalid service checklist.')
+            if key == 'tasks':
+                ids = set()
+                items = [_clean_task(item, ids) for item in items]
             state[key] = items
         state['revision'] += 1
-        temp = DASHBOARD.with_suffix('.tmp')
-        temp.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
-        temp.replace(DASHBOARD)
+        _write_dashboard(state)
         return state
+
+
+def dashboard_reply(state):
+    """The planner as the page gets it: the stored state plus this person's work from outside sources (none
+    connected yet) and each source's state. Neither is ever saved into dashboard.json."""
+    return {**state, 'remote': work_sources.remote_items(), 'sources': work_sources.status()}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1499,7 +1546,7 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<size<limit: raise ValueError('Invalid request')
             req=json.loads(self.rfile.read(size))
             if self.path == '/dashboard':
-                result = dashboard(req)
+                result = dashboard_reply(dashboard(req))
             elif self.path == '/dashboard/destination':
                 folder = destination()
                 if not folder.is_dir():

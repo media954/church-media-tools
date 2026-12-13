@@ -9,6 +9,7 @@
   <script id="initialState" type="application/json">__BOOTSTRAP__</script>
   <script src="/assets/interface.js" defer></script>
   <script src="/assets/tools.js" defer></script>
+  <script src="/assets/work.js" defer></script>
   <script src="/assets/dashboard.js" defer></script>
 </head>
 <body>
@@ -43,9 +44,15 @@
 
   <main id="workspace">
     <section class="page hidden" id="homeTab" aria-label="VF Media">
-      <nav id="hubNav" class="card" aria-label="Workspace"></nav>
+      <nav id="hubNav" aria-label="Workspace"></nav>
       <div id="hubContent">
-        <header><div id="hubDate"></div><h1 id="hubTitle"></h1></header>
+        <header id="hubHead">
+          <div class="hubHeading"><h1 id="hubTitle"></h1><span id="hubDate"></span></div>
+          <div class="hubActions">
+            <button type="button" id="hubMenuButton" class="ghost" aria-controls="hubNav" aria-expanded="false" aria-haspopup="true">Workspace</button>
+            <button type="button" id="hubNew" class="primary">+ New task</button>
+          </div>
+        </header>
         <p id="hubError" role="alert"></p>
         <div id="hubGrid"></div>
       </div>
@@ -54,6 +61,8 @@
           <h2 id="hubPrompt"></h2>
           <label><span id="hubNameLabel">Title</span><input id="hubName" required maxlength="100" pattern=".*\S.*"></label>
           <label id="hubWhen">Local date and time<input id="hubTime" type="datetime-local"></label>
+          <div id="hubDueRow" class="hubDueRow"><label for="hubDue">Due date</label>
+            <span class="hubDueField"><input id="hubDue" type="date"><button type="button" id="hubDueClear" class="ghost">No date</button></span></div>
           <label id="hubGroup">Project<input id="hubProject" maxlength="60" list="hubSuggestions"></label>
           <datalist id="hubSuggestions"></datalist>
           <p id="hubFormError" role="alert"></p>

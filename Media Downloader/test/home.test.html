@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Home: My work rules</title>
+<!-- Run by scripts/run_tests.py (set "home") in headless Edge: the ordering, dates and fitting rules in
+     assets/work.js. All data here is made up. -->
+<script src="../assets/work.js"></script>
+</head>
+<body>
+<p id="summary">running</p>
+<ol id="results"></ol>
+<script>
+const W = window.VFWork, tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+const eq = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+const ok = (v, what) => { if (!v) throw new Error(what); };
+
+// A fixed Wednesday: 2030-01-09.
+const WED = '2030-01-09';
+const task = (id, title, due, done = false, project = '') => ({id, title, due, done, project});
+
+test('The brief’s fixture: overdue first, then today, upcoming, undated; done and others’ work never show', () => {
+  const local = [
+    task('t1', 'Personal, due Tuesday', '2030-01-08'),
+    task('t2', 'Personal, due Friday', '2030-01-11'),
+    task('t3', 'Undated', ''),
+    task('t4', 'Completed Sunday', '2030-01-06', true),
+  ];
+  // Remote rows arrive already filtered to this person (work_sources.py): another person's overdue task isn't here.
+  const remote = [
+    {key: 'chaser:W:1', source: 'Chaser', title: 'Assigned, due Monday', due: '2030-01-07', done: false},
+    {key: 'chaser:W:2', source: 'Chaser', title: 'Assigned, due today', due: '2030-01-09', done: false},
+    {key: 'chaser:W:3', source: 'Chaser', title: 'Self-assigned, also in Slack', due: '', done: false},
+    {key: 'chaser:W:3', source: 'Slack', title: 'Self-assigned, also in Slack', due: '', done: false},
+  ];
+  const q = W.queue(W.rows(local, remote), WED);
+  eq(q.map(r => r.title), ['Assigned, due Monday', 'Personal, due Tuesday', 'Assigned, due today', 'Personal, due Friday',
+    'Undated', 'Self-assigned, also in Slack'], 'order');
+  eq(q.map(r => r.bucket), ['overdue', 'overdue', 'today', 'upcoming', 'none', 'none'], 'groups');
+  ok(q.every(r => !r.done), 'no completed work');
+  eq(q.filter(r => r.readOnly).length, 3, 'remote rows are read only');
+});
+
+test('Equal dates keep their order; a refresh doesn’t reshuffle them; rows keep their own task', () => {
+  const list = [task('a', 'A', '2030-01-10'), task('b', 'B', ''), task('c', 'C', '2030-01-10'), task('d', 'D', '')];
+  const once = W.queue(W.rows(list), WED).map(r => r.id);
+  const twice = W.queue(W.rows(structuredClone(list)), WED).map(r => r.id);
+  eq(once, ['a', 'c', 'b', 'd'], 'stable');
+  eq(twice, once, 'same again');
+  const rows = W.queue(W.rows(list), WED);
+  ok(rows[1].task === list[2], 'the row edits the task it shows, not the one at its display position');
+});
+
+test('Oldest overdue first; today becomes overdue tomorrow; no date stays unscheduled', () => {
+  const list = [task('a', 'A', '2030-01-08'), task('b', 'B', '2029-12-31'), task('c', 'C', '2030-01-09'), task('d', 'D', '')];
+  eq(W.queue(W.rows(list), WED).map(r => r.id), ['b', 'a', 'c', 'd'], 'Wednesday');
+  eq(W.queue(W.rows(list), '2030-01-10').map(r => r.bucket), ['overdue', 'overdue', 'overdue', 'none'], 'Thursday');
+});
+
+test('Due labels: days overdue, Today, Tomorrow, weekday, short date; leap days and impossible dates', () => {
+  eq(W.dueLabel('2030-01-07', WED, 'en-US'), '2 days overdue', 'two days');
+  eq(W.dueLabel('2030-01-08', WED, 'en-US'), '1 day overdue', 'one day');
+  eq(W.dueLabel(WED, WED, 'en-US'), 'Today', 'today');
+  eq(W.dueLabel('2030-01-10', WED, 'en-US'), 'Tomorrow', 'tomorrow');
+  eq(W.dueLabel('2030-01-11', WED, 'en-US'), 'Friday', 'this week');
+  eq(W.dueLabel('2030-01-28', WED, 'en-US'), 'Jan 28', 'later');
+  eq(W.dueLabel('2031-01-28', WED, 'en-US'), 'Jan 28, 2031', 'next year');
+  eq(W.dueLabel('2028-03-01', '2028-02-28', 'en-US'), 'Wednesday', 'across a leap day (Feb 29 2028 exists)');
+  ok(W.dayNumber('2028-02-29') !== null && W.dayNumber('2027-02-29') === null && W.dayNumber('2030-13-01') === null, 'valid dates only');
+  eq(W.dueLabel('2027-02-29', WED, 'en-US'), '', 'an impossible date shows nothing');
+  eq(W.fullDate('2030-01-11', 'en-US'), 'Friday, January 11, 2030', 'exact date');
+});
+
+test('A date-only due date never shifts a day, whatever the time zone', () => {
+  // dayNumber uses calendar arithmetic only; the local Date for display is made at local noon.
+  eq(W.dayNumber('2030-01-09') - W.dayNumber('2030-01-08'), 1, 'one day apart');
+  eq(W.localKey(new Date(2030, 0, 9, 0, 0, 1)), '2030-01-09', 'just after local midnight');
+  eq(W.localKey(new Date(2030, 0, 9, 23, 59, 59)), '2030-01-09', 'just before local midnight');
+});
+
+test('A remote instant lands on the local day it falls on', () => {
+  const at = new Date(2030, 0, 9, 23, 30);   // 23:30 local, as an instant with its offset
+  const iso = at.toISOString();
+  eq(W.dueKey({dueAt: iso}), '2030-01-09', 'local day');
+  eq(W.dueKey({due: '2030-01-05', dueAt: iso}), '2030-01-05', 'a date wins');
+  eq(W.dueKey({dueAt: 'not a date'}), '', 'never invented');
+});
+
+test('Fitting: whole rows only, heading with its row, room for View all, at least one row', () => {
+  const rows = n => Array.from({length: n}, () => ({head: 0, row: 46}));
+  eq(W.fitCount(rows(10), 460, 40), 10, 'all ten fit exactly: no footer needed');
+  eq(W.fitCount(rows(10), 459, 40), 9, 'a pixel less: nine and the footer');
+  eq(W.fitCount(rows(10), 453, 40), 8, 'less again');
+  eq(W.fitCount(rows(3), 138, 40), 3, 'all fit: no footer needed');
+  eq(W.fitCount(rows(3), 137, 40), 2, 'not all: footer reserved');
+  eq(W.fitCount(rows(5), 10, 40), 1, 'at least one');
+  eq(W.fitCount([{head: 30, row: 46}, {head: 0, row: 46}, {head: 30, row: 46}], 170, 30), 2, 'a heading needs its row');
+  eq(W.fitCount([], 300, 40), 0, 'nothing to fit');
+});
+
+test('Coming up: dated work after the shown rows, by day, with counts', () => {
+  const list = W.queue(W.rows([task('a', 'A', '2030-01-10'), task('b', 'B', '2030-01-10'), task('c', 'C', '2030-01-12'),
+    task('d', 'D', ''), task('e', 'E', '2030-01-20')]), WED);
+  eq(W.comingUp(list.slice(1), WED, 5, 'en-US').map(d => [d.label, d.count]), [['Tomorrow', 1], ['Saturday', 1], ['Jan 20', 1]], 'days');
+  eq(W.comingUp(list, WED, 1, 'en-US').map(d => d.count), [2], 'limited');
+  eq(W.comingUp(W.queue(W.rows([task('d', 'D', '')]), WED), WED, 5), [], 'undated only: nothing');
+});
+
+test('Repeated titles stay separate tasks; remote repeats of one key appear once', () => {
+  const rows = W.rows([task('a', 'Same', ''), task('b', 'Same', '')],
+    [{key: 'k1', title: 'Same', due: ''}, {key: 'k1', title: 'Same', due: ''}, {key: 'k2', title: 'Same', due: ''}]);
+  eq(rows.length, 4, 'two local and two remote');
+});
+
+(async () => {
+  let passed = 0;
+  const list = document.getElementById('results');
+  for (const [name, fn] of tests) {
+    const li = document.createElement('li');
+    try { await fn(); passed++; li.className = 'pass'; li.textContent = name; }
+    catch (e) { li.className = 'fail'; li.textContent = name + '\n' + e.message; }
+    list.append(li);
+  }
+  document.getElementById('summary').textContent = `${passed} of ${tests.length} passed`;
+})();
+</script>
+</body>
+</html>
