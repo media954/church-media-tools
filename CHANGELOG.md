@@ -2,6 +2,12 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.24.2: One theme and wider layouts across Media Tools
+
+- Home now follows Settings → Appearance, including accent colour, grey tone and lightness. The centre tab uses a house icon with a Home tooltip.
+- The dashboard uses the same fonts, controls and panels as the tools. Project tiles show folders and progress, and empty panels explain how to add work.
+- Wider windows use more space for the preview, history, service checklists and dashboard. Captions and Settings use side-by-side sections when there is room.
+
 ## 1.24.1: Home in the middle of the top bar
 
 - Use Home between Download and Captions to return to the dashboard from any screen. The VF Media logo still works too.
