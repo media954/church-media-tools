@@ -28,7 +28,7 @@ function fail(error) {
   show('jobFooter', true);
 }
 
-const TABS = ['download', 'lyrics', 'history', 'updates'];
+const TABS = ['home', 'download', 'lyrics', 'history', 'updates'];
 let page = 'download';
 let backgroundJob = null;
 const PAGE_LABELS = {download: 'Download', lyrics: 'Captions', updates: 'Update'};
@@ -82,7 +82,8 @@ const SQUISHED = {opacity: 0, transform: 'scale(.25, .55)'};
 const WHOLE = {opacity: 1, transform: 'none'};
 function placeGlider(animate = true) {
   const active = document.querySelector('.topbar [data-tab].active');
-  if (!active) return;
+  glider.hidden = active?.dataset.tab === 'home';
+  if (!active || glider.hidden) { gliderOn = null; return; }
   const settings = active.dataset.tab === 'updates';
   const moved = active !== gliderOn;
   const shouldAnimate = animate && moved && gliderOn && !reduceMotion.matches;
@@ -119,6 +120,7 @@ new ResizeObserver(() => placeGlider(false)).observe(document.querySelector('.ta
 // the one above and easing out on its own, so the page flows in rather than moving as one slab.
 // Only transform and opacity change (layout and scroll stay put) and everything stays clickable.
 const ENTRANCE = {
+  home: () => ['#hubContent > header', '#hubGrid > article'],
   download: () => $('mediaWorkspace').classList.contains('hidden')
     ? ['#emptyState h1', '#emptyState p', '#linkForm', '#clipOffer', '#batchPanel', '#downloadRecent .section-head',
        '#recentList > *', '#exportOptions', '#jobFooter']
@@ -270,6 +272,7 @@ function tab(name) {
   if (name === 'updates') loadEngine();
   if (name === 'download' && changed) offerClipboard();
   window.vf.onTab?.(name);
+  if (name === 'home') window.vf.renderHome?.();
 }
 
 $('newDownload').onclick = () => {
