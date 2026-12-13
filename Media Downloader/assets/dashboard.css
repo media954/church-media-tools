@@ -1,6 +1,13 @@
 /* Home keeps the native window and existing tool pages. */
 .topbar button.brand { background: transparent; border: none; padding: 0; justify-self: start; color: var(--ink); }
-.tab-glider[hidden], #homeTab [hidden] { display: none !important; }
+/* Equal flanking tracks keep Home centered at every supported window width. */
+.topbar { padding-inline: 12px; }
+.topbar > nav.tabs { display: grid; grid-template-columns: 1fr auto 1fr; }
+.topbar-end { align-self: stretch; align-items: center; gap: 6px; }
+@media (max-width: 820px) {
+  #updatesNav span { display: none; }
+}
+#homeTab [hidden] { display: none !important; }
 #appShell:has(#homeTab:not(.hidden)) { background: #0e0e0f; }
 #appShell:has(#homeTab:not(.hidden)) .topbar { background: #101011; border-color: #222; }
 #homeTab {
