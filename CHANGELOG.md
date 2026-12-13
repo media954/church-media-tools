@@ -2,6 +2,13 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.26.0: Floating workspace navigation and monthly calendar
+
+- Home keeps My work in due-date order. All tasks, Projects, Services and Calendar sit in a floating row below the work. The profile and download folder are beside the create action.
+- Pause over a destination to preview it. Move away to cancel, click to open, or use the arrow keys and Return. Escape returns to My work. Reduce Motion turns off the movement.
+- Calendar now shows open dated tasks and scheduled services together. Pick a day to view its agenda, edit an item or add work on that date.
+- Home measures the available space after accounting for the bottom row and the Coming up column, including when an inactive window first loads.
+
 ## 1.25.0: Home is My work, one list in due-date order
 
 - **Home opens on My work:** one list of your open tasks, overdue first, then today, then upcoming (soonest first), then
