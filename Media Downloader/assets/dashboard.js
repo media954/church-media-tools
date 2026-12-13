@@ -112,10 +112,10 @@
   icon(profileButton, 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21v-2a8 6 0 0 1 16 0v2Z');
   const profileName = el('span', profileButton, '');
   function panel(title, label, action) {
-    const card = el('article', grid);
+    const card = el('article', grid, null, 'card');
     const head = el('header', card);
     el('h2', head, title);
-    if (label) button(head, label, action);
+    if (label) button(head, label, action, 'ghost');
     return card;
   }
   function check(parent, label, done, toggle) {
@@ -126,8 +126,14 @@
     box.onchange = () => save(toggle);
   }
   const projects = () => [...new Set(state.tasks.map(t => t.project).filter(Boolean))];
+  function empty(card, section, title, hint) {
+    const block = el('div', card, null, 'hubEmpty');
+    icon(block, sections[section]);
+    el('strong', block, title);
+    el('p', block, hint);
+  }
   function tasks(card, list) {
-    if (!list.length) el('p', card, 'Add your first task to get started.');
+    if (!list.length) empty(card, 'My Tasks', 'No tasks yet', 'Use New task to add something to your list.');
     for (const task of list) {
       const row = el('div', card, null, 'hubRow');
       const i = state.tasks.indexOf(task);
@@ -140,7 +146,10 @@
     const names = projects();
     const card = panel(home ? 'Recent projects' : 'Projects', home && names.length ? 'View all' : '+ New task',
       () => home && names.length ? open('Projects') : edit('tasks'));
-    if (!names.length) el('p', card, 'Give a task a project name to group related work here.');
+    if (!names.length) {
+      empty(card, 'Projects', 'No projects yet', 'Add a project name to a task to group your work here.');
+      return;
+    }
     const tiles = el('div', card, null, 'hubTiles');
     for (const name of home ? names.slice(0, 2) : names) {
       const list = state.tasks.filter(t => t.project === name);
@@ -150,6 +159,7 @@
         render();
         grid.lastChild.scrollIntoView({block: 'nearest'});
       });
+      icon(tile, sections.Projects);
       el('strong', tile, name);
       el('small', tile, list.filter(t => t.done).length + ' of ' + list.length + ' done');
     }
@@ -160,8 +170,8 @@
   function serviceCard(s, home) {
     const card = panel(home ? 'Next service' : day(date(s)), s ? 'Edit' : '', () => edit('services', s));
     if (!s) {
-      el('p', card, 'No upcoming service scheduled.');
-      button(card, 'Add service', () => edit('services'), 'hubPrimary');
+      empty(card, 'Calendar', 'No upcoming service', 'Schedule a service to start its checklist.');
+      button(card, 'Add service', () => edit('services'), 'primary hubPrimary');
       return;
     }
     el('h3', card, s.title);
@@ -169,7 +179,7 @@
     const meter = el('div', card, null, 'hubMeter');
     for (const ready of s.checks) el('i', meter, '', ready ? 'ready' : '');
     el('small', card, s.checks.filter(Boolean).length + ' of 5 ready');
-    if (home) button(card, 'Prepare workspace', () => open('Services'), 'hubPrimary');
+    if (home) button(card, 'Prepare workspace', () => open('Services'), 'primary hubPrimary');
     else steps.forEach((step, i) => {
       const row = el('label', card, null, 'hubRow');
       check(row, step, s.checks[i], next => next.services[state.services.indexOf(s)].checks[i] = !s.checks[i]);
@@ -187,6 +197,7 @@
     for (const node of $('hubNav').children) node.setAttribute('aria-current', node !== profileButton && node.textContent === view ? 'page' : 'false');
     grid.replaceChildren();
     grid.classList.toggle('hubOverview', home);
+    grid.classList.toggle('hubServices', view === 'Services');
     if (!state) {
       button(grid, 'Load planner', load);
       return;
