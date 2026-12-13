@@ -16,6 +16,8 @@ INSPECTION_TTL = 300
 FRAME_LOCK = threading.Lock()
 FRAME_WORKERS = threading.BoundedSemaphore(2)
 ASSET_TYPES = {
+    'dashboard.js': 'text/javascript; charset=utf-8',
+    'dashboard.css': 'text/css; charset=utf-8',
     'interface.js': 'text/javascript; charset=utf-8',
     'tools.js': 'text/javascript; charset=utf-8',
     'interface.css': 'text/css; charset=utf-8',
@@ -1389,6 +1391,44 @@ def build_summary():
     return {'version':info.get('version'),'commit':commit[:7] if isinstance(commit,str) and commit else None,
             'built':info.get('built'),'bundled':BUNDLED}
 
+DASHBOARD = STORAGE / 'dashboard.json'
+DASHBOARD_LOCK = threading.Lock()
+
+
+def dashboard(change):
+    """Store this Mac's planner independently of download preferences and history."""
+    with DASHBOARD_LOCK:
+        state = json.loads(DASHBOARD.read_text(encoding='utf-8')) if DASHBOARD.exists() else {
+            'revision': 0, 'tasks': [], 'services': []
+        }
+        if not change:
+            return state
+        if change.get('revision') != state['revision']:
+            raise ValueError('The planner changed in another window. Reload before editing.')
+        for key in ('tasks', 'services'):
+            items = change[key]
+            if not isinstance(items, list) or len(items) > 500:
+                raise ValueError('Planner limit reached. Remove some old items.')
+            for item in items:
+                title = item['title']
+                if not isinstance(title, str) or not title.strip() or len(title) > 100:
+                    raise ValueError('Enter a title up to 100 characters.')
+                if key == 'tasks':
+                    if not isinstance(item['done'], bool) or not isinstance(item['project'], str) or len(item['project']) > 60:
+                        raise ValueError('Invalid task.')
+                else:
+                    time.strptime(item['when'], '%Y-%m-%dT%H:%M')
+                    checks = item['checks']
+                    if len(checks) != 5 or not isinstance(checks, list) or not all(isinstance(v, bool) for v in checks):
+                        raise ValueError('Invalid service checklist.')
+            state[key] = items
+        state['revision'] += 1
+        temp = DASHBOARD.with_suffix('.tmp')
+        temp.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
+        temp.replace(DASHBOARD)
+        return state
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def reply(self,status,data):
@@ -1451,9 +1491,18 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('X-Token')!=TOKEN: return self.reply(403,{'error':'Not authorized'})
         try:
             size=int(self.headers.get('Content-Length','0'))
-            if not 0<size<20000: raise ValueError('Invalid request')
+            limit = 1000000 if self.path == '/dashboard' else 20000
+            if not 0<size<limit: raise ValueError('Invalid request')
             req=json.loads(self.rfile.read(size))
-            if self.path=='/preferences':
+            if self.path == '/dashboard':
+                result = dashboard(req)
+            elif self.path == '/dashboard/destination':
+                folder = destination()
+                if not folder.is_dir():
+                    raise ValueError('Download folder unavailable. Choose a folder in Download.')
+                subprocess.run(['open', str(folder.resolve())], check=True)
+                result = {'ok': True}
+            elif self.path=='/preferences':
                 result=save_preferences(req)
             elif self.path=='/frame': result=preview_frame(req)
             elif self.path=='/inspect': result=start_job(metadata,req)
