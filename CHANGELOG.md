@@ -2,6 +2,13 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.24.0: VF Media home dashboard
+
+- Media Tools opens on Home. Click the VF Media logo to return from Download, Captions, History or Settings.
+- Add tasks, group them by project and check off preparation steps for upcoming services. Calendar lists services in local time.
+- Use Set name to personalize the greeting. The planner stays on this Mac in dashboard.json alongside the existing app settings. It does not sync with Chaser.
+- Download and caption jobs still use the existing tools. Quick actions open those tools or the current output folder.
+
 ## 1.23.8: Updates only for app changes; the Premiere panel releases on its own
 
 - **Media Downloader offers an update only when its release number goes up.** Before, any new commit on GitHub
