@@ -2,6 +2,20 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.26.2: Smoother page changes, and Home's row only grows on hover
+
+- **No more preview on hover.** Hovering All tasks, Projects, Services or Calendar on Home just makes them grow a
+  little, as before; the large preview that dimmed your list is gone. Click to open, as always.
+- **Every page animates in, Home included.** Home's task rows, group labels and side notes now cascade in one after
+  another like the other pages, instead of only the heading moving (the list was redrawn just after its animation
+  started, which cut it off). The extra whole-page zoom on top of it is gone. Switching between My work, All tasks,
+  Projects, Services and Calendar slides the same way, from the side each sits on in the row below; the row itself
+  stays still.
+- **Headings slide in from a fixed point.** The letters of each page's title now always close up toward the first
+  letter, beside the page's icon, whichever way you move. Before, going one direction pinned the last letter
+  instead, so the word slid back over the icon. Home's "My work" does it too now.
+- **Fixed: a scroll bar flashed at the bottom going from Captions to Home,** while the page slid in from the right.
+
 ## 1.26.1: No more freezing when you leave Home
 
 - **Fixed: Media Tools froze (and needed Force Quit) when you left Home for History or any other page.** In 1.26.0,

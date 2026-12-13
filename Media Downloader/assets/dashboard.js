@@ -131,7 +131,7 @@
   $('hubDueClear').onclick = () => { $('hubDue').value = ''; $('hubDue').focus(); };
 
   // Keep button hit areas stationary. Only the inner artwork responds to proximity.
-  const canvas = $('hubContent'), peek = $('hubPeek');
+  const canvas = $('hubContent');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const destinations = ['All tasks', 'Projects', 'Services', 'Calendar'];
   const dock = destinations.map(name => {
@@ -139,10 +139,6 @@
     control.dataset.view = name;
     const face = el('span', control, name, 'hubFace');
     icon(face, ICONS[name]);
-    control.addEventListener('pointerenter', event => {
-      if (event.pointerType !== 'touch') requestPeek(control);
-    });
-    control.addEventListener('pointerleave', () => clearPeek());
     return control;
   });
   const tools = $('hubTools');
@@ -153,11 +149,11 @@
   const profileButton = button(tools, '', () => { if (state) edit('displayName'); }, 'ghost hubProfile');
   icon(profileButton, ICONS.profile);
 
-  let timer = 0, hoverTarget = null, frame = 0, cursorX = 0, cursorY = 0;
+  let frame = 0, cursorX = 0;
   let month = new Date(), selectedDay = '';
+  const ORDER = ['Home', ...destinations];
   function open(name) {
-    const origin = hoverTarget || dock.find(b => b.dataset.view === name);
-    clearPeek();
+    const fromView = view, wasHome = page === 'home';
     selectedProject = '';
     if (name === 'Calendar' && (view !== name || !selectedDay)) {
       month = new Date();
@@ -167,55 +163,30 @@
     canvas.scrollTop = 0;
     // tab calls renderHome even when already inside the planner.
     tab('home');
-    if (!motion.matches) {
-      const offset = origin ? (dock.indexOf(origin) - 1.5) * 9 : 0;
-      canvas.getAnimations().forEach(a => a.cancel());
-      canvas.animate([{opacity: .52, transform: 'translate(' + offset + 'px, 15px) scale(.98)'},
-                      {opacity: 1, transform: 'none'}], {duration: 260, easing: 'cubic-bezier(.2,.75,.2,1)'});
-    }
+    // Within Home, the new view cascades in like a page does, from the side it sits on in the row below.
+    // Coming from another page, tab() already did that.
+    if (wasHome && fromView !== name) window.vf.enterView?.(ORDER.indexOf(name) < ORDER.indexOf(fromView) ? 1 : -1);
   }
   $('brandHome').onclick = $('homeNav').onclick = () => open('Home');
 
-  function clearPeek() {
-    clearTimeout(timer);
-    hoverTarget = null;
-    // Only write the class when it's there: a write, even of the same value, is a change to the element.
-    if (home.classList.contains('isPeeking')) home.classList.remove('isPeeking');
-  }
+  // The row's items grow a little toward the pointer; nothing else happens on hover.
   function resetDock() {
-    clearPeek();
     cancelAnimationFrame(frame);
     frame = 0;
     for (const node of dock) node.firstChild.style.removeProperty('transform');
   }
-  function requestPeek(control) {
-    clearPeek();
-    if (!state || saving || dialog.open || control.dataset.view === view) return;
-    hoverTarget = control;
-    timer = setTimeout(() => {
-      if (page !== 'home' || dialog.open || !state || saving || hoverTarget !== control) return;
-      renderPeek(control.dataset.view);
-      home.classList.add('isPeeking');
-    }, 240);
-  }
   function followPointer() {
     frame = 0;
-    const rect = nav.getBoundingClientRect();
-    const x = (cursorX - rect.left) / rect.width - .5;
-    const y = (cursorY - rect.top) / rect.height - .5;
     const boxes = dock.map(node => node.getBoundingClientRect());
     dock.forEach((node, i) => {
       const b = boxes[i];
       const weight = Math.exp(-Math.pow((cursorX - b.left - b.width / 2) / (b.width * .79), 2));
       node.firstChild.style.transform = 'translateY(' + (-9 * weight) + 'px) scale(' + (1 + .19 * weight) + ')';
     });
-    peek.style.setProperty('--drift-x', (x * 16) + 'px');
-    peek.style.setProperty('--drift-y', (y * 8) + 'px');
   }
   nav.addEventListener('pointermove', e => {
     if (motion.matches || e.pointerType === 'touch') return;
     cursorX = e.clientX;
-    cursorY = e.clientY;
     if (!frame) frame = requestAnimationFrame(followPointer);
   });
   nav.addEventListener('pointerleave', resetDock);
@@ -224,10 +195,8 @@
   motion.addEventListener('change', resetDock);
   document.addEventListener('keydown', e => {
     if (page !== 'home' || dialog.open || e.defaultPrevented) return;
-    const preview = hoverTarget;
     resetDock();
     if (e.key === 'Escape') {
-      if (preview) return;
       if (view !== 'Home') { open('Home'); $('homeNav').focus(); }
     }
     const i = dock.indexOf(document.activeElement);
@@ -236,33 +205,6 @@
       dock[(i + (e.key === 'ArrowLeft' ? -1 : 1) + dock.length) % dock.length].focus();
     }
   });
-
-  // A transient, noninteractive preview. Never change the active view or fire jobs on hover.
-  function renderPeek(name) {
-    peek.replaceChildren();
-    const inner = el('div', peek, null, 'peekInner');
-    const heading = el('div', inner, name, 'peekHeading');
-    icon(heading, ICONS[name]);
-    const rows = [];
-    if (name === 'All tasks') {
-      for (const task of lastQueue) rows.push([task.title, W.dueLabel(task.due, today) || 'No date']);
-    } else if (name === 'Projects') {
-      for (const p of projects()) rows.push([p, lastQueue.filter(t => t.project === p).length + ' open']);
-    } else if (name === 'Calendar') {
-      const start = W.localKey(new Date());
-      for (const day of agenda().filter(item => item.key >= start)) rows.push([day.title, W.dueLabel(day.key, start)]);
-    } else {
-      for (const s of upcomingServices(new Date())) rows.push([s.title, s.checks.filter(Boolean).length + ' of 5 ready']);
-    }
-    const empty = {'All tasks':'No open tasks', Projects:'No projects yet', Calendar:'Nothing coming up', Services:'No upcoming services'};
-    if (!rows.length) el('p', inner, empty[name], 'muted');
-    for (const [title, detail] of rows.slice(0, 3)) {
-      const row = el('div', inner, null, 'peekRow');
-      el('span', row, title);
-      el('small', row, detail);
-    }
-    el('small', inner, 'Click to open ' + name, 'peekHint');
-  }
 
   // ---- Rows ----
   function taskRow(parent, row, list) {
@@ -351,7 +293,6 @@
     const isHome = view === 'Home';
     $('hubDate').textContent = now.toLocaleDateString(undefined, {weekday: 'long', month: 'long', day: 'numeric'});
     $('hubTitle').textContent = isHome ? 'My work' : view === 'Projects' && selectedProject ? selectedProject : view;
-    clearPeek();
     profileButton.title = state?.displayName || 'Set your name';
     profileButton.setAttribute('aria-label', 'Profile: ' + profileButton.title);
     profileButton.disabled = !state || saving;
@@ -632,8 +573,8 @@
   window.addEventListener('focus', scheduleFit);
 
   window.vf.renderHome = render;
-  // Leaving Home (interface.js tab) clears the hover preview once. 1.26.0 watched Home's class instead, and the
-  // cleanup's own class write woke that watcher again, forever: the app froze on leaving Home for any page.
+  // Leaving Home (interface.js tab) settles the row once. Never watch Home's class for this: 1.26.0 did, and the
+  // cleanup's own class write woke that watcher again, forever, freezing the app on leaving Home.
   window.vf.leaveHome = resetDock;
   // A new day (after sleep or at midnight) redraws the labels and order, but never under an edit.
   setInterval(() => {

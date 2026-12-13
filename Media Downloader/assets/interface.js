@@ -121,8 +121,11 @@ new ResizeObserver(() => placeGlider(false)).observe(document.querySelector('.ta
 // right to left; going right, left to right. It cascades from the top down, each block a little behind
 // the one above and easing out on its own, so the page flows in rather than moving as one slab.
 // Only transform and opacity change (layout and scroll stay put) and everything stays clickable.
+const HOME_VIEW = ['#hubHead', '#hubGrid .hubGroup', '#hubGrid .hubRow', '#hubGrid .hubMore', '#hubGrid .hubSource',
+                   '#hubGrid .hubAside > *', '#hubGrid > :not(.hubWork)'];
 const ENTRANCE = {
-  home: () => ['#hubHead', '#hubGrid > *'],
+  // Home: the heading, then each task row, group label and side note in turn, then the row of destinations.
+  home: () => [...HOME_VIEW, '#hubNav'],
   download: () => $('mediaWorkspace').classList.contains('hidden')
     ? ['#emptyState h1', '#emptyState p', '#linkForm', '#clipOffer', '#batchPanel', '#downloadRecent .section-head',
        '#recentList > *', '#exportOptions', '#jobFooter']
@@ -135,19 +138,20 @@ const ENTRANCE = {
   updates: () => ['#updatesTab .page-head', '#updatesTab > :not(.page-head)'],
 };
 // The page's main heading also closes up its letter spacing as it arrives, like an After Effects
-// tracking animation, moving the same way as the page: the letters trail behind the direction of travel
-// and catch up. The leading letter (the first when the page moves left, the last when it moves right)
-// stays with the heading; the others start spread out behind it, the farthest most, and each slides into
-// its own place, so the words stay readable the whole time. It lasts as long as the page's own entrance.
+// tracking animation. The anchor is always the first letter, beside the page's icon: it rides with the
+// heading, and the others start spread out to its right, the farthest most, and each slides back into its
+// own place. Anchored there, no letter ever runs over the icon, and every page does it the same way.
+// It lasts as long as the page's own entrance.
 // Only during the animation are the letters separate (hidden from screen readers, which read the heading
 // as one name); afterwards the plain text is back, with its natural kerning.
-const HEADINGS = {download: 'downloadHeading', lyrics: 'lyricsHeading', history: 'historyHeading', updates: 'settingsHeading'};
+const HEADINGS = {home: 'hubTitle', download: 'downloadHeading', lyrics: 'lyricsHeading', history: 'historyHeading', updates: 'settingsHeading'};
 const TRACKING = {duration: 360, spread: .09, easing: 'cubic-bezier(.22, 1, .36, 1)'};   // spread: em per letter
 let tracking = null;
 function settleHeading() {
   if (!tracking) return;
   for (const animation of tracking.animations) animation.cancel();
-  tracking.heading.replaceChildren(...tracking.original);
+  // If the page rewrote its heading meanwhile (Home renaming a view), keep the new text.
+  if (tracking.visual.isConnected) tracking.heading.replaceChildren(...tracking.original);
   tracking = null;
 }
 function trackHeading(name, direction) {
@@ -157,8 +161,6 @@ function trackHeading(name, direction) {
   if (!text || !heading.getClientRects().length) return;
   const original = [...heading.childNodes];
   const letters = [...text.textContent];
-  // Moving left (direction 1): the first letter leads, the rest start to its right. Moving right: the last leads.
-  const anchor = direction === 1 ? 0 : letters.length - 1;
   const visual = document.createElement('span');
   visual.className = 'tracking-word';
   visual.setAttribute('aria-hidden', 'true');
@@ -174,10 +176,10 @@ function trackHeading(name, direction) {
   heading.replaceChildren(...original.filter(node => node !== text), visual, spoken);
   const far = Math.max(1, letters.length - 1);
   const animations = spans.map((span, index) => span.animate([
-    {transform: `translateX(${(index - anchor) * TRACKING.spread}em)`, opacity: 1 - .5 * Math.abs(index - anchor) / far},
+    {transform: `translateX(${index * TRACKING.spread}em)`, opacity: 1 - .5 * index / far},
     {transform: 'translateX(0)', opacity: 1},
   ], {duration: TRACKING.duration, easing: TRACKING.easing}));
-  tracking = {heading, original, animations};
+  tracking = {heading, original, animations, visual};
   Promise.all(animations.map(animation => animation.finished)).then(() => {
     if (tracking?.heading === heading) settleHeading();
   }, () => {});
@@ -187,14 +189,19 @@ const CASCADE_STEP = 30;   // ms between one block and the next one down
 const CASCADE_STEPS = 8;   // long pages: everything past this joins the last step, so they arrive as quickly
 let entrance = [];
 function enterPage(name, from) {
+  if (!from) return enter(name, [], 0);
+  enter(name, ENTRANCE[name](), TABS.indexOf(name) < TABS.indexOf(from) ? 1 : -1);  // 1: starts right, moves left
+}
+// Home's own views (All tasks, Projects…) arrive the same way, without the row of destinations moving.
+window.vf.enterView = direction => { if (page === 'home') enter('home', HOME_VIEW, direction); };
+function enter(name, selectors, direction) {
   for (const animation of entrance) animation.cancel();
   entrance = [];
   settleHeading();   // a quick switch: the last heading lands at once, the new one starts fresh
-  if (reduceMotion.matches || !from) return;
-  const direction = TABS.indexOf(name) < TABS.indexOf(from) ? 1 : -1;  // 1: starts right, moves left
+  if (reduceMotion.matches || !direction) return;
   trackHeading(name, direction);
   const view = $('workspace').getBoundingClientRect();
-  const blocks = ENTRANCE[name]().flatMap(selector => [...document.querySelectorAll(selector)])
+  const blocks = selectors.flatMap(selector => [...document.querySelectorAll(selector)])
     .map(element => ({element, box: element.getBoundingClientRect()}))
     .filter(({element, box}) => element.getClientRects().length && box.top < view.bottom && box.bottom > view.top)
     .sort((a, b) => Math.abs(a.box.top - b.box.top) < 16 ? a.box.left - b.box.left : a.box.top - b.box.top);  // rows top-down, each row left to right
@@ -265,6 +272,7 @@ function tab(name) {
     else button.removeAttribute('aria-current');
   }
   placeGlider();
+  if (name === 'home') window.vf.renderHome?.();
   if (changed) {
     $('workspace').scrollTop = 0;
     enterPage(name, from);
@@ -275,7 +283,6 @@ function tab(name) {
   if (name === 'updates') loadEngine();
   if (name === 'download' && changed) offerClipboard();
   window.vf.onTab?.(name);
-  if (name === 'home') window.vf.renderHome?.();
 }
 
 $('newDownload').onclick = () => {

@@ -23,8 +23,8 @@
   stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
 }
 #hubContent {
-  min-width: 0; min-height: 0; overflow: auto; padding: 4px 10px 0;
-  transform-origin: center 88%; transition: opacity .18s ease, transform .28s ease;
+  /* Sideways never scrolls: blocks sliding in from the right would otherwise show a scroll bar while they move. */
+  min-width: 0; min-height: 0; overflow: hidden auto; padding: 4px 10px 0;
 }
 #hubTools { display:flex; align-items:center; gap:2px; }
 #hubTools button { width:34px; padding:0; }
@@ -165,25 +165,6 @@ button.hubProjectRow:hover:not(:disabled) { background: var(--control); transfor
 .hubFace::after { content:''; height:4px; width:4px; border-radius:50%; background:transparent; }
 [aria-current=page] .hubFace::after { background:currentColor; }
 #hubNav .hubNavItem:focus-visible { outline:2px solid var(--accent); outline-offset:-4px; }
-#hubPeek {
-  position:absolute; inset: 12px 24px 100px; z-index:1; pointer-events:none; display:grid;
-  place-items:center; opacity:0; visibility:hidden; transform: translateY(20px) scale(.94);
-  transition:opacity .16s, transform .24s cubic-bezier(.2,.7,.2,1),visibility 0s .24s;
-}
-#homeTab.isPeeking #hubPeek { opacity:1; visibility:visible; transform:none; transition-delay:0s; }
-.isPeeking #hubContent { opacity:.045; transform:scale(.965); pointer-events:none; }
-.peekInner {
-  width:min(600px,92%); transform:translate(var(--drift-x,0),var(--drift-y,0));
-  transition:transform .17s ease-out;
-}
-.peekHeading { display:flex; align-items:center; gap:14px; font-weight:600;
-  font-size:clamp(26px, 3.5vw, 42px); letter-spacing:-.035em; margin-bottom:16px; }
-#hubPeek svg { color:var(--accent); width:1.05em; height:1.05em; stroke-width:1.45; }
-.peekRow { display:flex; justify-content:space-between; gap:24px; align-items:center;
-  padding:13px 0; border-bottom:1px solid var(--line); font-size:16px; }
-.peekRow span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.peekRow small { flex:none; }
-.peekHint { display:block; color:var(--accent); margin-top:22px; }
 #hubGrid.hub-calendar { display:grid; grid-template-columns:minmax(0,1.65fr) minmax(228px,1fr); gap:clamp(20px,4vw,60px); }
 .monthBox header { display:flex; align-items:center; gap:4px; margin-bottom:12px; }
 .monthBox header h2 { margin-right:auto; }
@@ -207,13 +188,11 @@ button.hubProjectRow:hover:not(:disabled) { background: var(--control); transfor
   #hubNav .hubFace svg { width:20px; height:20px; }
   .monthDays button { height:34px; }
   .monthBox header { margin-bottom:4px; }
-  .peekRow { padding-block:7px; }
 }
 @media(max-width:950px) {
   .hubWork.withAside { grid-template-columns:minmax(0,1fr); }
   .hubAside { display:none; }
 }
 @media(prefers-reduced-motion:reduce) {
-  #hubNav button,.hubFace,#hubContent,#hubPeek,.peekInner,.hubMore { transition:none; }
-  #homeTab.isPeeking #hubContent, #hubPeek, .peekInner { transform:none; }
+  #hubNav button,.hubFace,.hubMore { transition:none; }
 }
