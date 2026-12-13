@@ -1405,6 +1405,10 @@ def dashboard(change):
             return state
         if change.get('revision') != state['revision']:
             raise ValueError('The planner changed in another window. Reload before editing.')
+        name = change.get('displayName', '')
+        if not isinstance(name, str) or len(name) > 40:
+            raise ValueError('Enter a name up to 40 characters.')
+        state['displayName'] = name.strip()
         for key in ('tasks', 'services'):
             items = change[key]
             if not isinstance(items, list) or len(items) > 500:
