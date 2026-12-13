@@ -28,7 +28,7 @@ function fail(error) {
   show('jobFooter', true);
 }
 
-const TABS = ['home', 'download', 'lyrics', 'history', 'updates'];
+const TABS = ['download', 'home', 'lyrics', 'history', 'updates'];
 let page = 'download';
 let backgroundJob = null;
 const PAGE_LABELS = {download: 'Download', lyrics: 'Captions', updates: 'Update'};
@@ -82,8 +82,7 @@ const SQUISHED = {opacity: 0, transform: 'scale(.25, .55)'};
 const WHOLE = {opacity: 1, transform: 'none'};
 function placeGlider(animate = true) {
   const active = document.querySelector('.topbar [data-tab].active');
-  glider.hidden = active?.dataset.tab === 'home';
-  if (!active || glider.hidden) { gliderOn = null; return; }
+  if (!active) return;
   const settings = active.dataset.tab === 'updates';
   const moved = active !== gliderOn;
   const shouldAnimate = animate && moved && gliderOn && !reduceMotion.matches;
