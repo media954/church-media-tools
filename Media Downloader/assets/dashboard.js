@@ -104,7 +104,7 @@
     tab('home');
     $('workspace').scrollTop = 0;
   }
-  $('homeNav').onclick = () => open('Home');
+  $('brandHome').onclick = $('homeNav').onclick = () => open('Home');
   for (const [name, path] of Object.entries(sections)) {
     icon(button($('hubNav'), name, () => open(name)), path);
   }
