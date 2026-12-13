@@ -2,6 +2,11 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.24.1: Home in the middle of the top bar
+
+- Use Home between Download and Captions to return to the dashboard from any screen. The VF Media logo still works too.
+- History is now beside Settings.
+
 ## 1.24.0: VF Media home dashboard
 
 - Media Tools opens on Home. Click the VF Media logo to return from Download, Captions, History or Settings.
