@@ -13,8 +13,8 @@
   const GROUPS = {overdue: 'Overdue', today: 'Today', upcoming: 'Upcoming', none: 'No date'};
   const steps = ['Confirm the service order', 'Check slides and lyrics', 'Test audio', 'Check cameras and stream', 'Confirm recording is ready'];
   let selectedProject = '', view = 'Home', state = null, loadError = '', saving = false;
-  let today = W.localKey(new Date()), focusAfter = null, menuOpen = false;
-  const home = $('homeTab'), grid = $('hubGrid'), dialog = $('hubDialog'), nav = $('hubNav'), menuButton = $('hubMenuButton');
+  let today = W.localKey(new Date()), focusAfter = null;
+  const home = $('homeTab'), grid = $('hubGrid'), dialog = $('hubDialog'), nav = $('hubNav');
 
   const el = (tag, parent, text, cls) => {
     const node = document.createElement(tag);
@@ -130,54 +130,138 @@
   }
   $('hubDueClear').onclick = () => { $('hubDue').value = ''; $('hubDue').focus(); };
 
-  // ---- Navigation: a slim column on wide windows, a Workspace menu on small ones ----
+  // Keep button hit areas stationary. Only the inner artwork responds to proximity.
+  const canvas = $('hubContent'), peek = $('hubPeek');
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const destinations = ['All tasks', 'Projects', 'Services', 'Calendar'];
+  const dock = destinations.map(name => {
+    const control = button(nav, '', () => open(name), 'hubNavItem');
+    control.dataset.view = name;
+    const face = el('span', control, name, 'hubFace');
+    icon(face, ICONS[name]);
+    control.addEventListener('pointerenter', event => {
+      if (event.pointerType !== 'touch') requestPeek(control);
+    });
+    control.addEventListener('pointerleave', () => clearPeek());
+    return control;
+  });
+  const tools = $('hubTools');
+  const folderButton = button(tools, '', () => api('/dashboard/destination', {}).catch(error), 'ghost');
+  folderButton.title = 'Open download folder';
+  folderButton.setAttribute('aria-label', folderButton.title);
+  icon(folderButton, ICONS.folder);
+  const profileButton = button(tools, '', () => { if (state) edit('displayName'); }, 'ghost hubProfile');
+  icon(profileButton, ICONS.profile);
+
+  let timer = 0, hoverTarget = null, frame = 0, cursorX = 0, cursorY = 0;
+  let month = new Date(), selectedDay = '';
   function open(name) {
+    const origin = hoverTarget || dock.find(b => b.dataset.view === name);
+    clearPeek();
     selectedProject = '';
+    if (name === 'Calendar' && (view !== name || !selectedDay)) {
+      month = new Date();
+      selectedDay = W.localKey(month);
+    }
     view = name;
-    closeMenu(false);
+    canvas.scrollTop = 0;
+    // tab calls renderHome even when already inside the planner.
     tab('home');
-    $('workspace').scrollTop = 0;
-    render();
+    if (!motion.matches) {
+      const offset = origin ? (dock.indexOf(origin) - 1.5) * 9 : 0;
+      canvas.getAnimations().forEach(a => a.cancel());
+      canvas.animate([{opacity: .52, transform: 'translate(' + offset + 'px, 15px) scale(.98)'},
+                      {opacity: 1, transform: 'none'}], {duration: 260, easing: 'cubic-bezier(.2,.75,.2,1)'});
+    }
   }
   $('brandHome').onclick = $('homeNav').onclick = () => open('Home');
-  for (const name of ['All tasks', 'Projects', 'Services', 'Calendar']) {
-    icon(button(nav, name, () => open(name), 'hubNavItem'), ICONS[name]);
-  }
-  el('hr', nav);
-  const folderButton = button(nav, 'Open download folder', () => { closeMenu(false); api('/dashboard/destination', {}).catch(error); }, 'hubNavItem');
-  icon(folderButton, ICONS.folder);
-  const profileButton = button(nav, '', () => { closeMenu(false); if (state) edit('displayName'); }, 'hubNavItem hubProfile');
-  icon(profileButton, ICONS.profile);
-  const profileName = el('span', profileButton, '');
 
-  function closeMenu(focus) {
-    if (!menuOpen) return;
-    menuOpen = false;
-    nav.classList.remove('open');
-    menuButton.setAttribute('aria-expanded', 'false');
-    if (focus) menuButton.focus();
+  function clearPeek() {
+    clearTimeout(timer);
+    hoverTarget = null;
+    home.classList.remove('isPeeking');
   }
-  menuButton.onclick = () => {
-    if (menuOpen) return closeMenu(true);
-    menuOpen = true;
-    nav.classList.add('open');
-    menuButton.setAttribute('aria-expanded', 'true');
-    (nav.querySelector('[aria-current=page]') || nav.querySelector('button')).focus();
-  };
-  nav.addEventListener('keydown', event => {
-    if (!menuOpen) return;
-    const items = [...nav.querySelectorAll('button:not(:disabled)')];
-    const at = items.indexOf(document.activeElement);
-    if (event.key === 'Escape') { event.preventDefault(); closeMenu(true); }
-    else if (event.key === 'ArrowDown') { event.preventDefault(); items[(at + 1) % items.length].focus(); }
-    else if (event.key === 'ArrowUp') { event.preventDefault(); items[(at - 1 + items.length) % items.length].focus(); }
+  function resetDock() {
+    clearPeek();
+    cancelAnimationFrame(frame);
+    frame = 0;
+    for (const node of dock) node.firstChild.style.removeProperty('transform');
+  }
+  function requestPeek(control) {
+    clearPeek();
+    if (!state || saving || dialog.open || control.dataset.view === view) return;
+    hoverTarget = control;
+    timer = setTimeout(() => {
+      if (page !== 'home' || dialog.open || !state || saving || hoverTarget !== control) return;
+      renderPeek(control.dataset.view);
+      home.classList.add('isPeeking');
+    }, 240);
+  }
+  function followPointer() {
+    frame = 0;
+    const rect = nav.getBoundingClientRect();
+    const x = (cursorX - rect.left) / rect.width - .5;
+    const y = (cursorY - rect.top) / rect.height - .5;
+    const boxes = dock.map(node => node.getBoundingClientRect());
+    dock.forEach((node, i) => {
+      const b = boxes[i];
+      const weight = Math.exp(-Math.pow((cursorX - b.left - b.width / 2) / (b.width * .79), 2));
+      node.firstChild.style.transform = 'translateY(' + (-9 * weight) + 'px) scale(' + (1 + .19 * weight) + ')';
+    });
+    peek.style.setProperty('--drift-x', (x * 16) + 'px');
+    peek.style.setProperty('--drift-y', (y * 8) + 'px');
+  }
+  nav.addEventListener('pointermove', e => {
+    if (motion.matches || e.pointerType === 'touch') return;
+    cursorX = e.clientX;
+    cursorY = e.clientY;
+    if (!frame) frame = requestAnimationFrame(followPointer);
   });
-  document.addEventListener('pointerdown', event => {
-    if (menuOpen && !nav.contains(event.target) && !menuButton.contains(event.target)) closeMenu(false);
+  nav.addEventListener('pointerleave', resetDock);
+  nav.addEventListener('pointercancel', resetDock);
+  window.addEventListener('blur', resetDock);
+  motion.addEventListener('change', resetDock);
+  document.addEventListener('keydown', e => {
+    if (page !== 'home' || dialog.open || e.defaultPrevented) return;
+    const preview = hoverTarget;
+    resetDock();
+    if (e.key === 'Escape') {
+      if (preview) return;
+      if (view !== 'Home') { open('Home'); $('homeNav').focus(); }
+    }
+    const i = dock.indexOf(document.activeElement);
+    if (i >= 0 && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+      e.preventDefault();
+      dock[(i + (e.key === 'ArrowLeft' ? -1 : 1) + dock.length) % dock.length].focus();
+    }
   });
-  nav.addEventListener('focusout', event => {
-    if (menuOpen && !nav.contains(event.relatedTarget) && event.relatedTarget !== menuButton && event.relatedTarget) closeMenu(false);
-  });
+
+  // A transient, noninteractive preview. Never change the active view or fire jobs on hover.
+  function renderPeek(name) {
+    peek.replaceChildren();
+    const inner = el('div', peek, null, 'peekInner');
+    const heading = el('div', inner, name, 'peekHeading');
+    icon(heading, ICONS[name]);
+    const rows = [];
+    if (name === 'All tasks') {
+      for (const task of lastQueue) rows.push([task.title, W.dueLabel(task.due, today) || 'No date']);
+    } else if (name === 'Projects') {
+      for (const p of projects()) rows.push([p, lastQueue.filter(t => t.project === p).length + ' open']);
+    } else if (name === 'Calendar') {
+      const start = W.localKey(new Date());
+      for (const day of agenda().filter(item => item.key >= start)) rows.push([day.title, W.dueLabel(day.key, start)]);
+    } else {
+      for (const s of upcomingServices(new Date())) rows.push([s.title, s.checks.filter(Boolean).length + ' of 5 ready']);
+    }
+    const empty = {'All tasks':'No open tasks', Projects:'No projects yet', Calendar:'Nothing coming up', Services:'No upcoming services'};
+    if (!rows.length) el('p', inner, empty[name], 'muted');
+    for (const [title, detail] of rows.slice(0, 3)) {
+      const row = el('div', inner, null, 'peekRow');
+      el('span', row, title);
+      el('small', row, detail);
+    }
+    el('small', inner, 'Click to open ' + name, 'peekHint');
+  }
 
   // ---- Rows ----
   function taskRow(parent, row, list) {
@@ -266,17 +350,22 @@
     const isHome = view === 'Home';
     $('hubDate').textContent = now.toLocaleDateString(undefined, {weekday: 'long', month: 'long', day: 'numeric'});
     $('hubTitle').textContent = isHome ? 'My work' : view === 'Projects' && selectedProject ? selectedProject : view;
-    profileName.textContent = state?.displayName || 'Set your name';
+    clearPeek();
+    profileButton.title = state?.displayName || 'Set your name';
+    profileButton.setAttribute('aria-label', 'Profile: ' + profileButton.title);
     profileButton.disabled = !state || saving;
     for (const node of nav.querySelectorAll('.hubNavItem')) {
       const current = !isHome && node.textContent === view;
       if (current) node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
     }
-    menuButton.textContent = isHome ? 'Workspace' : 'Workspace: ' + view;
     const service = view === 'Services' || view === 'Calendar';
     const create = $('hubNew');
     create.textContent = service ? '+ Add service' : '+ New task';
-    create.onclick = () => service ? edit('services') : edit('tasks', null, view === 'Projects' ? selectedProject : '');
+    create.onclick = () => {
+      if (!service) return edit('tasks', null, view === 'Projects' ? selectedProject : '');
+      edit('services');
+      if (view === 'Calendar' && selectedDay) $('hubTime').value = selectedDay + 'T09:00';
+    };
     create.disabled = !state || saving;
     grid.replaceChildren();
     listNode = moreButton = asideNode = null;
@@ -294,9 +383,12 @@
     if (isHome) renderHome(all, queue, now);
     else if (view === 'All tasks') renderAll(all, queue);
     else if (view === 'Projects') renderProjects(all);
+    else if (view === 'Calendar') renderCalendar();
     else renderServices(now);
     restoreFocus();
-    scheduleFit();
+    // WebKit can suspend animation frames for an inactive window. Fit the new
+    // content on first layout too, so it is already usable when the window appears.
+    if (isHome) fitNow();
   }
 
   function sourceLine(parent) {
@@ -335,6 +427,7 @@
     asideNode.setAttribute('aria-label', 'Coming up');
     const next = upcomingServices(now)[0];
     if (next) {
+      work.classList.add('withAside');
       const line = button(asideNode, '', () => open('Services'), 'hubService');
       el('span', line, 'Next service', 'hubLabel');
       el('strong', line, next.title);
@@ -380,14 +473,70 @@
       return;
     }
     const holder = el('div', main, null, 'hubList');
-    holder.setAttribute('role', 'list');
     for (const name of names) {
       const list = all.filter(r => r.project === name);
       const row = button(holder, '', () => { selectedProject = name; render(); }, 'hubRow hubProjectRow');
-      row.setAttribute('role', 'listitem');
       el('strong', row, name);
       el('span', row, `${list.filter(t => t.done).length} of ${list.length} done`, 'hubDue');
     }
+  }
+
+  // A single calendar drawing from dated work and the existing local schedule.
+  function agenda() {
+    const items = lastQueue.filter(t => t.due).map(t => ({key: t.due, title: t.title, task: t}));
+    for (const s of state.services) items.push({key: s.when.slice(0, 10), title: s.title, service: s});
+    return items.sort((a, b) => (a.service?.when || a.key).localeCompare(b.service?.when || b.key));
+  }
+  function renderCalendar() {
+    const events = agenda();
+    const monthBox = el('section', grid, null, 'monthBox');
+    const head = el('header', monthBox);
+    el('h2', head, month.toLocaleDateString(undefined, {month:'long', year:'numeric'}));
+    function move(delta) {
+      month = delta ? new Date(month.getFullYear(), month.getMonth() + delta, 1, 12) : new Date();
+      selectedDay = W.localKey(month);
+      render();
+      document.getElementById('monthStep' + delta)?.focus({preventScroll:true});
+    }
+    for (const [step, label, title] of [[-1,'‹','Previous month'], [0,'Today','Today'], [1,'›','Next month']]) {
+      const b = button(head, label, () => move(step), 'ghost');
+      b.id = 'monthStep' + step;
+      b.setAttribute('aria-label', title);
+    }
+    const days = el('div', monthBox, null, 'monthDays');
+    const first = new Date(month.getFullYear(), month.getMonth(), 1, 12);
+    for (let d = 0; d < 7; d++) el('small', days, new Date(2023,0,1+d).toLocaleDateString(undefined,{weekday:'short'}));
+    const agendaBox = el('section', grid, null, 'dayAgenda');
+    function select(key) {
+      selectedDay = key;
+      for (const b of days.querySelectorAll('button')) b.setAttribute('aria-pressed', b.dataset.key === key);
+      agendaBox.replaceChildren();
+      el('h2', agendaBox, W.fullDate(key));
+      const matches = events.filter(e => e.key === key);
+      if (!matches.length) el('p', agendaBox, 'Nothing scheduled', 'muted');
+      for (const e of matches) {
+        const row = button(agendaBox, '', () => {
+          if (e.service) edit('services', e.service);
+          else if (!e.task.readOnly) edit('tasks', e.task.task);
+          else if (e.task.link) window.open(e.task.link, '_blank', 'noopener');
+        }, 'agendaItem');
+        row.disabled = !!e.task?.readOnly && !e.task.link;
+        el('strong', row, e.title);
+        el('small', row, e.service ? hour(e.service) + ' · Service' : e.task.project || 'Task');
+      }
+      button(agendaBox, '+ New task', () => { edit('tasks'); $('hubDue').value = key; }, 'ghost');
+    }
+    for (let d = new Date(first); d.getMonth() === month.getMonth(); d.setDate(d.getDate()+1)) {
+      const key = W.localKey(d);
+      const count = events.filter(e => e.key === key).length;
+      const cell = button(days, String(d.getDate()), () => select(key), 'dayButton');
+      cell.dataset.key = key;
+      if (d.getDate() === 1) cell.style.gridColumnStart = String(d.getDay()+1);
+      if (key === today) cell.setAttribute('aria-current', 'date');
+      if (count) cell.classList.add('hasEvents');
+      cell.setAttribute('aria-label', W.fullDate(key) + (count ? ', ' + count + ' scheduled' : ''));
+    }
+    select(selectedDay || today);
   }
 
   function renderServices(now) {
@@ -397,11 +546,7 @@
       emptyNote(grid, 'No services scheduled', 'Add a service to plan its checklist.');
       return;
     }
-    if (view === 'Services') for (const s of [...upcoming, ...services.filter(s => date(s) < now).reverse()]) serviceCard(s);
-    else {
-      const card = panel('Service schedule');
-      for (const s of services) button(card, day(date(s)) + ' · ' + hour(s) + ' · ' + s.title, () => edit('services', s), 'hubRow hubProjectRow');
-    }
+    for (const s of [...upcoming, ...services.filter(s => date(s) < now).reverse()]) serviceCard(s);
   }
 
   // After completing a task, focus goes to the task that took its place (or New task when none is left).
@@ -423,44 +568,48 @@
   }
   function fit() {
     fitFrame = 0;
-    const width = home.clientWidth;
-    home.classList.toggle('hubCompact', width > 0 && width < 940);
-    if (!home.classList.contains('hubCompact')) closeMenu(false);
-    // The heading and New task line up with the list, not the whole width.
-    const main = grid.querySelector('.hubMain');
-    $('hubHead').style.maxWidth = main && !home.classList.contains('hubCompact') ? main.offsetWidth + 'px' : '';
-    if (view !== 'Home' || page !== 'home' || !listNode || !moreButton) return;
-    const workspace = $('workspace');
-    if (!workspace.clientHeight) return;   // hidden: laid out again when shown
+    fitNow();
+  }
+  function fitNow() {
+    if (view !== 'Home' || page !== 'home' || !listNode || !moreButton || !canvas.clientHeight) return;
     const rows = [...listNode.querySelectorAll('.hubRow')];
+    const work = listNode.closest('.hubWork');
+    asideNode.querySelector('.hubComing')?.remove();
+    const service = !!asideNode.querySelector('.hubService');
     for (const node of listNode.children) node.hidden = false;
     moreButton.hidden = false;
-    moreButton.textContent = `View all ${lastQueue.length} open tasks`;
-    const pad = parseFloat(getComputedStyle(home).paddingBottom) || 0;
-    const bottom = workspace.getBoundingClientRect().bottom - pad;
-    const top = listNode.getBoundingClientRect().top;
-    let prev = top;
-    const entries = rows.map(r => {
-      const b = r.getBoundingClientRect().bottom;
-      const e = {head: 0, row: b - prev};
-      prev = b;
-      return e;
-    });
-    const footer = moreButton.getBoundingClientRect().bottom - prev;
-    let count = W.fitCount(entries, bottom - top, footer);
+    moreButton.textContent = 'View all ' + lastQueue.length + ' open tasks';
+    // Measure once without optional context, and again at the actual final width when
+    // a day summary appears. Reflowed titles must never push the footer under the dock.
+    function measure(hasAside) {
+      work.classList.toggle('withAside', hasAside);
+      asideNode.hidden = !hasAside;
+      const top = listNode.getBoundingClientRect().top;
+      let prev = top;
+      const entries = rows.map(r => {
+        const b = r.getBoundingClientRect().bottom;
+        const entry = {head: 0, row: b - prev};
+        prev = b;
+        return entry;
+      });
+      const footer = moreButton.getBoundingClientRect().bottom - prev;
+      const reserve = [...work.querySelectorAll('.hubSource')].reduce((s, n) => s + n.offsetHeight + 10, 0);
+      return W.fitCount(entries, canvas.clientHeight - (top - canvas.getBoundingClientRect().top + canvas.scrollTop) - reserve - 3, footer);
+    }
+    const wide = canvas.clientWidth >= 880 && canvas.clientHeight >= 385;
+    let count = measure(wide && service);
+    if (wide && !service && lastQueue[count]?.due) count = measure(true);
     const focused = rows.findIndex(r => r.contains(document.activeElement));
-    if (focused >= count) count = focused + 1;   // never hide what has keyboard focus
+    if (focused >= count) rows[count - 1]?.querySelector('button')?.focus({preventScroll:true});
     rows.forEach((r, i) => {
       r.hidden = i >= count;
       if (r.hubHead) r.hubHead.hidden = i >= count;
     });
     const rest = lastQueue.length - count;
     moreButton.hidden = rest <= 0;
-    moreButton.setAttribute('aria-label', `View all ${lastQueue.length} open tasks, ${rest} not shown here`);
-    // Coming up: the dated work beyond what's shown, by day, linking to All tasks. Gone when there's none.
-    if (asideNode) {
-      asideNode.querySelector('.hubComing')?.remove();
-      const days = W.comingUp(lastQueue.slice(count), today, 5);
+    moreButton.setAttribute('aria-label', 'View all ' + lastQueue.length + ' open tasks, ' + rest + ' not shown here');
+    if (wide) {
+      const days = W.comingUp(lastQueue.slice(count), today, 4);
       if (days.length) {
         const box = el('div', asideNode, null, 'hubComing');
         el('span', box, 'Coming up', 'hubLabel');
@@ -471,25 +620,22 @@
           link.title = W.fullDate(d.due);
         }
       }
-      asideNode.hidden = !asideNode.children.length;
-      grid.querySelector('.hubWork')?.classList.toggle('withAside', !asideNode.hidden);
     }
   }
-  let size = '';
-  const watch = new ResizeObserver(() => {
-    const key = [$('workspace').clientWidth, $('workspace').clientHeight, home.clientWidth].join('x');
-    if (key === size) return;
-    size = key;
-    scheduleFit();
-  });
-  watch.observe($('workspace'));
-  watch.observe(home);
-  document.fonts?.ready.then(scheduleFit);
+  // Only geometry outside the rows is observed, never the list being resized.
+  const watch = new ResizeObserver(scheduleFit);
+  watch.observe(canvas);
+  watch.observe($('hubHead'));
+  watch.observe($('hubError'));
+  document.fonts?.ready.then(fitNow);
+  window.addEventListener('focus', scheduleFit);
 
   window.vf.renderHome = render;
+  new MutationObserver(() => { if (home.classList.contains('hidden')) resetDock(); })
+    .observe(home, {attributes: true, attributeFilter: ['class']});
   // A new day (after sleep or at midnight) redraws the labels and order, but never under an edit.
   setInterval(() => {
-    if (W.localKey(new Date()) === today || page !== 'home' || dialog.open || saving || menuOpen) return;
+    if (W.localKey(new Date()) === today || page !== 'home' || dialog.open || saving) return;
     if (grid.contains(document.activeElement)) return;
     render();
   }, 30000);
