@@ -13,6 +13,7 @@
     // App.swift asks before quitting while this is true.
     vf.toolsActive = activeJobs > 0;
     window.downloadActive = vf.toolsActive || vf.downloadLocked === true;
+    document.body.classList.toggle('tools-running', vf.toolsActive);   // the Captions tab's icon pulses
   }
 
   // ui = {message, metrics, meter, details, log}

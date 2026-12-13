@@ -646,6 +646,7 @@ function lock(on) {
   isLocked = on;
   window.vf.downloadLocked = on;
   window.downloadActive = on || window.vf.toolsActive === true;
+  document.body.classList.toggle('download-running', on);   // the Download tab's icon pulses (highlight plan)
   for (const element of document.querySelectorAll('#mediaWorkspace button,#mediaWorkspace input,#mediaWorkspace select,#exportPane button,#exportPane select,#exportPane input,#recentList button,#url,#load,#newDownload,#clipUse')) element.disabled = on;
   $('download').disabled = on || !info;
   show('cancel',on && !!job);
@@ -722,6 +723,7 @@ async function watch(id, operation) {
   if (state.file) {
     lastFile = state.file;
     show('finder',true);
+    spotlightFinder();
     refreshHistory();
   }
   if (state.state === 'error') throw new Error(state.message);
@@ -958,6 +960,7 @@ $('download').onclick = async () => {
   const pressed = performance.now();
   delete metrics.transferMs;
   lastFile = null;
+  spotlightFinder(false);
   show('finder',false);
   show('toLyrics',false);
   show('jobMetrics',true);
@@ -1004,6 +1007,23 @@ function historyLabel(record, recent = false) {
   if ((!recent || !context.length) && record.date) context.push(record.date);
   return context.join(' · ');
 }
+// When a download finishes, Show in Finder is the next thing to do: it's the one solid button for 10 seconds
+// while Download steps back, then both return to normal.
+let finderTimer = 0;
+function spotlightFinder(on = true) {
+  clearTimeout(finderTimer);
+  $('finder').classList.toggle('primary', on);
+  $('download').classList.toggle('primary', !on);
+  if (on) finderTimer = setTimeout(() => spotlightFinder(false), 10000);
+}
+// History search: the matching words get an accent underline.
+function marked(node, text, query) {
+  const at = query ? text.toLowerCase().indexOf(query) : -1;
+  if (at < 0) { node.textContent = text; return; }
+  const hit = document.createElement('mark');
+  hit.textContent = text.slice(at, at + query.length);
+  node.replaceChildren(text.slice(0, at), hit, text.slice(at + query.length));
+}
 function renderHistory() {
   $('recentList').replaceChildren();
   $('historyList').replaceChildren();
@@ -1020,7 +1040,7 @@ function renderHistory() {
     const label = document.createElement('span');
     const title = document.createElement('strong');
     const detail = document.createElement('small');
-    title.textContent = record.title || 'Download';
+    marked(title, record.title || 'Download', query);
     detail.textContent = historyLabel(record);
     label.append(title,detail);
     if (index < 20) {

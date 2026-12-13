@@ -69,7 +69,7 @@ button.hubTitle:hover:not(:disabled) { background: transparent; color: var(--acc
 .hubTitle.hubDone { color: var(--muted); text-decoration: line-through; }
 .hubMeta { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hubDue { color: var(--muted); font-size: 12.5px; white-space: nowrap; text-align: right; }
-.hubDue.today { color: var(--ink); font-weight: 600; }
+.hubDue.today { color: var(--accent); font-weight: 600; }
 .hubDue.overdue { color: var(--danger); font-weight: 600; }
 .hubRow.lead { min-height: 54px; }
 .hubRow.lead button.hubTitle { font-size: 16px; font-weight: 600; }

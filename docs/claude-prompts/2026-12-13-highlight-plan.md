@@ -1,4 +1,4 @@
-# What gets highlighted, tab by tab (a plan to approve, not built yet)
+# What gets highlighted, tab by tab (built in 1.27.1)
 
 The aim is that each screen has **one thing that draws the eye: the next thing to do**. Everything else stays
 quiet until you point at it. Today the accent colour is spread around: selected tabs, links, chips and some

@@ -945,3 +945,24 @@ button.primary:hover:not(:disabled) { box-shadow: 0 8px 20px -10px #ffffff80; }
   .history-item { padding-block: 18px; }
   .job-controls, .setting-row { gap: 16px; }
 }
+
+/* ---------- Highlight plan (1.27.1) ----------
+   One solid button per screen (the next thing to do). The accent marks where you are and what's live or chosen;
+   coral marks late or failing; everything else is quiet. Hover lifts or tints, never brings a new colour. */
+@keyframes jobPulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+body.download-running #downloadNav .tab-icon,
+body.tools-running #lyricsNav .tab-icon { color: var(--accent); animation: jobPulse 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  body.download-running #downloadNav .tab-icon, body.tools-running #lyricsNav .tab-icon { animation: none; }
+}
+/* Captions: once a recording is chosen, its name is bold and the drop area's edge is the accent. */
+#lyricsTab .drop-zone .destination:has(#lyricSource:not(:placeholder-shown)) { border-style: solid; border-color: var(--accent); }
+#lyricsTab #lyricSource:not(:placeholder-shown) { color: var(--ink); font-weight: 600; }
+/* History search: matches are underlined in the accent, not filled. */
+#historyList mark, #recentList mark {
+  background: transparent; color: inherit; text-decoration: underline 2px var(--accent); text-underline-offset: 3px;
+}
+/* Settings: a Reset only shows when there is something to reset. */
+.hue-control button:disabled, #lightnessReset:disabled { visibility: hidden; }
+/* Quiet buttons: hover tints the border, no new colour. */
+#historyList .history-item button:hover:not(:disabled) { border-color: var(--line-strong); background: var(--control-hover); }

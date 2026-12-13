@@ -2,6 +2,15 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.27.1: Clearer highlights
+
+- While a download or caption job runs, its tab icon in the top bar pulses in the accent colour.
+- When a download finishes, Show in Finder is the solid button for 10 seconds.
+- Once a recording is chosen in Captions, its name is bold and the drop area gets an accent edge.
+- History search underlines the matching words.
+- On Home, tasks due today show in the accent colour (overdue stays coral).
+- In Settings, Reset only shows when a slider isn't at its default.
+
 ## 1.27.0: Colour sliders, update dot, scrolling History, full-screen Home
 
 - Accent colour and grey tone are now hue sliders. "Grey lightness" is now "Lightness".
