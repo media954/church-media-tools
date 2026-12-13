@@ -5,9 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Media Tools</title>
   <link rel="stylesheet" href="/assets/interface.css">
+  <link rel="stylesheet" href="/assets/dashboard.css">
   <script id="initialState" type="application/json">__BOOTSTRAP__</script>
   <script src="/assets/interface.js" defer></script>
   <script src="/assets/tools.js" defer></script>
+  <script src="/assets/dashboard.js" defer></script>
 </head>
 <body>
 <!-- One pictogram per destination, drawn on a 24 × 24 grid; shown in the tab and again on its page. -->
@@ -22,7 +24,7 @@
 <div id="appShell">
   <header class="topbar">
     <span class="tab-glider" aria-hidden="true"></span>
-    <div class="brand"><img src="/assets/victory-faith-white.png" alt=""><strong>Media Tools</strong></div>
+    <button class="brand" id="homeNav" data-tab="home" aria-controls="homeTab" title="Home"><img src="/assets/victory-faith-white.png" alt=""><strong>VF Media</strong></button>
     <nav class="tabs" aria-label="Media Tools">
       <button id="downloadNav" data-tab="download" class="active" aria-current="page" aria-controls="downloadTab"><span class="tab-label"><svg class="tab-icon" aria-hidden="true" focusable="false"><use href="#icon-download"/></svg>Download</span></button>
       <button id="lyricsNav" data-tab="lyrics" aria-controls="lyricsTab"><span class="tab-label"><svg class="tab-icon" aria-hidden="true" focusable="false"><use href="#icon-captions"/></svg>Captions</span></button>
@@ -37,6 +39,24 @@
   </header>
 
   <main id="workspace">
+    <section class="page hidden" id="homeTab" aria-label="VF Media">
+      <nav id="hubNav" aria-label="Workspace"></nav>
+      <div id="hubContent">
+        <header><div id="hubDate"></div><h1 id="hubTitle"></h1></header>
+        <p id="hubError" role="alert"></p>
+        <div id="hubGrid"></div>
+      </div>
+      <dialog id="hubDialog">
+        <form id="hubForm">
+          <h2 id="hubPrompt"></h2>
+          <label>Title<input id="hubName" required maxlength="100" pattern=".*\S.*"></label>
+          <label id="hubWhen">Local date and time<input id="hubTime" type="datetime-local"></label>
+          <label id="hubGroup">Project<input id="hubProject" maxlength="60" list="hubSuggestions"></label>
+          <datalist id="hubSuggestions"></datalist>
+          <footer><button type="button" id="hubDelete">Delete</button><button type="button" id="hubCancel">Cancel</button><button class="hubPrimary">Save</button></footer>
+        </form>
+      </dialog>
+    </section>
     <section id="downloadTab" class="page" aria-label="Download">
       <div id="emptyState" class="empty-state">
         <h1 id="downloadHeading"><svg class="page-icon" aria-hidden="true" focusable="false"><use href="#icon-download"/></svg>Download a video</h1>
