@@ -44,18 +44,19 @@
 
   <main id="workspace">
     <section class="page hidden" id="homeTab" aria-label="VF Media">
-      <nav id="hubNav" aria-label="Workspace"></nav>
       <div id="hubContent">
         <header id="hubHead">
           <div class="hubHeading"><h1 id="hubTitle"></h1><span id="hubDate"></span></div>
           <div class="hubActions">
-            <button type="button" id="hubMenuButton" class="ghost" aria-controls="hubNav" aria-expanded="false" aria-haspopup="true">Workspace</button>
+            <div id="hubTools"></div>
             <button type="button" id="hubNew" class="primary">+ New task</button>
           </div>
         </header>
         <p id="hubError" role="alert"></p>
         <div id="hubGrid"></div>
       </div>
+      <div id="hubPeek" aria-hidden="true"></div>
+      <nav id="hubNav" aria-label="Workspace"></nav>
       <dialog id="hubDialog">
         <form id="hubForm">
           <h2 id="hubPrompt"></h2>
