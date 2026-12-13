@@ -179,7 +179,8 @@
   function clearPeek() {
     clearTimeout(timer);
     hoverTarget = null;
-    home.classList.remove('isPeeking');
+    // Only write the class when it's there: a write, even of the same value, is a change to the element.
+    if (home.classList.contains('isPeeking')) home.classList.remove('isPeeking');
   }
   function resetDock() {
     clearPeek();
@@ -631,8 +632,9 @@
   window.addEventListener('focus', scheduleFit);
 
   window.vf.renderHome = render;
-  new MutationObserver(() => { if (home.classList.contains('hidden')) resetDock(); })
-    .observe(home, {attributes: true, attributeFilter: ['class']});
+  // Leaving Home (interface.js tab) clears the hover preview once. 1.26.0 watched Home's class instead, and the
+  // cleanup's own class write woke that watcher again, forever: the app froze on leaving Home for any page.
+  window.vf.leaveHome = resetDock;
   // A new day (after sleep or at midnight) redraws the labels and order, but never under an edit.
   setInterval(() => {
     if (W.localKey(new Date()) === today || page !== 'home' || dialog.open || saving) return;

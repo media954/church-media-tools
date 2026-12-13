@@ -813,6 +813,14 @@ dialog .row { display: flex; align-items: center; justify-content: space-between
   filter: drop-shadow(0 0 3px color-mix(in srgb, currentColor 10%, transparent));
 }
 button.primary:not(:disabled) { box-shadow: var(--glow-own); }
+/* History and Settings are utilities, not centre tabs: the open one gets plain, stronger text and an accent icon,
+   with no glow and no pill. Hover makes either one brighter, never accent-coloured, so it can't look selected. */
+.topbar-end .tabs button.active, .topbar-end .tabs button.active:hover,
+.topbar-end button.icon-button.active, .topbar-end button.icon-button.active:hover:not(:disabled) {
+  color: var(--ink); text-shadow: none;
+}
+.topbar-end .tabs button.active .tab-icon, .topbar-end button.icon-button.active svg { color: var(--accent); filter: none; }
+.topbar-end button.icon-button:hover:not(:disabled) { color: var(--ink); }
 button.primary:hover:not(:disabled) { box-shadow: 0 8px 20px -10px #ffffff80; }
 .swatch[aria-checked=true] .swatch-dot { box-shadow: 0 0 4px 0 color-mix(in srgb, var(--dot) 14%, transparent); }
 #warmth::-webkit-slider-thumb, #lightness::-webkit-slider-thumb { box-shadow: 0 2px 6px #0009, var(--glow); }

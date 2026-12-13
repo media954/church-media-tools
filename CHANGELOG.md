@@ -2,6 +2,16 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.26.1: No more freezing when you leave Home
+
+- **Fixed: Media Tools froze (and needed Force Quit) when you left Home for History or any other page.** In 1.26.0,
+  Home cleared its hover preview whenever it was hidden, and that clearing counted as a new change, so it ran again,
+  forever, and the window stopped drawing. Home now clears its preview once, as you leave.
+- **One highlight at a time in the top bar.** The moving pill belongs to Download, Home and Captions only. History
+  and Settings no longer pull it across the bar; the open one just shows brighter text and a coloured icon, with no
+  glow. Going between History and Settings doesn't flash the pill. Hovering either no longer turns it the accent
+  colour, so it can't look selected.
+
 ## 1.26.0: Floating workspace navigation and monthly calendar
 
 - Home keeps My work in due-date order. All tasks, Projects, Services and Calendar sit in a floating row below the work. The profile and download folder are beside the create action.

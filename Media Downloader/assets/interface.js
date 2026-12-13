@@ -83,15 +83,18 @@ const WHOLE = {opacity: 1, transform: 'none'};
 function placeGlider(animate = true) {
   const active = document.querySelector('.topbar [data-tab].active');
   if (!active) return;
-  const settings = active.dataset.tab === 'updates';
+  // The pill belongs to the centre tabs. History and Settings (the utilities on the right) have their own cue.
+  const centre = button => !!button?.closest('.topbar > nav.tabs');
+  const settings = !centre(active);
   const moved = active !== gliderOn;
   const shouldAnimate = animate && moved && gliderOn && !reduceMotion.matches;
-  const fromSettings = gliderOn?.dataset.tab === 'updates';
+  const fromSettings = gliderOn && !centre(gliderOn);
   gliderMotion?.cancel();
   gliderOn = active;
-  if (settings) {   // stays where it was, squished away
+  if (settings) {   // a utility: the pill stays where it was, squished away
     glider.style.opacity = '0';
-    if (shouldAnimate) gliderMotion = glider.animate([WHOLE, SQUISHED], {duration: 220, easing: 'cubic-bezier(.5, 0, .75, 0)'});
+    // From History to Settings (or back) it's already away: don't flash it in to squish it again.
+    if (shouldAnimate && !fromSettings) gliderMotion = glider.animate([WHOLE, SQUISHED], {duration: 220, easing: 'cubic-bezier(.5, 0, .75, 0)'});
     return;
   }
   const to = gliderBox(active);
@@ -253,6 +256,7 @@ function tab(name) {
   const changed = page !== name;
   const from = page;
   page = name;
+  if (from === 'home' && changed) window.vf.leaveHome?.();
   for (const id of TABS) show(id + 'Tab', id === name);
   for (const button of document.querySelectorAll('[data-tab]')) {
     const selected = button.dataset.tab === name;

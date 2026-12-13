@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Media Tools: moving between pages</title>
+<!-- Run by scripts/run_tests.py (set "nav") in headless Edge. The real index.html and its scripts run in a frame
+     with a pretend server (made-up data only). Every MutationObserver in the frame is capped, so a watcher that
+     keeps firing on its own changes (the 1.26.0 freeze) fails here instead of hanging the run. -->
+<style>iframe { width: 1200px; height: 820px; border: 0; }</style>
+</head>
+<body>
+<p id="summary">running</p>
+<ol id="results"></ol>
+<script>
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+const ok = (v, what) => { if (!v) throw new Error(what); };
+const eq = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const CAP = 200;
+// Runs in the frame before any of the app's scripts.
+function harness(cap) {
+  window.__observerCalls = 0;
+  window.__runaway = false;
+  const Real = window.MutationObserver;
+  window.MutationObserver = class extends Real {
+    constructor(callback) {
+      super((records, observer) => {
+        if (++window.__observerCalls > cap) { window.__runaway = true; observer.disconnect(); return; }
+        callback(records, observer);
+      });
+    }
+  };
+  const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+  let planner = {revision: 1, displayName: '', tasks: [
+    {id: 'aaaaaa1', title: 'Made-up overdue task', project: 'Sample', done: false, due: day(-2)},
+    {id: 'aaaaaa2', title: 'Made-up task for today', project: '', done: false, due: day(0)},
+    {id: 'aaaaaa3', title: 'Made-up task without a date', project: 'Sample', done: false, due: ''},
+  ], services: [], remote: [], sources: []};
+  const replies = {
+    '/dashboard': () => planner, '/history': () => [], '/active': () => ({}), '/preferences': () => ({}),
+    '/engine': () => ({version: '2030.1.1', source: 'bundled', bundled: '2030.1.1', latest: '2030.1.1', error: ''}),
+    '/clipboard': () => ({links: []}), '/lyrics/status': () => ({state: 'ready', message: 'Ready.', recent: []}),
+    '/update/check': () => ({available: false}),
+  };
+  window.__requests = 0;
+  window.fetch = async path => {
+    window.__requests++;
+    const key = String(path).split('?')[0];
+    const body = replies[key] ? replies[key]() : {};
+    return new Response(JSON.stringify(body), {status: 200, headers: {'Content-Type': 'application/json'}});
+  };
+}
+
+let frame, w, d;
+async function boot() {
+  const source = await (await fetch('../index.html')).text();
+  const initial = {preferences: {destination: '', kind: 'mp4', accent: 'blue', warmth: 50, lightness: 0}, history: [],
+                   build: {version: '0.0.0', commit: 'test', built: '2030-01-01T00:00:00Z', bundled: true}};
+  const page = source
+    .replaceAll('/assets/', '../assets/')
+    .replace('__BOOTSTRAP__', JSON.stringify(initial))
+    .replace('__ACCENT__', 'blue').replaceAll('__WARMTH__', '50').replaceAll('__LIGHTNESS__', '0')
+    .replace('<head>', '<head><script>(' + harness + ')(' + CAP + ')<\/script>');
+  frame = document.createElement('iframe');
+  document.body.append(frame);
+  await new Promise(r => { frame.onload = r; frame.srcdoc = page; });
+  w = frame.contentWindow; d = frame.contentDocument;
+  for (let i = 0; i < 50 && !d.querySelector('#hubNav .hubNavItem'); i++) await sleep(20);
+  await sleep(100);
+}
+
+// After the switch, a timer, the next click and the watcher count all have to come out right.
+async function settled(what) {
+  const before = w.__observerCalls;
+  let timer = false;
+  w.setTimeout(() => { timer = true; }, 0);
+  await sleep(120);
+  ok(!w.__runaway, `${what}: a watcher ran away (${w.__observerCalls} calls), which freezes the Mac app`);
+  ok(timer, `${what}: a timer in the page never ran`);
+  ok(w.__observerCalls - before < 20, `${what}: ${w.__observerCalls - before} watcher calls after settling`);
+}
+const click = id => d.getElementById(id).click();
+const activeTabs = () => [...d.querySelectorAll('.topbar [data-tab].active')].map(b => b.dataset.tab);
+const glider = () => d.querySelector('.tab-glider');
+const dock = name => [...d.querySelectorAll('#hubNav .hubNavItem')].find(b => b.dataset.view === name);
+
+test('Leaving Home for each page leaves the page responsive', async () => {
+  for (const id of ['historyNav', 'homeNav', 'downloadNav', 'homeNav', 'lyricsNav', 'homeNav', 'updatesNav', 'homeNav']) {
+    click(id);
+    await settled(id);
+  }
+});
+
+test('Leaving Home while a destination preview is showing', async () => {
+  click('homeNav');
+  await sleep(50);
+  const item = dock('Projects');
+  item.dispatchEvent(new w.PointerEvent('pointerenter', {pointerType: 'mouse'}));
+  await sleep(350);
+  ok(d.getElementById('homeTab').classList.contains('isPeeking'), 'the preview opened after the pause');
+  click('historyNav');
+  await settled('History with a preview showing');
+  ok(!d.getElementById('homeTab').classList.contains('isPeeking'), 'the preview is cleared on leaving');
+  // A hover that started before leaving never opens later.
+  click('homeNav');
+  await sleep(30);
+  dock('Services').dispatchEvent(new w.PointerEvent('pointerenter', {pointerType: 'mouse'}));
+  click('downloadNav');
+  await sleep(350);
+  ok(!d.getElementById('homeTab').classList.contains('isPeeking'), 'no preview opens after leaving');
+  await settled('Download after a hover');
+});
+
+test('Thirty rounds of switching, including the current page again, stay responsive', async () => {
+  const route = ['homeNav', 'historyNav', 'updatesNav', 'homeNav', 'lyricsNav', 'downloadNav', 'downloadNav', 'homeNav', 'historyNav', 'historyNav'];
+  const start = w.__requests;
+  for (let round = 0; round < 30; round++) {
+    for (const id of route) click(id);
+    dock('Calendar').click();
+    click('historyNav');
+    if (round % 10 === 9) await settled('round ' + (round + 1));
+  }
+  await settled('after 30 rounds');
+  ok(w.__requests - start < 30 * 12, `requests stay bounded (${w.__requests - start})`);
+});
+
+test('One highlight: the centre pill only for Download, Home and Captions; History and Settings stand alone', async () => {
+  for (const [id, tabName, pill] of [['downloadNav', 'download', true], ['historyNav', 'history', false],
+                                     ['updatesNav', 'updates', false], ['homeNav', 'home', true],
+                                     ['historyNav', 'history', false], ['lyricsNav', 'lyrics', true]]) {
+    click(id);
+    await sleep(30);
+    eq(activeTabs(), [tabName], id + ' is the only selected control');
+    eq(d.querySelectorAll('[aria-current=page][data-tab]').length, 1, id + ': one aria-current');
+    eq(glider().style.opacity !== '0', pill, id + ': centre pill shown');
+    if (pill) {
+      const b = d.getElementById(id).getBoundingClientRect();
+      // Measure where the slide ends, not part-way through it.
+      glider().getAnimations().forEach(x => x.finish());
+      const g2 = glider().getBoundingClientRect();
+      ok(Math.abs(g2.left - b.left) < 2 && Math.abs(g2.right - b.right) < 2, `${id}: the pill sits under it (pill ${Math.round(g2.left)}–${Math.round(g2.right)}, button ${Math.round(b.left)}–${Math.round(b.right)}, style ${glider().style.left}/${glider().style.right})`);
+    }
+  }
+  // From one utility to the other the pill doesn't flash back in.
+  click('historyNav');
+  glider().getAnimations().forEach(x => x.finish());
+  click('updatesNav');
+  eq(glider().getAnimations().length, 0, 'History to Settings: no pill animation');
+  click('historyNav');
+  eq(glider().getAnimations().length, 0, 'Settings to History: no pill animation');
+  // History's current-page cue is quiet: no glow, unlike the centre tabs.
+  click('historyNav');
+  await sleep(30);
+  eq(w.getComputedStyle(d.getElementById('historyNav')).textShadow, 'none', 'History has no glow');
+});
+
+test('The house marks the workspace; only the opened bottom destination is selected', async () => {
+  click('homeNav');
+  await sleep(30);
+  dock('Projects').click();
+  await sleep(30);
+  eq(activeTabs(), ['home'], 'house stays the top-level page');
+  eq([...d.querySelectorAll('#hubNav [aria-current]')].map(b => b.dataset.view), ['Projects'], 'Projects selected');
+  d.dispatchEvent(new w.KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+  await sleep(30);
+  eq(d.querySelectorAll('#hubNav [aria-current]').length, 0, 'on My work no bottom item is selected');
+  await settled('Escape back to My work');
+});
+
+(async () => {
+  let passed = 0;
+  const list = document.getElementById('results');
+  try { await boot(); } catch (e) { tests.length = 0; tests.push(['The page loads', () => { throw e; }]); }
+  for (const [name, fn] of tests) {
+    const li = document.createElement('li');
+    try { await fn(); passed++; li.className = 'pass'; li.textContent = name; }
+    catch (e) { li.className = 'fail'; li.textContent = name + '\n' + e.message; }
+    list.append(li);
+  }
+  document.getElementById('summary').textContent = `${passed} of ${tests.length} passed`;
+})();
+</script>
+</body>
+</html>

@@ -157,7 +157,7 @@ def main():
             fail('these change the app, so it needs a Media Tools version too:\n  ' + '\n  '.join(app))
 
     if not a.skip_tests:
-        sets = ['panel', 'core'] + (['home'] if a.version else []) + (['downloader'] if a.all_tests else [])
+        sets = ['panel', 'core'] + (['home', 'nav'] if a.version else []) + (['downloader'] if a.all_tests else [])
         if subprocess.run([sys.executable, str(ROOT / 'scripts' / 'run_tests.py'), *sets], cwd=ROOT).returncode:
             fail('tests failed; nothing was changed')
 
