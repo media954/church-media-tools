@@ -652,12 +652,66 @@ test('Calendar fits the window: no hidden Sunday, no sideways scroll, never unde
   click('homeNav');
 });
 
+test('Review fixes: a typed date waits for Save, popovers never stack twice, completing keeps focus in the list', async () => {
+  click('homeNav');
+  const title = [...d.querySelectorAll('#hubGrid .hubTitle')].find(b => b.textContent === 'Made-up overdue task');
+  title.click();
+  const input = d.getElementById('hubPopDate');
+  ok(input,'the detail has a date field');
+  const before = d.getElementById('hubGrid').textContent;
+  input.value = '0002-12-18';
+  input.dispatchEvent(new Event('change'));
+  input.dispatchEvent(new Event('input'));
+  ok(d.querySelector('.taskPop'),'a partly typed date doesn’t save or close');
+  [...d.querySelectorAll('.taskPop button')].find(b => b.textContent === 'Save date').click();
+  ok(d.querySelector('.taskPop') && /full date/.test(d.querySelector('.hubPopProblem').textContent),'year 2 is refused with a reason');
+  key('Escape');
+  eq(d.getElementById('hubGrid').textContent,before,'nothing changed');
+  // Two items from one day list: the second replaces the first detail instead of stacking on it.
+  w.vfCalendarResult({status:'connected',rows:[{key:'p1',title:'Pop one',due:dayKey(3),source:'Slack'},{key:'p2',title:'Pop two',due:dayKey(3),source:'Slack'}]});
+  dock('Calendar').click();
+  const day = dayKey(3);
+  let num = d.querySelector(`[data-focus="day:${day}"]`);
+  if (!num) { d.querySelector('[data-focus="cal:next"]').click(); num = d.querySelector(`[data-focus="day:${day}"]`); }
+  ok(num,'the date '+day+' is on screen');
+  num.click();
+  const items = [...d.querySelectorAll('.dayPop .calItem')];
+  const press = el => { el.dispatchEvent(new w.PointerEvent('pointerdown', {bubbles: true})); el.click(); };
+  press(items[0]);
+  press(items[1]);
+  eq(d.querySelectorAll('.taskPop').length,1,'one detail at a time');
+  ok(/Pop two/.test(d.querySelector('.taskPop').textContent),'the one clicked last');
+  key('Escape'); key('Escape');
+  eq(d.querySelectorAll('.hubPop').length,0,'all closed');
+  w.vfCalendarResult({status:'',rows:[]});
+  // Completing from the menu: focus goes to the row that takes its place.
+  click('homeNav');
+  const first = d.querySelector('#hubGrid .hubRow');
+  ok(first?.querySelector('.hubRowMore'),'a row with a menu');
+  first.querySelector('.hubRowMore').click();
+  [...d.querySelectorAll('.hubMenuItem')].find(b => b.textContent === 'Complete').click();
+  const gone = () => ![...d.querySelectorAll('#hubGrid .hubTitle')].some(t => t.textContent === 'Made-up overdue task');
+  for (let i = 0; i < 40 && !gone(); i++) await sleep(20);
+  ok(gone(),'it was completed');
+  ok(d.getElementById('hubGrid').contains(d.activeElement) && d.activeElement.closest('.hubRow'),'focus moves to the next row: ' + focused());
+  // Put it back for the next tests.
+  dock('My tasks').click();
+  d.querySelector('[data-focus="mine:filter"]').click();
+  [...d.querySelectorAll('.filterPop label')].find(l => l.textContent === 'Completed').querySelector('input').click();
+  key('Escape');
+  ok(d.querySelector('.mineResults input[type=checkbox]'),'the completed task is listed: ' + d.querySelector('.mineResults')?.textContent + ' | chips ' + [...d.querySelectorAll('.mineChip')].map(c=>c.textContent));
+  d.querySelector('.mineResults input[type=checkbox]').click();
+  for (let i = 0; i < 20 && d.querySelectorAll('.mineResults .hubRow').length; i++) await sleep(20);
+  click('homeNav');
+});
+
 test('The dock: one mark slides to the open destination; Home hides it', async () => {
   click('homeNav');
   const mark = d.querySelector('.hubDockMark');
   ok(!mark.classList.contains('on'),'no mark on Today');
   dock('Projects').click();
   ok(mark.classList.contains('on'),'shown under Projects');
+  d.getAnimations().forEach(a => { if (a.effect.getTiming().iterations !== Infinity) a.finish(); });
   const at = new w.DOMMatrix(w.getComputedStyle(mark).transform).m41;
   const item = dock('Projects');
   ok(Math.abs(at - (item.offsetLeft + item.offsetWidth / 2)) < 1,'centred under it');

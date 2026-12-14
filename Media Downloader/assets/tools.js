@@ -23,12 +23,16 @@
     ui.meter.reset();
     show(ui.metrics, true);
     show(ui.details, true);
-    const s = await vf.track(id, ui.owner, s => {
-      $(ui.message).textContent = s.state === 'running' ? (s.stage || 'Working…') : s.message;
-      ui.meter.update(s);
-      $(ui.log).textContent = s.log || '';
-    }, ms => { $(ui.message).textContent = vf.reconnecting(ms); }, 500);
-    show(ui.metrics, false);
+    let s;
+    try {
+      s = await vf.track(id, ui.owner, s => {
+        $(ui.message).textContent = s.state === 'running' ? (s.stage || 'Working…') : s.message;
+        ui.meter.update(s);
+        $(ui.log).textContent = s.log || '';
+      }, ms => { $(ui.message).textContent = vf.reconnecting(ms); }, 500);
+    } finally {
+      show(ui.metrics, false);   // also when the job was lost
+    }
     if (s.state === 'error') throw new Error(s.message);
     return s.state === 'cancelled' ? null : s;
   }
@@ -231,17 +235,20 @@
 
   // Every way in (Choose file, a drop, Recent, Use latest, a finished download) comes through here,
   // and the server checks the file the same way each time. A problem keeps the current choice.
+  let sourceTicket = 0;
   async function chooseSource(path, resuming = false) {
     if (!path) return;
     if (lyricJob && !resuming) { sourceProblem('Wait for the current captions to finish, then choose another recording.'); return; }
+    // Two quick picks: only the last one counts, whichever reply arrives last.
+    const ticket = ++sourceTicket;
     let info;
     try {
       info = await vf.api('/lyrics/source', {file: path});
     } catch (error) {
-      sourceProblem(error.message);
+      if (ticket === sourceTicket) sourceProblem(error.message);
       return;
     }
-    if (lyricJob && !resuming) return;
+    if (ticket !== sourceTicket || (lyricJob && !resuming)) return;
     lyricSource = info.file;
     sourceInfo = info;
     tracks = [];
@@ -390,8 +397,9 @@
     }
   };
 
+  let starting = false;
   $('lyricStart').onclick = async () => {
-    if (lyricJob || !lyricState) return;
+    if (lyricJob || !lyricState || starting) return;
     const whisper = usesWhisper();
     const setup = whisper && lyricState.state !== 'ready';
     let request = {}, path = '/lyrics';
@@ -413,11 +421,14 @@
       }
     }
     let response;
+    starting = true;
     try {
       response = await vf.api(setup ? '/lyrics/setup' : path, request);
     } catch (error) {
       $('lyricMessage').textContent = error.message;
       return;
+    } finally {
+      starting = false;
     }
     await runLyrics(response.job, setup);
   };
@@ -477,6 +488,7 @@
 
   // Follows a captions, transcription or setup job to the end; also used to pick one up again after a reload.
   async function runLyrics(id, setup, rebuilt = false) {
+    lastResult = null;
     showResult(null);
     $('lyricLog').textContent = '';
     $('lyricHeadline').textContent = setup ? 'Setting up transcribing' : rebuilt ? 'Rebuilding captions' : 'Making captions';
@@ -549,7 +561,7 @@
   // ---------- Updates ----------
   const updateUI = {owner: 'updates', message: 'updateMessage', metrics: 'updateMetrics', meter: new vf.Meter('update'),
     details: 'updateDetails', log: 'updateLog'};
-  let updateJob = null, readyJob = null, checking = false;
+  let updateJob = null, readyJob = null, checking = false, updateFailure = '';
   const build = initial.build || {};
 
   function versionText() {
@@ -592,13 +604,15 @@
     show('updateNow', false);
     $('updateHeadline').textContent = 'Checking GitHub…';
     $('updateDetail').textContent = '';
-    $('updateMessage').textContent = '';
+    // The server reports a failed install only once, so keep saying it on later checks.
+    $('updateMessage').textContent = updateFailure;
     try {
       const r = await vf.api('/update/check', {});
       const latest = r.latest;
       const when = new Date(latest.date).toLocaleString();
-      if (r.last_error) {
-        $('updateMessage').textContent = r.last_error;
+      if (r.last_error) updateFailure = r.last_error;
+      if (updateFailure) {
+        $('updateMessage').textContent = updateFailure;
         show('updateDetails', true);
       }
       if (!r.can_update) {
@@ -626,14 +640,18 @@
 
   $('updateCheck').onclick = checkUpdates;
   $('updateNow').onclick = async () => {
-    if (updateJob) return;
+    if (updateJob || $('updateNow').disabled) return;
     let id;
+    $('updateNow').disabled = true;
     try {
       id = (await vf.api('/update', {})).job;
     } catch (error) {
       $('updateMessage').textContent = error.message;
       return;
+    } finally {
+      $('updateNow').disabled = false;
     }
+    updateFailure = '';
     await runUpdate(id);
   };
 

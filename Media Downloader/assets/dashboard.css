@@ -174,7 +174,10 @@ button.hubProjectRow:hover:not(:disabled) { background: var(--control); transfor
   transition:transform var(--hover-time,.19s) cubic-bezier(.2,.8,.3,1.12), color .16s;
 }
 /* One icon floats at a time: the one under the pointer (or with keyboard focus) lifts and grows a little. */
-#hubNav .hubNavItem:is(:hover,:focus-visible) .hubFace { transform:translateY(var(--rise,-5px)) scale(var(--lift,1.14)); }
+/* The label only lifts; the icon grows (scaled text goes soft in WebKit). */
+#hubNav .hubNavItem:is(:hover,:focus-visible) .hubFace { transform:translateY(var(--rise,-5px)); }
+#hubNav .hubNavItem:is(:hover,:focus-visible) .hubFace svg { scale:var(--lift,1.14); }
+#hubNav .hubNavItem:active .hubFace svg { scale:.94; transition-duration:.08s; }
 #hubNav .hubFace svg {
   transform:translateX(calc(var(--drift,0) * var(--drift-range,3px)));
   transition:transform 80ms ease-out;
@@ -253,7 +256,7 @@ button.hubMiniDay:hover:not(:disabled) { background: var(--control); transform: 
 .hubDockMark {
   position:absolute; left:-2px; bottom:6px; width:4px; height:4px; border-radius:50%; background:var(--accent);
   opacity:0; pointer-events:none;
-  transition:transform .18s cubic-bezier(.2,.8,.3,1), opacity .14s ease;
+  transition:transform var(--hover-time,.18s) cubic-bezier(.22,.85,.28,1), opacity calc(var(--hover-time,.18s) * .75) ease;
 }
 .hubDockMark.on { opacity:1; }
 #hubNav .hubFace { transition:transform var(--hover-time,.18s) cubic-bezier(.2,.8,.3,1.12), color .14s ease; }
@@ -399,3 +402,18 @@ button.calDayHead:hover:not(:disabled) { background:var(--control); transform:no
   #hubNav #hubReturn:not([hidden]), .hubPop { animation:none; }
 }
 .quietMotion .hubDockMark, .quietMotion .hubPop, .quietMotion #hubNav #hubReturn { transition:none; animation:none; }
+/* Wide rows and calendar entries don't shrink when pressed: the press often redraws them mid-bounce. */
+#hubGrid button:is(.hubRow,.hubService,.hubComingDay,.hubOverviewRow,.calItem,.calDayHead,.calNum,.calMore,.hubOverviewHead,.hubTitle):active:not(:disabled) { transform:none; }
+#hubNav .hubFace svg { transition:transform 80ms ease-out, scale var(--hover-time,.18s) cubic-bezier(.2,.8,.3,1.12); }
+@media (prefers-reduced-motion:reduce) { #hubNav .hubNavItem:is(:hover,:focus-visible,:active) .hubFace svg { scale:none; } }
+.quietMotion #hubNav .hubFace svg { scale:none !important; }
+/* Selection outline for Safari before 16.2 (no color-mix): the plain accent first, the softer mix after. */
+.calCell.selected, .calDay.selected { box-shadow:inset 0 0 0 1.5px var(--accent); }
+.calCell.selected, .calDay.selected { box-shadow:inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent); }
+/* Very short windows: the weeks scroll inside the grid rather than the last one being cut off. */
+.calWeeks { overflow-y:auto; }
+.hubPopDue { display:grid; gap:4px; }
+.hubPopDueLine { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.hubPopDueLine input { flex:1 1 140px; min-width:0; }
+.hubPopProblem { color:var(--danger); font-size:12px; }
+.hubPopProblem:empty { display:none; }

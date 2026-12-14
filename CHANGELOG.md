@@ -2,6 +2,15 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.30.1: Smoother Home and a round of fixes
+
+- The dock's dot follows your motion speed and no longer slides in from the edge. Pressing an icon gives feedback, and labels stay sharp on hover.
+- Switching Home views slides only the content: the header buttons and "Coming up" stay put.
+- A task's due date saves only with Save date, so typing it can't save a half-finished date.
+- Opening a second task from a day list replaces the first, and focus stays in place after completing, starring or switching projects.
+- A failed app update keeps saying why. The last recording you pick in Captions wins, and double-clicks no longer show false errors.
+- Load again during a download shows the download. Cancel and damaged History files no longer give confusing errors.
+
 ## 1.30.0: Month calendar and clearer task controls
 
 - Calendar opens to the month, Sunday first, with names inside the dates. "+N more" opens the whole day.

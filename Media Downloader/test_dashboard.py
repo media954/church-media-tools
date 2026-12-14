@@ -73,6 +73,10 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(self.post({**kept, **invalid})[0], 400)
             self.assertEqual(self.post({})[1], kept)
 
+    def test_cancel_of_a_finished_job_says_so(self):
+        code, data = self.post({'job': 'no-such-job'}, '/cancel')
+        self.assertEqual((code, data), (400, {'error': 'That job has already finished.'}))
+
     @patch.object(server.subprocess, 'run')
     def test_folder_ignores_supplied_path_and_checks_token(self, run):
         path = '/dashboard/destination'

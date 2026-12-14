@@ -15,7 +15,11 @@ async function api(path, data, signal) {
     body: data ? JSON.stringify(data) : undefined,
     signal
   });
-  const result = await response.json();
+  // A reply that isn't JSON (a crash page, a cut-off reply) would otherwise surface as WebKit's
+  // "The string did not match the expected pattern."
+  let result;
+  try { result = await response.json(); }
+  catch { throw new Error(response.ok ? 'The app sent an unreadable reply. Try again.' : `The app couldn’t do that (error ${response.status}).`); }
   if (!response.ok) throw new Error(result.error || 'Request failed.');
   return result;
 }
@@ -168,7 +172,9 @@ function enterPage(name, from) {
   const direction = TABS.indexOf(name) < TABS.indexOf(from) ? 1 : -1;
   enter(ENTRANCE[name](), from ? direction : 0);
 }
-window.vf.enterView = direction => { if (page === 'home') enter(HOME_VIEW, direction); };
+// Within Home only the view's own content slides: the header's tools and New task stay put.
+const HOME_SWITCH = HOME_VIEW.map(s => s === '#hubHead' ? '#hubHead .hubHeading' : s);
+window.vf.enterView = direction => { if (page === 'home') enter(HOME_SWITCH, direction); };
 function enter(selectors, direction) {
   entrance.forEach(a => a.cancel());
   entrance = [];
@@ -974,7 +980,8 @@ $('cancel').onclick = async () => {
 function reveal(path) { return api('/folder',{file:path}); }
 $('finder').onclick = () => reveal(lastFile).catch(fail);
 function reloadRecord(record) {
-  if (isLocked || typeof record.request?.url !== 'string') return;
+  if (typeof record.request?.url !== 'string') return;
+  if (isLocked) { tab('download'); return; }   // a download is running: show it rather than do nothing
   go('url', {block: 'start'});
   loadVideo(record.request.url,record.request);
 }
@@ -1046,6 +1053,9 @@ function renderHistory() {
     again.onclick = () => reloadRecord(record);
     const finder = document.createElement('button');
     finder.textContent = 'Show in Finder';
+    // Every row has the same two buttons, so VoiceOver needs the title in each name.
+    again.setAttribute('aria-label', 'Load again: ' + (record.title || 'Download'));
+    finder.setAttribute('aria-label', 'Show in Finder: ' + (record.title || 'Download'));
     // Problems are explained on the row itself; History stays open.
     const note = document.createElement('small');
     note.className = 'row-note';
@@ -1134,6 +1144,7 @@ addEventListener('DOMContentLoaded', async () => {
   try { active = await api('/active'); } catch { return; }
   if (active.kind === 'download' || active.kind === 'download-batch') reattachDownload(active);
   else if (active.kind === 'engine') watchEngine(active.job);
+  else if (active.kind === 'inspect') { api('/cancel', {job: active.job}).catch(() => {}); offerClipboard(); }
   else if (active.job) window.vf.onActive?.(active);
   else offerClipboard();
 });

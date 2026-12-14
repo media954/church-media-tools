@@ -1539,7 +1539,9 @@ class Handler(BaseHTTPRequestHandler):
         p=urlparse(self.path)
         if p.path=='/' and parse_qs(p.query).get('token')==[TOKEN]:
             try:
-                recent = history_records()[:7]
+                records = history_records()
+                # A damaged History (valid JSON but not a list) must never keep the window from opening.
+                recent = [r for r in records if isinstance(r, dict)][:7] if isinstance(records, list) else []
             except (OSError, ValueError):
                 recent = []
             # JSON stays inert inside the script element, including user-controlled media titles.
@@ -1629,8 +1631,12 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/update/restart': result=restart_for_update(req.get('job'))
             elif self.path=='/cancel':
                 with LOCK:
-                    job=JOBS[req['job']]; job['cancel']=True; proc=job.get('proc')
-                    if proc and proc.poll() is None: os.killpg(proc.pid,signal.SIGTERM)
+                    job=JOBS.get(req.get('job'))
+                    if job is None: raise ValueError('That job has already finished.')
+                    job['cancel']=True; proc=job.get('proc')
+                    if proc and proc.poll() is None:
+                        try: os.killpg(proc.pid,signal.SIGTERM)
+                        except ProcessLookupError: pass   # it ended on its own just now
                 result={'ok':True}
             elif self.path=='/folder':
                 try: records=history_records()

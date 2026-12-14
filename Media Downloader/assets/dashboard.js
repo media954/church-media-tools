@@ -107,6 +107,12 @@
     return ok;
   }
   const setDone = (row, done) => save(next => { const t = next.tasks.find(t => t.id === row.id); if (t) t.done = done; });
+  // Completing moves focus to whatever row takes its place, by position among the rows on screen.
+  function complete(row) {
+    const at = [...grid.querySelectorAll('.hubRow')].findIndex(n => n.dataset.key === row.key);
+    focusAfter = row.done || at < 0 ? null : {index: at};
+    setDone(row, !row.done);
+  }
   const setDue = (row, due) => save(next => { const t = next.tasks.find(t => t.id === row.id); if (t) t.due = due; });
   const toggleStar = row => save(next => {
     const list = next.stars || [];
@@ -226,14 +232,17 @@
   }
   document.addEventListener('pointerdown', e => {
     if (!pops.length || dialog.open) return;
-    if (pops.some(p => p.box.contains(e.target))) return;
-    // A click on the control that opened the innermost one toggles it closed.
-    const top = pops[pops.length - 1];
-    if (top.anchor?.contains(e.target)) {
-      top.anchor.dataset.skipOpen = '1';
-      setTimeout(() => { if (top.anchor) delete top.anchor.dataset.skipOpen; }, 500);
+    // Close everything stacked above the popover the click is in (all of them for a click outside).
+    let keep = -1;
+    pops.forEach((p, i) => { if (p.box.contains(e.target)) keep = i; });
+    if (keep === pops.length - 1) return;
+    // A click on the control that opened one of those toggles it closed rather than opening it again.
+    for (const p of pops.slice(keep + 1)) if (p.anchor?.contains(e.target)) {
+      const anchor = p.anchor;
+      anchor.dataset.skipOpen = '1';
+      setTimeout(() => delete anchor.dataset.skipOpen, 500);
     }
-    closePops(false);
+    while (pops.length > keep + 1) closeTop(false);
   }, true);
   function menu(anchor, label, items) {
     const box = pop(anchor, 'hubMenu', label);
@@ -276,7 +285,7 @@
   }
   function actionsFor(row, anchor) {
     if (!row.readOnly) return [
-      {label: row.done ? 'Reopen' : 'Complete', run: () => setDone(row, !row.done)},
+      {label: row.done ? 'Reopen' : 'Complete', run: () => complete(row)},
       {label: 'Edit…', run: () => edit('tasks', row.task)},
     ];
     const list = [];
@@ -304,12 +313,29 @@
       : 'Saved on this Mac. Changes here are the real task.', 'hubMuted hubOwner');
     if (!row.readOnly && !row.done) {
       // Reschedule (or give an undated task a day) right here.
-      const due = el('label', box, null, 'hubPopDue');
-      el('span', due, 'Due date');
-      const input = el('input', due);
+      // WebKit's date field reports every typed segment as a change (year "2" is 0002), so nothing is saved
+      // until Save date (or Enter); No date is its own button.
+      const due = el('div', box, null, 'hubPopDue');
+      const label = el('label', due, 'Due date');
+      const line = el('div', due, null, 'hubPopDueLine');
+      const input = el('input', line);
       input.type = 'date';
+      input.id = 'hubPopDate';
+      label.htmlFor = input.id;
       input.value = row.due || '';
-      input.onchange = () => { closePops(); setDue(row, input.value || ''); };
+      const problem = el('small', due, '', 'hubPopProblem');
+      problem.setAttribute('role', 'alert');
+      const commit = () => {
+        const v = input.value, year = +v.slice(0, 4);
+        if (!v || year < 2000 || year > 2100) { problem.textContent = 'Enter a full date (year 2000–2100), or choose No date.'; return; }
+        if (v === row.due) { closePops(); return; }
+        closePops();
+        setDue(row, v);
+      };
+      button(line, 'Save date', commit, 'ghost');
+      if (row.due) button(line, 'No date', () => { closePops(); setDue(row, ''); }, 'ghost');
+      input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } };
+      input.oninput = () => { problem.textContent = ''; };
     }
     const actions = el('div', box, null, 'hubPopActions');
     actionsFor(row, anchor).forEach((a, i) => {
@@ -354,15 +380,20 @@
   function placeMark() {
     const current = dock.find(item => item.dataset.view === view);
     if (!current) { dockMark.classList.remove('on'); return; }
+    if (!nav.offsetWidth) return;   // Home is hidden: nothing to measure yet
     const x = current.offsetLeft + current.offsetWidth / 2;
-    if (!dockMark.classList.contains('on')) {
+    // Appearing from fully faded: jump there. Still visible (a quick Home and back): slide from where it is.
+    if (!dockMark.classList.contains('on') && +getComputedStyle(dockMark).opacity < .05) {
       // Appearing: no slide in from where it last was, only a fade.
       dockMark.style.transition = 'none';
       dockMark.style.transform = `translateX(${x}px)`;
       void dockMark.offsetWidth;
       dockMark.style.transition = '';
       dockMark.classList.add('on');
-    } else dockMark.style.transform = `translateX(${x}px)`;
+    } else {
+      dockMark.classList.add('on');
+      dockMark.style.transform = `translateX(${x}px)`;
+    }
   }
   $('hubReturn').onclick = () => {
     const previous = dock.find(item => item.dataset.view === view);
@@ -464,11 +495,7 @@
       box.checked = row.done;
       box.disabled = saving;
       box.setAttribute('aria-label', (row.done ? 'Reopen: ' : 'Complete: ') + row.title);
-      box.onchange = () => {
-        const at = list.indexOf(row);
-        focusAfter = row.done ? null : {index: at};
-        setDone(row, !row.done);
-      };
+      box.onchange = () => complete(row);
     } else {
       // No disabled checkbox: a quiet mark says this one is synced. Its detail says where to change it.
       const mark = icon(el('span', item, null, 'hubSyncMark'), ICONS.synced);
@@ -615,6 +642,11 @@
     else renderServices(now);
     canvas.scrollTop = scroll;
     lastView = view;
+    // WebKit can suspend animation frames for an inactive window. Fit the new
+    // content on first layout too, so it is already usable when the window appears.
+    // Done before focus comes back: month titles only exist once the month is filled.
+    if (isHome) fitNow();
+    if (isCalendar && calMode === 'month') fillMonth(true);
     if (keep) {
       const target = home.querySelector(`[data-focus="${CSS.escape(keep)}"]`);
       if (target) {
@@ -623,10 +655,9 @@
       }
     }
     restoreFocus();
-    // WebKit can suspend animation frames for an inactive window. Fit the new
-    // content on first layout too, so it is already usable when the window appears.
-    if (isHome) fitNow();
-    if (isCalendar && calMode === 'month') fillMonth(true);
+    // A refresh replaces rows that may be mid-slide: settle them instead of mixing faded and solid rows.
+    // open() starts a fresh slide right after this when the view changes.
+    window.vf.enterView?.(0);
   }
 
   // ---- Where synced deadlines come from, and how current they are ----
@@ -866,7 +897,12 @@
       return;
     }
     if (selectedProject && names.includes(selectedProject)) {
-      button(main, '‹ All projects', () => { open('Projects'); window.vf.enterView?.(1); }, 'ghost hubBack');
+      focusKey(button(main, '‹ All projects', () => {
+        const from = selectedProject;
+        open('Projects');
+        window.vf.enterView?.(1);
+        home.querySelector(`[data-focus="${CSS.escape('proj:' + from)}"]`)?.focus({preventScroll: true});
+      }, 'ghost hubBack'), 'proj:back');
       const rows = all.filter(r => r.project === selectedProject);
       const openRows = W.queue(rows, today);
       if (openRows.length) groupedRows(main, openRows); else el('p', main, 'Nothing open in this project.', 'hubMuted');
@@ -877,7 +913,11 @@
     const holder = el('div', main, null, 'hubList');
     for (const name of names) {
       const list = all.filter(r => r.project === name);
-      const row = button(holder, '', () => { open('Projects', name); window.vf.enterView?.(-1); }, 'hubRow hubProjectRow');
+      const row = focusKey(button(holder, '', () => {
+        open('Projects', name);
+        window.vf.enterView?.(-1);
+        home.querySelector('[data-focus="proj:back"]')?.focus({preventScroll: true});
+      }, 'hubRow hubProjectRow'), 'proj:' + name);
       el('strong', row, name);
       el('span', row, `${list.filter(t => t.done).length} of ${list.length} done`, 'hubDue');
     }
@@ -1092,6 +1132,7 @@
     const room = Math.max(0, Math.floor((list.clientHeight + parseFloat(getComputedStyle(list).rowGap || 0)) / Math.max(1, line)));
     if (!force && room === monthRoom) return;
     monthRoom = room;
+    const had = monthBody.contains(document.activeElement) ? document.activeElement.dataset.focus : '';
     for (const c of monthBody.querySelectorAll('.calCell')) {
       const box = c.querySelector('.calItems'), key = c.dataset.day, here = itemsByDay[key] || [];
       const fit = W.cellFit(here.length, room);
@@ -1104,6 +1145,7 @@
         more.setAttribute('aria-haspopup', 'dialog');
       }
     }
+    if (had) monthBody.querySelector(`[data-focus="${CSS.escape(had)}"]`)?.focus({preventScroll: true});
   }
 
   // Week: seven aligned days, all-day deadlines above one rule and timed services below. Narrow windows keep
@@ -1168,9 +1210,10 @@
     if (!focusAfter) return;
     const want = focusAfter;
     focusAfter = null;
-    const boxes = [...grid.querySelectorAll('.hubRow input[type=checkbox]:not(:disabled)')];
-    const target = boxes[Math.min(want.index, boxes.length - 1)];
-    (target && !target.checked ? target : $('hubNew')).focus({preventScroll: true});
+    const rows = [...grid.querySelectorAll('.hubRow:not([hidden])')];
+    const row = rows[Math.min(want.index, rows.length - 1)];
+    const target = row?.querySelector('input[type=checkbox]:not(:disabled):not(:checked)') || row?.querySelector('.hubTitle');
+    (target || $('hubNew')).focus({preventScroll: true});
   }
 
   // ---- Fitting the list to the window ----
@@ -1196,7 +1239,7 @@
     if (view !== 'Home' || page !== 'home' || !listNode || !footNode || !canvas.clientHeight) return;
     const rows = [...listNode.querySelectorAll('.hubRow')];
     const work = listNode.closest('.hubWork');
-    asideNode.querySelector('.hubComing')?.remove();
+    const coming = asideNode.querySelector('.hubComing');
     const service = !!asideNode.querySelector('.hubService');
     for (const node of listNode.children) node.hidden = false;
     footNode.hidden = false;
@@ -1236,10 +1279,15 @@
     todayLink.setAttribute('aria-label', `${hiddenToday} due today, not shown here`);
     moreButton.textContent = `View all ${lastQueue.length} · ${rest} more`;
     moreButton.setAttribute('aria-label', 'View all ' + lastQueue.length + ' overdue and due today, ' + rest + ' not shown here');
-    if (wide) {
-      const days = W.comingUp(lastQueue.slice(count), today, 4);
+    // Coming up is rebuilt only when its days change, so a refit never pops it in mid-slide.
+    const days = wide ? W.comingUp(lastQueue.slice(count), today, 4) : [];
+    const sig = JSON.stringify(days);
+    if (coming?.dataset.sig === sig) return;
+    coming?.remove();
+    {
       if (days.length) {
         const box = el('div', asideNode, null, 'hubComing');
+        box.dataset.sig = sig;
         el('span', box, 'Coming up', 'hubLabel');
         for (const d of days) {
           const link = button(box, '', () => open('Calendar', {day: d.due, mode: 'week'}), 'hubComingDay');
@@ -1257,7 +1305,7 @@
   watch.observe($('hubError'));
   document.fonts?.ready.then(fitNow);
   window.addEventListener('focus', scheduleFit);
-  window.addEventListener('resize', () => { if (pops.length) closePops(false); placeMark(); });
+  window.addEventListener('resize', () => { if (pops.length) closePops(false); if (page === 'home') placeMark(); });
 
   window.vf.renderHome = render;
   // Never watch Home's class to tidy up on leaving: 1.26.0 did, and the cleanup's own class write woke that
