@@ -43,6 +43,8 @@ class DropWebView: WKWebView {
  }
 }
 class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+ private let chaser = Chaser()
+ private var appPort:Int?
  // ---- Church calendar: read-only EventKit, one shared connection flow ----
  // The page posts {action, request} (plain strings still work). Actions: "refresh" is a silent background read
  // (never prompts, reads only a saved calendar); "ensure" is the first intentional visit to Calendar or My tasks
@@ -420,6 +422,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
   NSApp.mainMenu=menu
   let config=WKWebViewConfiguration();config.mediaTypesRequiringUserActionForPlayback=[];config.userContentController.add(self,name:"chooseFolder");config.userContentController.add(self,name:"chooseFile");config.userContentController.add(self,name:"openFolder");config.userContentController.add(self,name:"quitForUpdate");config.userContentController.add(self,name:"churchCalendar")
   config.userContentController.add(self,name:"loginItem")
+  config.userContentController.add(self,name:"chaser")
   web=DropWebView(frame:.zero,configuration:config); web.navigationDelegate=self; web.underPageBackgroundColor=NSColor(white:0.13,alpha:1)
   window=NSWindow(contentRect:NSRect(x:0,y:0,width:1200,height:820),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
   window.appearance=NSAppearance(named:.darkAqua);window.title="Media Tools";window.minSize=NSSize(width:760,height:620);window.collectionBehavior.insert(.fullScreenPrimary);window.contentView=web;window.center();window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
@@ -466,6 +469,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
   alert.runModal()
  }
  func openInitialPage(_ url: URL) {
+  appPort = url.port
   web.load(URLRequest(url:url))
   DispatchQueue.main.asyncAfter(deadline:.now()+5) { [weak self] in
    guard let self = self, !self.initialPageLoaded else { return }
@@ -487,6 +491,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
  func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage) {
   guard message.frameInfo.isMainFrame,message.frameInfo.request.url?.host == "127.0.0.1" else{return}
   switch message.name {
+  case "chaser":
+   guard let port = appPort, message.frameInfo.securityOrigin.port == port,
+         message.frameInfo.securityOrigin.host == "127.0.0.1" else { return }
+   if let body = message.body as? [String:Any], let view = web as? DropWebView { chaser.handle(body,web:view) }
   case "chooseFolder":
    let panel=NSOpenPanel();panel.canChooseDirectories=true;panel.canChooseFiles=false;panel.allowsMultipleSelection=false;panel.canCreateDirectories=true;panel.prompt="Choose folder"
    present(panel,callback:"folderChosen")
@@ -525,4 +533,4 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
  }
  func applicationWillTerminate(_ notification:Notification){if process?.isRunning == true { process?.terminate() }}
 }
-let app=NSApplication.shared;let delegate=AppDelegate();app.delegate=delegate;app.setActivationPolicy(.regular);app.run()
+@main struct MediaMain { @MainActor static func main() { let app=NSApplication.shared;let delegate=AppDelegate();app.delegate=delegate;app.setActivationPolicy(.regular);withExtendedLifetime(delegate) { app.run() } } }

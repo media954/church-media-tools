@@ -388,3 +388,7 @@ button.hubUpcomingDay:hover:not(:disabled) { background: var(--control); transfo
 #hubGrid button.hubUpcomingDay:active:not(:disabled) { transform: none; }
 .hubUpcomingTitle { margin-left: 8px; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-weight: 400; }
 @media (max-width: 640px) { .hubUpcomingTitle { display: none; } }
+
+.chaserActions, .chaserLine { display:flex; flex-wrap:wrap; gap:6px; }
+.chaserActions button.ghost, .chaserLine button.ghost { font-size:12px; min-height:24px; padding:2px 7px; }
+.chaserActions button.ghost { color:var(--accent); }

@@ -2,6 +2,12 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.32.0: Personal Chaser assignments
+
+- Choose Connect Chaser on Home or in My tasks. Enter your personal API key and Slack member ID. The app saves the key in Mac Keychain after a successful read.
+- Home shows overdue and due-today assignments. My tasks includes future and undated assignments. Calendar stays separate.
+- Acknowledge or complete your own assignment after confirmation. Open the Slack link for approvals.
+
 ## 1.31.0: Focused Home, calendar connection and Open at Login
 
 - Home shows one list of overdue and due-today work in every window size; full screen no longer adds columns or a mini calendar.

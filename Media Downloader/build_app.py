@@ -106,7 +106,7 @@ info = {
 cache = app.parent/'.build-cache'
 cache.mkdir(exist_ok=True)
 env = dict(os.environ, CLANG_MODULE_CACHE_PATH=str(cache))
-subprocess.run(['swiftc','-target',platform.machine()+'-apple-macos13.0','-module-cache-path',str(cache),str(source/'App.swift'),'-o',str(executables/'MediaDownloader'),
+subprocess.run(['swiftc','-target',platform.machine()+'-apple-macos13.0','-module-cache-path',str(cache),str(source/'App.swift'),str(source/'Chaser.swift'),'-o',str(executables/'MediaDownloader'),
                 '-framework','Cocoa','-framework','WebKit','-framework','EventKit'],check=True,env=env)
 subprocess.run(['codesign','--force','--deep','--sign','-',str(app)],check=True)
 subprocess.run(['codesign','--verify','--deep','--strict',str(app)],check=True)

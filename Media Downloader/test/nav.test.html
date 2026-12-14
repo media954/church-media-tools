@@ -809,6 +809,30 @@ test('The dock: one mark slides to the open destination; Home hides it', async (
   ok(!mark.classList.contains('on'),'back on Today it fades');
 });
 
+test('Chaser acts on assigned tasks and leaves Calendar alone', async () => {
+  await boot(true);
+  const calls = [];
+  w.webkit = {messageHandlers:{chaser:{postMessage: msg => calls.push(msg)}}};
+  const rows = [{key:'chaser:t1',source:'Chaser',title:'Check lights',due:dayKey(0),acknowledged:false},
+                {key:'chaser:t2',source:'Chaser',title:'Check audio',due:dayKey(4),acknowledged:true}];
+  const update = valid => w.vfChaserResult({rows,connected:true,valid,message:'Chaser'});
+  update(true);
+  const buttons = () => [...d.querySelectorAll('.chaserActions button')];
+  eq(buttons().map(b => b.textContent), ['Acknowledge','Complete'], 'only today');
+  buttons()[0].click();
+  eq(calls[0], {action:'acknowledge',key:'chaser:t1'}, 'one assignment');
+  update(false);
+  eq(buttons().length,0,'no actions while stale');
+  rows[0].acknowledged = true;
+  update(true);
+  buttons()[0].click();
+  eq(calls[1], {action:'complete',key:'chaser:t1'}, 'complete after refresh');
+  dock('My tasks').click();
+  eq(buttons().length,2,'future assignment');
+  dock('Calendar').click();
+  ok(!d.querySelector('.chaserActions') && !d.body.innerText.includes('Check lights'),'calendar isolated');
+});
+
 (async () => {
   let passed = 0;
   const list = document.getElementById('results');
