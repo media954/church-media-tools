@@ -237,9 +237,19 @@ function go(target, {block = 'nearest'} = {}) {
       const move = block === 'start' || box.height > view.height - 2 * margin || above < 0 ? above : below;
       pane.scrollTo({top: Math.max(0, pane.scrollTop + move), behavior: still() ? 'auto' : 'smooth'});
     }
+    // The Video link field only gets a caret when the editor clicks it or tabs to it: going there
+    // focuses its form instead, so the next Tab lands in the field and stray typing goes nowhere.
+    if (element === $('url')) { restLinkFocus(); return; }
     if (element.tabIndex < 0 && !element.hasAttribute('tabindex')) element.setAttribute('tabindex', '-1');
     element.focus({preventScroll: true});
   });
+}
+// Keyboard focus that rests on the link form (not a text field): no caret, nothing typed lands anywhere,
+// Tab moves into the Video link field and Cmd+V still pastes there (see the paste handler below).
+function restLinkFocus() {
+  const form = $('linkForm');
+  if (!form.hasAttribute('tabindex')) form.setAttribute('tabindex', '-1');
+  form.focus({preventScroll: true});
 }
 
 function tab(name) {
@@ -274,7 +284,7 @@ $('newDownload').onclick = () => {
   resetVideo();
   $('url').value = '';
   refreshLinkMode();
-  go('url');
+  go('linkForm');   // shows the empty field; the caret waits for a click or Tab
 };
 $('downloadNav').onclick = () => tab('download');
 $('historyNav').onclick = () => tab('history');
@@ -872,6 +882,19 @@ $('url').addEventListener('paste', event => {
   field.setRangeText(text.trim().split(/\s+/).join(' '), field.selectionStart, field.selectionEnd, 'end');
   refreshLinkMode();
 });
+// Cmd+V anywhere on Download (focus not in a text field) puts the link in the Video link field, as it did
+// when the field had focus from the start. Focus goes to Load, so Return loads it, and no caret appears.
+document.addEventListener('paste', event => {
+  const target = event.target instanceof Element ? event.target : null;
+  if (page !== 'download' || target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])')) return;
+  const field = $('url');
+  const text = (event.clipboardData?.getData('text') || '').trim();
+  if (!text || field.disabled) return;
+  event.preventDefault();
+  field.value = text.split(/\s+/).join(' ');
+  refreshLinkMode();
+  $('load').focus({preventScroll: true});
+});
 async function startBatch(urls) {
   if (busy || pending) return;
   resetVideo();
@@ -933,7 +956,7 @@ $('clipUse').onclick = () => {
 $('clipDismiss').onclick = () => {
   clipSeen = clipOffered.join(' ');
   show('clipOffer', false);
-  $('url').focus();
+  restLinkFocus();   // the dismissed button is gone; focus stays nearby without a caret in the field
 };
 addEventListener('focus', offerClipboard);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) offerClipboard(); });
@@ -982,7 +1005,7 @@ $('finder').onclick = () => reveal(lastFile).catch(fail);
 function reloadRecord(record) {
   if (typeof record.request?.url !== 'string') return;
   if (isLocked) { tab('download'); return; }   // a download is running: show it rather than do nothing
-  go('url', {block: 'start'});
+  go('linkForm', {block: 'start'});
   loadVideo(record.request.url,record.request);
 }
 function historyLabel(record, recent = false) {
@@ -1402,4 +1425,5 @@ qualities();
 draw();
 historyRows = Array.isArray(initialState.history) ? initialState.history : [];
 renderHistory();
-$('url').focus();
+// Nothing is focused at startup: the Video link field shows its placeholder without a blinking caret
+// until the editor clicks it or tabs to it. Cmd+V on Download still pastes a link into it.

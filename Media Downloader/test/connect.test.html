@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Media Tools: connecting the church calendar</title>
+<!-- Run by scripts/run_tests.py (set "connect") in headless Edge. The real index.html and its scripts run in a frame
+     with a pretend server and a pretend Mac app (window.webkit.messageHandlers.churchCalendar) that records what
+     the page asks; each test answers through window.vfCalendarResult the way App.swift does. Made-up data only.
+     These check the page's half of the flow: what App.swift itself does needs a real Mac. -->
+<style>iframe { width: 1200px; height: 820px; border: 0; }</style>
+</head>
+<body>
+<p id="summary">running</p>
+<ol id="results"></ol>
+<script>
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+const ok = (v, what) => { if (!v) throw new Error(what); };
+const eq = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// Runs in the frame before any of the app's scripts.
+function harness() {
+  const day = n => { const d = new Date(); d.setDate(d.getDate() + n); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+  const planner = {revision: 1, displayName: '', tasks: [
+    {id: 'bbbbbb1', title: 'Made-up local task', project: 'Sample', done: false, due: day(1)},
+  ], services: [], remote: [], sources: []};
+  const replies = {
+    '/dashboard': () => planner,
+    '/history': () => [], '/active': () => ({}), '/preferences': () => ({}),
+    '/engine': () => ({version: '2030.1.1', source: 'bundled', bundled: '2030.1.1', latest: '2030.1.1', error: ''}),
+    '/clipboard': () => ({links: []}), '/lyrics/status': () => ({state: 'ready', message: 'Ready.', recent: []}),
+    '/update/check': () => ({available: false, can_update: false, current: {version: '0.0.0'}, latest: {version: '0.0.0'}}),
+  };
+  window.fetch = async path => {
+    const body = replies[String(path).split('?')[0]]?.() ?? {};
+    return new Response(JSON.stringify(body), {status: 200, headers: {'Content-Type': 'application/json'}});
+  };
+  // The pretend Mac app: every message the page posts is kept for the test to answer.
+  window.__posted = [];
+  window.webkit = {messageHandlers: {churchCalendar: {postMessage: m => window.__posted.push(JSON.parse(JSON.stringify(m)))}}};
+}
+
+let frame, w, d;
+async function boot() {
+  frame?.remove();
+  const source = await (await fetch('../index.html')).text();
+  const initial = {preferences: {destination: '', kind: 'mp4', accent: 'blue', warmth: 50, lightness: 0}, history: [],
+                   build: {version: '0.0.0', commit: 'test', built: '2030-01-01T00:00:00Z', bundled: true}};
+  const page = source
+    .replaceAll('/assets/', '../assets/')
+    .replace('__BOOTSTRAP__', JSON.stringify(initial))
+    .replaceAll('__ACCENT_HUE__', '274').replaceAll('__GREY_HUE__', '286').replaceAll('__LIGHTNESS__', '0')
+    .replace('<head>', '<head><script>(' + harness + ')()<\/script>');
+  frame = document.createElement('iframe');
+  document.body.append(frame);
+  await new Promise(r => { frame.onload = r; frame.srcdoc = page; });
+  w = frame.contentWindow; d = frame.contentDocument;
+  for (let i = 0; i < 50 && !d.querySelector('#hubNav .hubNavItem'); i++) await sleep(20);
+  await sleep(100);
+}
+
+const click = id => d.getElementById(id).click();
+const dock = name => [...d.querySelectorAll('#hubNav .hubNavItem')].find(b => b.dataset.view === name);
+const dayKey = n => { const x = new Date(); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+const posted = () => w.__posted;
+const interactive = () => posted().filter(m => typeof m === 'object' && m.action !== 'refresh');
+const last = () => interactive().at(-1);
+const answer = payload => w.vfCalendarResult(JSON.parse(JSON.stringify(payload)));
+// Opens a destination from Home and stays long enough to count as an intentional visit.
+async function visit(name, stay = 500) {
+  click('homeNav');
+  if (name !== 'Home') dock(name).click();
+  await sleep(stay);
+}
+const grid = () => d.getElementById('hubGrid').textContent;
+const calEnd = () => d.querySelector('.calEnd');
+const buttonNamed = (root, label) => [...(root || d).querySelectorAll('button')].find(b => b.textContent === label);
+const key = (name, target = d.activeElement) => target.dispatchEvent(new w.KeyboardEvent('keydown', {key: name, bubbles: true, cancelable: true}));
+const mineLine = () => d.querySelector('#hubGrid .calConnect');
+const CHURCH = {title: 'Sample Church', account: 'sample@gmail.invalid'};
+const OTHER = {title: 'Other Example', account: 'other@gmail.invalid'};
+const row = (k, n = 2) => ({key: 'VF-MEDIA-TASK:' + k, title: 'Synced example ' + k, due: dayKey(n), source: 'Slack', link: 'https://example.invalid/' + k});
+
+test('Launch and Home never prompt: one silent background read, nothing calendar-related on Home', async () => {
+  await boot();
+  ok(posted().length >= 1 && posted().every(m => m.action === 'refresh' && m.request == null), 'only silent refreshes: ' + JSON.stringify(posted()));
+  answer({status: '', rows: []});
+  await visit('Home');
+  w.dispatchEvent(new w.Event('focus'));
+  await sleep(500);
+  eq(interactive().length, 0, 'no request from launch, Home, focus or timers');
+  ok(!/church calendar/i.test(grid()), 'Home says nothing about the calendar');
+});
+
+test('Rapid switching through Calendar and My tasks starts nothing', async () => {
+  for (const name of ['Calendar', 'My tasks', 'Projects', 'Calendar', 'Services']) await visit(name, 60);
+  await visit('Home', 500);
+  eq(interactive().length, 0, 'no flow from passing through');
+});
+
+test('First visit to My tasks: one shared flow, Full Access with no saved calendar, zero deadlines explained', async () => {
+  await visit('My tasks');
+  eq(interactive().map(m => m.action), ['ensure'], 'one ensure');
+  ok(mineLine(), 'My tasks shows the connection line (renderMine must call calendarConnectLine)');
+  ok(/Connecting/.test(mineLine().textContent) && !mineLine().querySelector('button'), 'working, with nothing to click twice');
+  ok(d.querySelector('#hubGrid .hubRow'), 'local work stays usable meanwhile');
+  answer({status: 'connected', request: last().request, calendar: CHURCH, rows: []});
+  ok(/Sample Church \(sample@gmail\.invalid\), read at/.test(mineLine().textContent), 'the chosen calendar and last read show');
+  ok(/No VF deadlines/.test(mineLine().textContent), 'connected with nothing due is said plainly');
+  await visit('Calendar');
+  eq(interactive().length, 1, 'the second view doesn’t start it again');
+  const status = d.querySelector('.calStatus');
+  ok(status && status.title.includes('Sample Church'), 'Calendar confirms the calendar too');
+  status.click();
+  const pop = d.querySelector('.calStatusPop');
+  ok(/only all-day events tagged “VF • ”/i.test(pop.textContent) && /hourly sync/.test(pop.textContent), 'empty feed: why, and that reading again can’t force it');
+  ok(buttonNamed(pop, 'Change calendar') && buttonNamed(pop, 'Disconnect') && /Last read at/.test(pop.textContent), 'Change calendar, Disconnect, last read');
+  buttonNamed(pop, 'Read again').click();
+  eq(last().action, 'retry', 'Read again asks with a request number');
+  answer({status: 'connected', request: last().request, calendar: CHURCH, rows: [row('a')]});
+  ok(d.querySelector('.calItem[aria-label*="Synced example a"]'), 'the read deadline shows in Calendar');
+});
+
+test('Change calendar, then Cancel, keeps the working connection', async () => {
+  d.querySelector('.calStatus').click();
+  buttonNamed(d.querySelector('.calStatusPop'), 'Change calendar').click();
+  eq(last().action, 'change', 'change');
+  answer({status: 'choose', request: last().request, rows: [], candidates: [CHURCH, OTHER]});
+  ok(/Choose the church calendar/.test(calEnd().textContent) && !buttonNamed(calEnd(), 'Connect calendar'), 'waits for the sheet, no second Connect');
+  answer({status: 'connected', request: last().request, calendar: CHURCH, rows: [row('a')], cancelled: true});
+  ok(d.querySelector('.calStatus') && d.querySelector('.calItem[aria-label*="Synced example a"]'), 'still connected, rows intact');
+});
+
+test('Explicit Disconnect clears rows and is respected after a relaunch', async () => {
+  d.querySelector('.calStatus').click();
+  buttonNamed(d.querySelector('.calStatusPop'), 'Disconnect').click();
+  eq(last().action, 'disconnect', 'disconnect');
+  answer({status: '', request: last().request, rows: [], disconnected: true});
+  ok(!d.querySelector('.calItem[aria-label*="Synced example"]'), 'old rows are gone');
+  ok(/disconnected/.test(calEnd().textContent) && buttonNamed(calEnd(), 'Connect calendar'), 'says so, with Connect');
+  await boot();
+  answer({status: '', rows: [], disconnected: true});
+  await visit('Calendar');
+  await visit('My tasks');
+  eq(interactive().length, 0, 'no automatic flow after Disconnect');
+  ok(/disconnected/.test(mineLine()?.textContent || '') && buttonNamed(mineLine(), 'Connect calendar'), 'My tasks offers Connect');
+  buttonNamed(mineLine(), 'Connect calendar').click();
+  eq(last().action, 'connect', 'Connect is the user’s own request');
+});
+
+test('Ambiguous match: the chooser, then Cancel; a quiet manual Connect, no nagging', async () => {
+  await boot();
+  answer({status: '', rows: []});
+  await visit('Calendar');
+  eq(last().action, 'ensure', 'first Calendar visit starts the flow');
+  answer({status: 'choose', request: last().request, rows: [], candidates: [CHURCH, OTHER]});
+  answer({status: 'cancelled', request: last().request, rows: []});
+  ok(/not connected/.test(calEnd().textContent) && buttonNamed(calEnd(), 'Connect calendar'), 'Connect stays in view');
+  for (const name of ['My tasks', 'Calendar', 'Home', 'Calendar']) await visit(name, 450);
+  eq(interactive().length, 1, 'no second sheet on later switches');
+  buttonNamed(calEnd(), 'Connect calendar').click();
+  eq(last().action, 'connect', 'manual Connect');
+  answer({status: 'connected', request: last().request, calendar: CHURCH, rows: [row('b')]});
+  ok(d.querySelector('.calStatus'), 'connected');
+});
+
+test('Valid saved calendar after a relaunch: read silently, no flow needed', async () => {
+  await boot();
+  answer({status: 'connected', rows: [row('c')], calendar: CHURCH});
+  await visit('Calendar');
+  eq(interactive().length, 0, 'nothing to ask');
+  ok(d.querySelector('.calItem[aria-label*="Synced example c"]'), 'deadlines from the saved calendar');
+});
+
+test('A transient failure of the same calendar keeps marked rows; another calendar replaces them', async () => {
+  answer({status: 'unavailable', rows: [], calendar: CHURCH, message: 'The chosen calendar isn’t on this Mac right now.'});
+  ok(d.querySelector('.calStatus.stale') && d.querySelector('.calItem[aria-label*="Synced example c"]'), 'kept, marked Not current');
+  answer({status: 'unavailable', rows: [], calendar: OTHER, message: 'Missing.'});
+  ok(!d.querySelector('.calItem[aria-label*="Synced example c"]'), 'rows of another calendar don’t stay');
+  ok(buttonNamed(calEnd(), 'Try again') && buttonNamed(calEnd(), 'Choose calendar'), 'Try again and Choose calendar');
+  answer({status: 'Calendar unavailable. Choose your church calendar again.', rows: []});
+  ok(/Calendar unavailable/.test(calEnd().textContent), 'an older app’s plain message still shows');
+});
+
+test('Stale saved ID: the first visit re-resolves it; the new calendar is read', async () => {
+  await boot();
+  answer({status: 'unavailable', rows: [], calendar: OTHER, message: 'Missing.'});
+  await visit('Calendar');
+  eq(last().action, 'ensure', 'a stale ID still starts the flow');
+  answer({status: 'connected', request: last().request, calendar: CHURCH, rows: [row('d')]});
+  ok(d.querySelector('.calItem[aria-label*="Synced example d"]'), 'read straight away');
+});
+
+test('Permission undecided: one native prompt, then the same flow continues', async () => {
+  await boot();
+  answer({status: '', rows: []});
+  await visit('Calendar');
+  answer({status: 'asking', request: last().request, rows: []});
+  ok(/Allow Calendar access/.test(calEnd().textContent) && !buttonNamed(calEnd(), 'Connect calendar') && !buttonNamed(calEnd(), 'Try again'), 'waiting for the prompt, no buttons');
+  const before = posted().length;
+  w.dispatchEvent(new w.Event('focus'));
+  eq(posted().length, before, 'no background read while the prompt is open');
+  await sleep(21000);
+  ok(/Allow Calendar access/.test(calEnd().textContent), 'a prompt can take its time: no timeout');
+  answer({status: 'connected', request: last().request, calendar: CHURCH, rows: []});
+  ok(d.querySelector('.calStatus'), 'connected after approval');
+});
+
+test('Denied: explained, Open Privacy Settings, recheck on return; restricted explained', async () => {
+  await boot();
+  answer({status: '', rows: []});
+  await visit('My tasks');
+  answer({status: 'denied', request: last().request, rows: [], message: 'Calendar access is off for Media Tools. Turn it on in System Settings → Privacy & Security → Calendars.'});
+  ok(/Calendar access is off/.test(mineLine().textContent), 'My tasks explains');
+  buttonNamed(mineLine(), 'Open Privacy Settings').click();
+  const trip = last();
+  eq(trip.action, 'settings', 'settings trip');
+  ok(!/Connecting/.test(mineLine().textContent), 'no spinner while the user is in System Settings');
+  // App.swift, on coming back: one recheck under the same request number.
+  answer({status: 'choose', request: trip.request, rows: []});
+  ok(/Choose the church calendar/.test(mineLine().textContent), 'the pending connection resumes');
+  answer({status: 'connected', request: trip.request, calendar: CHURCH, rows: [row('e')]});
+  ok(/Sample Church/.test(mineLine().textContent), 'connected');
+  answer({status: 'restricted', rows: [], message: 'Calendar access is restricted on this Mac.'});
+  ok(/restricted/.test(mineLine().textContent) && !/Synced example e/.test(grid()), 'restricted is not a stale read');
+});
+
+test('No Google source: Internet Accounts guidance and a working Try again', async () => {
+  await boot();
+  answer({status: '', rows: []});
+  await visit('Calendar');
+  answer({status: 'noGoogle', request: last().request, rows: [], message: 'No Google calendar is set up on this Mac. In System Settings → Internet Accounts, turn on Calendars.'});
+  ok(/Internet Accounts/.test(calEnd().textContent), 'explains where');
+  buttonNamed(calEnd(), 'Try again').click();
+  eq(last().action, 'retry', 'Try again sends a request even without a saved calendar');
+  ok(/Connecting/.test(calEnd().textContent), 'and shows it is working');
+  answer({status: 'connected', request: last().request, calendar: CHURCH, rows: []});
+  ok(d.querySelector('.calStatus'), 'connected');
+});
+
+test('A background answer never overrides an open request', async () => {
+  d.querySelector('.calStatus').click();
+  buttonNamed(d.querySelector('.calStatusPop'), 'Change calendar').click();
+  const open = last();
+  answer({status: 'connected', rows: [row('late')], calendar: OTHER});
+  ok(/Connecting/.test(calEnd().textContent) && !d.querySelector('.calItem[aria-label*="Synced example late"]'), 'the background answer is dropped');
+  answer({status: 'connected', request: open.request, calendar: CHURCH, rows: [], cancelled: true});
+  ok(d.querySelector('.calStatus') && !/Connecting/.test(calEnd().textContent), 'the open request ends it');
+});
+
+test('A second request supersedes the first; the first one’s answer is dropped', async () => {
+  await boot();
+  answer({status: 'noGoogle', rows: [], message: 'No Google calendar is set up on this Mac.'});
+  await visit('Calendar');
+  const first = last();
+  answer({status: 'noGoogle', request: first.request, rows: [], message: 'No Google calendar is set up on this Mac.'});
+  buttonNamed(calEnd(), 'Try again').click();
+  const second = last();
+  ok(second.request > first.request, 'numbers rise');
+  answer({status: 'connected', request: first.request, calendar: OTHER, rows: [row('old')]});
+  ok(/Connecting/.test(calEnd().textContent) && !d.querySelector('.calItem[aria-label*="Synced example old"]'), 'the old answer is ignored');
+  answer({status: 'connected', request: second.request, calendar: CHURCH, rows: [row('new')]});
+  ok(d.querySelector('.calItem[aria-label*="Synced example new"]'), 'the newest answer counts');
+});
+
+test('No answer at all never leaves a spinner', async () => {
+  d.querySelector('.calStatus').click();
+  buttonNamed(d.querySelector('.calStatusPop'), 'Read again').click();
+  ok(/Connecting/.test(calEnd().textContent), 'working');
+  await sleep(20500);
+  ok(d.querySelector('.calStatus.stale') && d.querySelector('.calItem[aria-label*="Synced example new"]'), 'gives up: the last read stays, marked Not current');
+  d.querySelector('.calStatus').click();
+  ok(/didn’t answer/.test(d.querySelector('.calStatusPop').textContent) && buttonNamed(d.querySelector('.calStatusPop'), 'Read again'), 'with the reason and Read again');
+  key('Escape');
+  answer({status: '', rows: [], disconnected: true});
+  d.querySelector('[data-focus="cal:connect"]').click();
+  await sleep(20500);
+  ok(/didn’t answer/.test(calEnd().textContent) && buttonNamed(calEnd(), 'Try again'), 'with nothing read: the reason and Try again');
+});
+
+(async () => {
+  let passed = 0;
+  const list = document.getElementById('results');
+  for (const [name, fn] of tests) {
+    const li = document.createElement('li');
+    try { if (!frame) await boot(); await fn(); passed++; li.className = 'pass'; li.textContent = name; }
+    catch (e) { li.className = 'fail'; li.textContent = name + '\n' + e.message; }
+    list.append(li);
+  }
+  document.getElementById('summary').textContent = `${passed} of ${tests.length} passed`;
+})();
+</script>
+</body>
+</html>

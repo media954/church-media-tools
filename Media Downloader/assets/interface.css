@@ -1058,3 +1058,10 @@ body.tools-running #lyricsNav .tab-icon { color: var(--accent); animation: jobPu
 #recentList .recent:hover::after { color: var(--accent); }
 #recentList .recent-empty { padding-block: 12px; }
 #downloadRecent { grid-template-columns: minmax(0,1fr); gap: 6px; margin-top: 16px; }
+
+/* Settings: Open at Login (assets/login.js). One line beside Check for updates; notes only when there's a state. */
+.login-switch { font-weight: 500; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.login-state { display: grid; gap: 4px; justify-items: start; }
+.login-state p { margin: 0; font-size: 12px; line-height: 1.35; }
+.login-error { color: var(--danger); }
+.login-switch input:disabled { opacity: .5; cursor: default; }

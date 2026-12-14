@@ -40,7 +40,8 @@ function harness(cap, empty) {
   ], services: [], remote: [], sources: []};
   if (empty) planner.tasks = [];
   const replies = {
-    '/dashboard': () => planner,
+    // Synced work from a task source (not the church calendar): a test sets window.__remote, then vf.reloadHome().
+    '/dashboard': () => window.__remote ? {...planner, remote: window.__remote} : planner,
     '/history': () => Array.from({length: 40}, (_, i) => ({title: 'Made-up download ' + (i + 1), file: '/made/up/' + i + '.mp4',
       date: '2030-01-01 10:00', request: {kind: 'mp4', url: 'https://example.invalid/' + i}})), '/active': () => ({}), '/preferences': () => ({}),
     '/engine': () => ({version: '2030.1.1', source: 'bundled', bundled: '2030.1.1', latest: '2030.1.1', error: ''}),
@@ -123,34 +124,41 @@ test('Hovering the row below floats one icon at a time: no preview, nothing open
   await settled('History after a hover');
 });
 
-test('Full screen shows Today, Projects, Services and Calendar together, and leaves again', async () => {
+test('Full screen keeps one list of current work; the dock reaches everything else', async () => {
   click('homeNav');
   w.vf.setFullScreen(true);
   await sleep(30);
   ok(d.getElementById('homeTab').classList.contains('hubFull'), 'full screen is on');
-  eq([...d.querySelectorAll('.hubOverview')].map(b => b.getAttribute('aria-label')), ['Projects', 'Services', 'Calendar'], 'the panels');
-  ok(d.querySelectorAll('#hubGrid .hubRow').length >= 1, 'Today is there too');
-  ok(d.querySelector('.hubMiniDay[aria-current=date]'), 'today is marked in the month');
-  d.querySelector('.hubOverview[aria-label=Projects] .hubOverviewRow').click();
+  eq(d.querySelectorAll('.hubOverview, .hubMiniMonth, .hubMiniDay').length, 0, 'no overview columns or mini calendar');
+  eq(d.querySelectorAll('#hubGrid .hubMain').length, 1, 'a single primary list');
+  ok(d.querySelectorAll('#hubGrid .hubRow').length >= 1, 'today’s work is there');
+  ok(!d.querySelector('.hubWeekButton').hidden, 'View the week is in the header');
+  for (const name of ['My tasks', 'Projects', 'Services', 'Calendar']) ok(dock(name), name + ' is in the dock');
+  dock('Projects').click();
   await sleep(30);
-  eq(d.getElementById('hubTitle').textContent, 'Sample', 'a project opens from its row');
-  click('homeNav');
-  const day = d.querySelectorAll('.hubMiniDay')[5];
-  day.click();
-  eq(d.querySelector('.calCell.selected .calNum').textContent,'6','mini month opens the chosen date in Month');
+  eq(d.getElementById('hubTitle').textContent, 'Projects', 'Projects opens from the dock');
   click('homeNav');
   w.vf.setFullScreen(false);
   await sleep(30);
-  eq(d.querySelectorAll('.hubOverview').length, 0, 'out of full screen, the panels go');
   await settled('after full screen');
 });
 
-test('Empty fullscreen Home keeps all destinations and a working Add action', async () => {
+test('Empty fullscreen Home keeps all destinations, View the week and a working Add action', async () => {
   const old = {frame,w,d};
   try {
     await boot(true);
     w.vf.setFullScreen(true);
-    ok(d.querySelectorAll('.hubOverview').length === 3,'overview sections');
+    await sleep(30);
+    eq(d.querySelectorAll('.hubOverview').length, 0, 'no overview sections');
+    eq(d.querySelectorAll('#hubNav .hubNavItem').length, 4, 'all destinations in the dock');
+    ok(!d.querySelector('.hubWeekButton').hidden, 'View the week shows with no tasks');
+    eq(d.querySelector('.hubUpcoming'), null, 'no Upcoming without future work');
+    d.querySelector('.hubWeekButton').click();
+    await sleep(30);
+    ok(d.getElementById('homeTab').classList.contains('calView') && d.querySelector('.calWeekView'), 'it opens the week');
+    ok(/Back to month/.test(d.querySelector('[data-focus="cal:mode"]').textContent), 'with Back to month');
+    click('homeNav');
+    await sleep(30);
     d.querySelector('.hubEmpty button').click();
     ok(d.querySelector('dialog[open]'),'Add opens an editor');
   } finally {
@@ -453,12 +461,14 @@ test('The house marks the workspace; only the opened bottom destination is selec
 test('Today shows only overdue and due today, with a direct View the week', async () => {
   click('homeNav');
   const row = {key:'sample',title:'Future example',due:dayKey(7),source:'Slack'};
-  w.vfCalendarResult({status:'connected',rows:[row,row]});
+  w.__remote = [row, row];
+  await w.vf.reloadHome();
   eq(d.querySelectorAll('#hubGrid .hubRow').length,2,'only overdue and today');
   eq([...d.querySelectorAll('#hubGrid .hubGroup')].map(h => h.textContent),['Overdue1','Today1'],'short headings with counts');
   const week = d.querySelector('.hubWeekButton');
   ok(week && !week.hidden && week.textContent === 'View the week','View the week on Home');
-  w.vfCalendarResult({status:'',rows:[]});
+  w.__remote = null;
+  await w.vf.reloadHome();
 });
 
 test('Calendar opens to this month: Sunday first, complete weeks, titles inside the dates', async () => {
@@ -545,33 +555,105 @@ test('Home → View the week → Back to month keeps the place, across weeks', a
 });
 
 test('Synced deadlines: one row per source item, no disabled checkbox, a detail that says where it changes', async () => {
-  const rows = [{key:'k1',title:'Same title',due:dayKey(0),source:'Slack',link:'https://example.invalid/1'},
+  w.__remote = [{key:'k1',title:'Same title',due:dayKey(0),source:'Slack',link:'https://example.invalid/1'},
                 {key:'k1',title:'Same title',due:dayKey(0),source:'Slack',link:'https://example.invalid/1'},
                 {key:'k2',title:'Same title',due:dayKey(0),source:'Slack',link:'https://example.invalid/2',acknowledged:true}];
-  w.vfCalendarResult({status:'connected',rows});
   click('homeNav');
-  await sleep(20);
+  await w.vf.reloadHome();
   const synced = [...d.querySelectorAll('#hubGrid .hubRow.synced')];
   eq(synced.length,2,'repeats of one key appear once; equal titles stay two');
   ok(!d.querySelector('#hubGrid input[type=checkbox]:disabled'),'no disabled checkboxes');
   ok(!/read only/.test(d.getElementById('hubGrid').textContent),'no repeated “read only”');
   synced[1].querySelector('.hubTitle').click();
   const pop = d.querySelector('.taskPop');
-  ok(/Media Tools only reads it/.test(pop.textContent),'ownership is explained in the detail');
+  ok(/Media Tools only reads it/.test(pop.textContent) && !/church calendar/.test(pop.textContent),'ownership is explained in the detail');
   ok(/Open · Acknowledged/.test(pop.textContent),'acknowledged is not completed');
   ok(![...pop.querySelectorAll('button')].some(b => /Complete/.test(b.textContent)),'no fake completion');
   ok(!/Open in Slack/.test(pop.textContent),'not a Slack address: no Open in Slack');
   ok(/Copy link/.test(pop.textContent) && /Star/.test(pop.textContent),'copy link and star');
   key('Escape');
   eq(focused(),'task:k2','focus returns to the row');
-  w.vfCalendarResult({status:'Calendar unavailable. Choose your church calendar again.',rows:[]});
-  eq(d.querySelectorAll('#hubGrid .hubRow.synced').length,2,'a failed read keeps the last good deadlines');
-  ok(/couldn’t be read just now/.test(d.getElementById('hubGrid').textContent),'and says they are not current');
-  dock('Calendar').click();
-  eq(d.querySelector('.calStatus').textContent,'Not current','the calendar says so too');
-  w.vfCalendarResult({status:'',rows:[]});
+  w.__remote = null;
+  await w.vf.reloadHome();
+  eq(d.querySelectorAll('#hubGrid .hubRow.synced').length,0,'gone when the source drops them');
+});
+
+test('Church calendar deadlines live only in Calendar: never Home, Upcoming, My tasks, search or Projects', async () => {
+  // Due today, in two days and in two months; one shares its title with a local task.
+  const rows = [{key:'VF-MEDIA-TASK:c1',title:'Made-up task for today',due:dayKey(0),source:'Slack',project:'Sample',link:'https://example.invalid/c1'},
+                {key:'VF-MEDIA-TASK:c2',title:'Calendar-only soon',due:dayKey(2),source:'Slack',project:'Sample',link:'https://example.invalid/c2'},
+                {key:'VF-MEDIA-TASK:c3',title:'Calendar-only later',due:dayKey(60),source:'Slack',link:'https://example.invalid/c3'}];
   click('homeNav');
-  eq(d.querySelectorAll('#hubGrid .hubRow.synced').length,0,'disconnecting clears them');
+  w.vfCalendarResult({status:'connected',rows});
+  await sleep(20);
+  const grid = () => d.getElementById('hubGrid').textContent;
+  eq([...d.querySelectorAll('#hubGrid .hubTitle')].filter(t => t.textContent === 'Made-up task for today').length,1,'the local task with the same title stays, once');
+  eq(d.querySelectorAll('#hubGrid .hubRow.synced').length,0,'no calendar rows on Home');
+  ok(!/Calendar-only/.test(grid()),'nothing from the calendar on Home');
+  eq(d.querySelector('.hubUpcoming'),null,'Upcoming doesn’t count calendar deadlines');
+  ok(!/[Cc]hurch calendar/.test(grid()),'no calendar status on Home');
+  dock('My tasks').click();
+  ok(!/Calendar-only/.test(d.querySelector('.mineResults').textContent),'not in My tasks');
+  const search = d.querySelector('[data-focus="mine:search"]');
+  search.value = 'Calendar-only';
+  search.dispatchEvent(new Event('input'));
+  ok(/0 tasks/.test(d.querySelector('.mineCount').textContent),'search doesn’t find them');
+  dock('Projects').click();
+  ok(/0 of 2 done/.test(grid()),'Projects counts only real tasks');
+  dock('Calendar').click();
+  const cell = d.querySelector(`[data-focus="day:${dayKey(0)}"]`).closest('.calCell');
+  eq([...cell.querySelectorAll('.calTitle')].filter(t => t.textContent === 'Made-up task for today').length,2,'Calendar shows the local task and the deadline');
+  const item = [...cell.querySelectorAll('.calItem')].find(b => b.dataset.focus === 'item:task:VF-MEDIA-TASK:c1') || [...cell.querySelectorAll('.calItem')].find(b => /from Slack/.test(b.getAttribute('aria-label')));
+  ok(item,'the deadline is in today’s cell');
+  item.click();
+  ok(/through your church calendar/.test(d.querySelector('.taskPop').textContent),'its detail says where it comes from');
+  key('Escape');
+  w.vfCalendarResult({status:'Calendar unavailable. Choose your church calendar again.',rows:[]});
+  ok(/Not current/.test(d.querySelector('.calStatus')?.textContent || ''),'a failed read keeps them in Calendar, marked not current');
+  ok(/Made-up task for today/.test(cell.ownerDocument.querySelector(`[data-focus="day:${dayKey(0)}"]`).closest('.calCell').textContent),'still shown');
+  w.vfCalendarResult({status:'',rows:[]});
+  ok(!d.querySelector('.calItem[aria-label*="from Slack"]'),'disconnecting clears them');
+  click('homeNav');
+});
+
+test('Upcoming: a few date · count pairs from the whole future queue, first title, opens that day in My tasks', async () => {
+  const old = {frame,w,d};
+  try {
+    await boot(true);
+    eq(d.querySelector('.hubUpcoming'),null,'no future work: no Upcoming');
+    ok(!d.querySelector('.hubWeekButton').hidden,'View the week with no tasks');
+    const add = async (title, due) => {
+      click('hubNew');
+      d.getElementById('hubName').value = title;
+      d.getElementById('hubDue').value = due;
+      d.getElementById('hubForm').requestSubmit();
+      for (let i = 0; i < 40 && d.getElementById('hubDialog').open; i++) await sleep(20);
+      for (let i = 0; i < 40 && w.document.getElementById('hubGrid').inert; i++) await sleep(20);
+    };
+    await add('Soon made-up task', dayKey(2));
+    await add('Second soon task', dayKey(2));
+    await add('Much later made-up task', dayKey(60));
+    ok(/Nothing due today/.test(d.getElementById('hubGrid').textContent),'nothing due today, and Home still works');
+    const pairs = [...d.querySelectorAll('.hubUpcomingDay')];
+    eq(pairs.length,2,'one pair per populated date, no empty days');
+    ok(/ · 2/.test(pairs[0].textContent) && /(Soon made-up|Second soon) task/.test(pairs[0].textContent),'the nearest: count and first title: ' + pairs.map(p => p.textContent).join(' | '));
+    ok(/ · 1$/.test(pairs[1].textContent),'two months out still counts');
+    ok(!/days/.test(d.querySelector('.hubUpcoming').textContent),'no bare countdown');
+    pairs[0].click();
+    eq(d.getElementById('hubTitle').textContent,'My tasks','opens My tasks');
+    eq(d.querySelectorAll('.mineResults .hubRow').length,2,'with that day’s tasks');
+    const chip = d.querySelector('.mineChip');
+    ok(chip && /^Due /.test(chip.textContent),'the day filter shows: ' + chip?.textContent);
+    chip.click();
+    eq(d.querySelectorAll('.mineResults .hubRow').length,3,'and comes off in one click');
+    click('homeNav');
+    dock('My tasks').click();
+    eq(d.querySelectorAll('.mineChip').length,0,'a fresh visit shows everything open');
+    eq(d.querySelectorAll('.mineResults .hubRow').length,3,'two days and two months out');
+  } finally {
+    if (frame !== old.frame) frame.remove();
+    ({frame,w,d} = old);
+  }
 });
 
 test('Refreshes while editing never close the editor or lose the draft', async () => {
@@ -582,9 +664,13 @@ test('Refreshes while editing never close the editor or lose the draft', async (
   ok(d.getElementById('hubDialog').open,'the editor stays open');
   eq(d.getElementById('hubName').value,'Draft in progress','the draft stays');
   click('hubCancel');
+  dock('Calendar').click();
+  d.querySelector('[data-focus="cal:mode"]').click();
+  let text = d.getElementById('hubGrid').textContent;
+  if (!text.includes('Refresh 4')) { d.querySelector('[data-focus="cal:next"]').click(); text = d.getElementById('hubGrid').textContent; }
+  ok(text.includes('Refresh 4') && !text.includes('Refresh 0'),'the latest read shows in Calendar once it closes');
   dock('My tasks').click();
-  const text = d.getElementById('hubGrid').textContent;
-  ok(text.includes('Refresh 4') && !text.includes('Refresh 0'),'the latest read shows once it closes');
+  ok(!d.getElementById('hubGrid').textContent.includes('Refresh'),'and never in My tasks');
   const search = d.querySelector('[data-focus="mine:search"]');
   search.focus();
   search.value = 'Refr';
@@ -597,7 +683,8 @@ test('Refreshes while editing never close the editor or lose the draft', async (
 });
 
 test('My tasks: filters show, survive a detail, come off and reset; View all keeps Home’s scope; stars stay local', async () => {
-  w.vfCalendarResult({status:'connected',rows:[{key:'s1',title:'Synced overdue example',due:dayKey(-3),source:'Slack',link:'https://example.invalid/s1'}]});
+  w.__remote = [{key:'s1',title:'Synced overdue example',due:dayKey(-3),source:'Slack',link:'https://example.invalid/s1'}];
+  await w.vf.reloadHome();
   dock('My tasks').click();
   eq(d.getElementById('hubTitle').textContent,'My tasks','consistent name');
   const count = () => d.querySelectorAll('.mineResults .hubRow').length;
@@ -621,7 +708,8 @@ test('My tasks: filters show, survive a detail, come off and reset; View all kee
   click('homeNav');
   dock('My tasks').click();
   eq(d.querySelectorAll('.mineChip').length,0,'a fresh visit starts with Open');
-  w.vfCalendarResult({status:'',rows:[]});
+  w.__remote = null;
+  await w.vf.reloadHome();
   click('homeNav');
 });
 

@@ -1,5 +1,6 @@
 import json,shlex,tempfile,unittest,zipfile
 from pathlib import Path,PurePosixPath
+from unittest import mock
 import updater
 TEXT=lambda url:'1.8.1\n'
 COMMIT={'sha':'a'*40,'commit':{'message':'Add lyrics page\n\nDetails','committer':{'date':'2026-12-07T10:00:00Z'}}}
@@ -93,6 +94,20 @@ class UpdaterTests(unittest.TestCase):
   (storage/'updates'/'swap-failed.txt').write_text('mv: Permission denied')
   self.assertIn('Permission denied',updater.check(root,lambda url:COMMIT,storage,TEXT)['last_error'])
   self.assertEqual(updater.check(root,lambda url:COMMIT,storage,TEXT)['last_error'],'')
+ def test_failed_check_keeps_last_swap_failure(self):
+  root=self.tool('a'*40);storage=self.base/'storage';(storage/'updates').mkdir(parents=True)
+  marker=storage/'updates'/'swap-failed.txt';marker.write_text('mv: Permission denied')
+  def offline(url):raise OSError('offline')
+  with self.assertRaises(RuntimeError):updater.check(root,offline,storage,TEXT)
+  self.assertTrue(marker.exists(),'an offline check must not lose the installation error')
+  self.assertIn('Permission denied',updater.check(root,lambda url:COMMIT,storage,TEXT)['last_error'])
+  self.assertFalse(marker.exists())
+ def test_new_update_attempt_clears_last_swap_failure(self):
+  storage=self.base/'storage';(storage/'updates').mkdir(parents=True)
+  marker=storage/'updates'/'swap-failed.txt';marker.write_text('mv: Permission denied')
+  with mock.patch.object(updater,'latest',side_effect=RuntimeError('Could not reach GitHub: offline')):
+   with self.assertRaises(RuntimeError):updater.update({},{},None,self.tool('a'*40),storage)
+  self.assertFalse(marker.exists())
  def test_app_bundle(self):
   self.assertEqual(updater.app_bundle(self.tool()),self.base/'Media Tools.app')
   self.assertIsNone(updater.app_bundle(self.base/'repo'/'Media Downloader'))

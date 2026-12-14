@@ -2,6 +2,17 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.31.0: Focused Home, calendar connection and Open at Login
+
+- Home shows one list of overdue and due-today work in every window size; full screen no longer adds columns or a mini calendar.
+- A quiet Upcoming line shows the next dates with work ("Tue 15 · 2"); a click shows that day in My tasks.
+- Church calendar deadlines appear only in Calendar, not on Home, in My tasks, search or Projects.
+- Connecting the church calendar is one flow from Calendar or My tasks: it asks for access once, picks the Google calendar when it can tell, and otherwise asks you to choose.
+- Try again, Cancel, Disconnect and coming back from System Settings all finish with a clear message.
+- New Settings switch: Open at Login.
+- The Video link field no longer shows a blinking caret until you click or tab into it; Cmd+V on Download still pastes a link.
+- A failed update's reason survives an offline check, Cancel refuses finished jobs, and a damaged History never breaks the window.
+
 ## 1.30.1: Smoother Home and a round of fixes
 
 - The dock's dot follows your motion speed and no longer slides in from the edge. Pressing an icon gives feedback, and labels stay sharp on hover.

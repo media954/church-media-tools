@@ -604,7 +604,8 @@
     show('updateNow', false);
     $('updateHeadline').textContent = 'Checking GitHub…';
     $('updateDetail').textContent = '';
-    // The server reports a failed install only once, so keep saying it on later checks.
+    // The server clears a failed install's report once a successful check has delivered it, so keep saying
+    // it here (a failed check included) until a new attempt starts.
     $('updateMessage').textContent = updateFailure;
     try {
       const r = await vf.api('/update/check', {});
@@ -630,6 +631,10 @@
     } catch (error) {
       $('updateHeadline').textContent = 'Could not check for updates';
       $('updateDetail').textContent = error.message;
+      if (updateFailure) {
+        $('updateMessage').textContent = updateFailure;
+        show('updateDetails', true);
+      }
     } finally {
       checking = false;
       lastChecked = Date.now();

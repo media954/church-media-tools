@@ -107,6 +107,24 @@ def history_records():
     except FileNotFoundError:
         return []
 
+def history_rows():
+    """History for readers: only rows with a file path, and only text where the page expects text.
+    A damaged file (bad JSON, or a root that isn't a list, such as null) raises ValueError, like the
+    writers, so every reader treats it the same way; the next download keeps the old file aside."""
+    records=history_records()
+    if not isinstance(records,list): raise ValueError('History is not a list')
+    rows=[]
+    for record in records:
+        if not isinstance(record,dict) or not isinstance(record.get('file'),str): continue
+        row={k:v for k,v in record.items() if not (k in ('title','date') and not isinstance(v,str))}
+        request=row.get('request')
+        if 'request' in row and not isinstance(request,dict): del row['request']
+        elif isinstance(request,dict):
+            row['request']={k:v for k,v in request.items()
+                            if not (k in ('url','site','kind','title') and not isinstance(v,str))}
+        rows.append(row)
+    return rows
+
 ACCENTS=('blue','violet','mint','apricot','sky','coral')
 # The named accents of 1.6–1.26, as hues of the one accent (the same lightness and colourfulness).
 ACCENT_HUES={'blue':274,'sky':235,'violet':301,'mint':170,'apricot':60,'coral':32}
@@ -944,10 +962,10 @@ def same_file(a,b):
 
 def record_for(path):
     """The History row for a saved file, if this recording was downloaded here."""
-    try: records=history_records()
+    try: records=history_rows()
     except (OSError,ValueError): return None
-    for record in records if isinstance(records,list) else []:
-        if isinstance(record,dict) and isinstance(record.get('file'),str) and same_file(record['file'],path):
+    for record in records:
+        if same_file(record['file'],path):
             return record
     return None
 
@@ -1228,13 +1246,12 @@ def lyrics_paths():
 
 def lyrics_state():
     state=lyrics.status(lyrics_paths(),platform.machine())
-    try: records=history_records()
+    try: records=history_rows()
     except (OSError, ValueError): records=[]
     recent=[]
-    for record in records if isinstance(records,list) else []:
-        if not isinstance(record,dict): continue
-        path=record.get('file')
-        if isinstance(path,str) and path.lower().endswith(MEDIA_SUFFIXES) and Path(path).is_file():
+    for record in records:
+        path=record['file']
+        if path.lower().endswith(MEDIA_SUFFIXES) and Path(path).is_file():
             recent.append({'file':path,'title':record.get('title') or Path(path).stem,'name':Path(path).name})
         if len(recent)==7: break
     # Use latest download: the newest saved recording that is still there (History lists only
@@ -1539,9 +1556,8 @@ class Handler(BaseHTTPRequestHandler):
         p=urlparse(self.path)
         if p.path=='/' and parse_qs(p.query).get('token')==[TOKEN]:
             try:
-                records = history_records()
-                # A damaged History (valid JSON but not a list) must never keep the window from opening.
-                recent = [r for r in records if isinstance(r, dict)][:7] if isinstance(records, list) else []
+                # A damaged History (bad JSON, a null or other non-list root) must never keep the window from opening.
+                recent = history_rows()[:7]
             except (OSError, ValueError):
                 recent = []
             # JSON stays inert inside the script element, including user-controlled media titles.
@@ -1572,7 +1588,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200,client_preferences())
         elif p.path=='/history' and self.headers.get('X-Token')==TOKEN:
             try:
-                records=[r for r in history_records() if isinstance(r,dict) and isinstance(r.get('file'),str)]
+                records=history_rows()
                 # Each row says whether its file is still there, so History can say so in place.
                 self.reply(200,[dict(r,missing=not Path(r['file']).exists()) for r in records])
             except (OSError, ValueError): self.reply(500,{'error':'History could not be read. It will start again with your next download; the old file is kept.'})
@@ -1632,18 +1648,19 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/cancel':
                 with LOCK:
                     job=JOBS.get(req.get('job'))
-                    if job is None: raise ValueError('That job has already finished.')
+                    # A retained finished job (done, cancelled or error) is left exactly as it is.
+                    if job is None or job.get('state')!='running': raise ValueError('That job has already finished.')
                     job['cancel']=True; proc=job.get('proc')
                     if proc and proc.poll() is None:
                         try: os.killpg(proc.pid,signal.SIGTERM)
                         except ProcessLookupError: pass   # it ended on its own just now
                 result={'ok':True}
             elif self.path=='/folder':
-                try: records=history_records()
-                except ValueError: records=[]
+                try: records=history_rows()
+                except (OSError,ValueError): records=[]
                 path=req.get('file') or JOBS.get(req.get('job'),{}).get('file')
                 made=lambda j: path==j.get('file') or path in (((j.get('result') or {}).get('files') or {}).values())
-                if not path or not (any(isinstance(r,dict) and r.get('file')==path for r in records) or any(made(j) for j in JOBS.values())): raise ValueError('Choose a completed download.')
+                if not path or not (any(r['file']==path for r in records) or any(made(j) for j in JOBS.values())): raise ValueError('Choose a completed download.')
                 if not Path(path).exists(): raise ValueError('This file has been moved or deleted.')
                 subprocess.run(['open','-R',path],check=True); result={'ok':True}
             elif self.path=='/open-folder':

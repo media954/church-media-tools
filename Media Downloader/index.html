@@ -11,6 +11,7 @@
   <script src="/assets/tools.js" defer></script>
   <script src="/assets/work.js" defer></script>
   <script src="/assets/dashboard.js" defer></script>
+  <script src="/assets/login.js" defer></script>
 </head>
 <body>
 <!-- One pictogram per destination, drawn on a 24 × 24 grid; shown in the tab and again on its page. -->
@@ -344,8 +345,10 @@
             <button id="updateCancel" class="danger hidden">Cancel update</button>
             <button id="updateNow" class="primary hidden">Update now</button>
             <button id="updateRestart" class="primary hidden">Try restarting again</button>
+            <label id="loginRow" class="switch-tile switch-row login-switch" title="Opens Media Tools to Home when you sign in to this Mac.">Open at Login<input type="checkbox" id="loginSwitch" role="switch" aria-describedby="loginAbout loginNote loginError" disabled><span id="loginAbout" class="sr-only">Opens Media Tools to Home when you sign in to this Mac.</span></label>
           </div>
         </div>
+        <div id="loginState" class="login-state"><p id="loginNote" class="muted hidden" role="status"></p><p id="loginError" class="login-error hidden" role="alert"></p><button id="loginOpenSettings" type="button" class="hidden">Open Login Items</button></div>
         <details id="updateDetails" class="job-details hidden"><summary>Details</summary><pre id="updateLog"></pre></details>
       </div>
       <h3 class="section-label">Downloading</h3>

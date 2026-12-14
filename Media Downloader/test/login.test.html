@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings: Open at Login</title>
+<!-- Run by scripts/run_tests.py (set "login") in headless Edge. The Settings row is taken from the real
+     index.html and assets/login.js runs against a pretend macOS (SMAppService) behind the loginItem bridge.
+     These are mocks: they say nothing about what macOS itself does. -->
+</head>
+<body>
+<p id="summary">running</p>
+<ol id="results"></ol>
+<script>
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+const ok = (v, what) => { if (!v) throw new Error(what); };
+const eq = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const until = async (check, what, ms = 3000) => {
+  const end = Date.now() + ms;
+  while (!check()) { if (Date.now() > end) throw new Error('timed out: ' + what); await sleep(10); }
+};
+
+let page = '', card = '';
+const ready = (async () => {
+  page = await (await fetch('../index.html', {cache: 'no-store'})).text();
+  const doc = new DOMParser().parseFromString(page, 'text/html');
+  card = doc.getElementById('loginRow').outerHTML + doc.getElementById('loginState').outerHTML;
+})();
+
+// The pretend macOS, the same rules as loginItem() in App.swift. os: {status, approval, fail, silent, bridge}.
+function mock(os) {
+  window.__os = os;
+  window.__posts = [];
+  if (os.bridge === false) return;
+  const reply = r => setTimeout(() => window.vfLoginItem(r), 30);
+  window.webkit = {messageHandlers: {loginItem: {postMessage(m) {
+    __posts.push(m);
+    if (os.silent) return;
+    if (os.unsupported) { reply({status: 'unsupported'}); return; }
+    let error = '';
+    if (m.action === 'enable' && os.status !== 'enabled' && os.status !== 'requiresApproval') {
+      if (os.fail) error = os.fail; else os.status = os.approval ? 'requiresApproval' : 'enabled';
+    }
+    if (m.action === 'disable' && (os.status === 'enabled' || os.status === 'requiresApproval')) os.status = 'notRegistered';
+    if (m.action === 'openSettings') return;
+    reply(error ? {status: os.status, error} : {status: os.status});
+  }}}};
+}
+
+async function open(os, before = '') {
+  await ready;
+  const frame = document.createElement('iframe');
+  frame.srcdoc = `<!doctype html><html><head><style>.hidden{display:none}</style></head><body>${card}
+<script>${before}<\/script><script>(${mock})(${JSON.stringify(os)})<\/script>
+<script src="${new URL('../assets/login.js', location.href)}"><\/script></body></html>`;
+  document.body.append(frame);
+  await new Promise(r => frame.addEventListener('load', r, {once: true}));
+  const w = frame.contentWindow, d = w.document;
+  const el = id => d.getElementById(id);
+  const shown = id => !el(id).classList.contains('hidden') && el(id).textContent.trim() !== '';
+  return {w, d, os: w.__os, posts: w.__posts, box: el('loginSwitch'), note: el('loginNote'), error: el('loginError'),
+    button: el('loginOpenSettings'), shown, frame,
+    settle: () => until(() => el('loginSwitch').getAttribute('aria-busy') === 'false', 'macOS answers')};
+}
+
+test('index.html has the row, the copy and the script', async () => {
+  await ready;
+  ok(/<script src="\/assets\/login\.js" defer><\/script>/.test(page), 'login.js is loaded');
+  ok(card.includes('Open at Login') && card.includes('Opens Media Tools to Home when you sign in to this Mac.'), 'label and hint');
+  ok(/id="loginNote"[^>]*role="status"/.test(card) && /id="loginError"[^>]*role="alert"/.test(card), 'live regions');
+  ok(/id="loginSwitch"[^>]*role="switch"/.test(card), 'a switch');
+  const at = id => page.indexOf(`id="${id}"`);
+  ok(at('loginRow') > at('updateCheck') && at('loginRow') < at('updateDetails'), 'in the Updates card, beside Check for updates');
+});
+
+test('Off: asks macOS on load, shows off, never turns itself on', async () => {
+  const t = await open({status: 'notRegistered'});
+  eq(t.posts[0], {action: 'status'}, 'first message');
+  ok(t.box.disabled && t.box.getAttribute('aria-busy') === 'true' && !t.shown('loginNote'), 'disabled and busy while asking, no extra line');
+  await t.settle();
+  ok(!t.box.checked && !t.box.disabled, 'off and usable');
+  ok(!t.shown('loginNote') && !t.shown('loginError') && t.button.classList.contains('hidden'), 'nothing else shown');
+  await sleep(100);
+  ok(!t.posts.some(p => p.action === 'enable'), 'no automatic registration');
+});
+
+test('On: shows what macOS reports', async () => {
+  const t = await open({status: 'enabled'});
+  await t.settle();
+  ok(t.box.checked && !t.box.disabled, 'on');
+  ok(!t.shown('loginError') && !t.shown('loginNote'), 'quiet');
+});
+
+test('Turning on and off: disabled while in flight, success only after macOS answers', async () => {
+  const t = await open({status: 'notRegistered'});
+  await t.settle();
+  t.box.click();
+  eq(t.posts.at(-1), {action: 'enable'}, 'asks to register');
+  ok(!t.box.checked && t.box.disabled, 'still off and disabled until macOS answers');
+  t.box.click();
+  eq(t.posts.filter(p => p.action !== 'status').length, 1, 'a second click while waiting sends nothing');
+  await t.settle();
+  ok(t.box.checked && !t.box.disabled && t.os.status === 'enabled', 'on');
+  t.box.click();
+  eq(t.posts.at(-1), {action: 'disable'}, 'asks to unregister');
+  ok(t.box.checked && t.box.disabled, 'still on until macOS answers');
+  await t.settle();
+  ok(!t.box.checked && t.os.status === 'notRegistered', 'off');
+});
+
+test('Waiting for approval: says so and opens Login Items', async () => {
+  const t = await open({status: 'notRegistered', approval: true});
+  await t.settle();
+  t.box.click();
+  await t.settle();
+  eq(t.note.textContent, 'Waiting for approval in System Settings › Login Items.', 'pending note');
+  ok(!t.shown('loginError'), 'not an error');
+  ok(!t.button.classList.contains('hidden') && t.button.textContent === 'Open Login Items', 'button shown');
+  t.button.click();
+  eq(t.posts.at(-1), {action: 'openSettings'}, 'opens System Settings');
+  t.box.click();
+  eq(t.posts.at(-1), {action: 'disable'}, 'can still be turned off while pending');
+  await t.settle();
+  ok(!t.box.checked && t.button.classList.contains('hidden'), 'off again');
+});
+
+test('Unsupported (macOS before 13) gives manual guidance', async () => {
+  const t = await open({unsupported: true});
+  await t.settle();
+  ok(t.box.disabled && !t.box.checked, 'switch off and disabled');
+  eq(t.note.textContent, 'Add Media Tools in System Settings › General › Login Items.', 'manual guidance');
+  t.w.dispatchEvent(new Event('focus'));
+  await t.settle();
+  ok(t.box.disabled && !t.box.checked, 'focus doesn’t change it');
+});
+
+test('No bridge (a plain browser, not the Mac app): no control, nothing claimed', async () => {
+  const t = await open({bridge: false});
+  await sleep(60);
+  ok(t.d.getElementById('loginRow').classList.contains('hidden'), 'the switch is hidden');
+  ok(!t.box.checked && !t.shown('loginNote') && !t.shown('loginError'), 'nothing shown as on, no lines added');
+  t.w.dispatchEvent(new Event('focus'));
+  ok(!t.box.checked, 'focus changes nothing');
+});
+
+test('Failure: the error shows inline and the switch stays off', async () => {
+  const t = await open({status: 'notRegistered', fail: 'Operation not permitted.'});
+  await t.settle();
+  t.box.click();
+  await t.settle();
+  ok(!t.box.checked && !t.box.disabled, 'off and usable again');
+  eq(t.error.textContent, 'Operation not permitted.', 'the error');
+  eq(t.error.getAttribute('role'), 'alert', 'announced');
+  t.os.fail = '';
+  t.box.click();
+  await t.settle();
+  ok(t.box.checked && !t.shown('loginError'), 'a retry clears it');
+});
+
+test('macOS can’t find the app, or answers nonsense: shown, never success', async () => {
+  const t = await open({status: 'notFound'});
+  await t.settle();
+  ok(!t.box.checked && t.shown('loginNote') && !t.button.classList.contains('hidden'), 'guidance and button');
+  t.w.vfLoginItem({status: 'maybe'});
+  ok(!t.box.checked && t.shown('loginError'), 'unexpected answer is an error');
+});
+
+test('A saved preference is never treated as the answer', async () => {
+  const saved = `try { localStorage.setItem('openAtLogin', 'true'); localStorage.setItem('loginItem', 'enabled'); } catch (e) {}`;
+  const t = await open({status: 'notRegistered', silent: true}, saved);
+  ok(!t.box.checked && t.box.disabled, 'nothing shown as on before macOS answers');
+  t.w.vfLoginItem({status: 'notRegistered'});
+  ok(!t.box.checked, 'macOS says off: off');
+});
+
+test('No answer from macOS: stops waiting and says so', async () => {
+  const t = await open({status: 'enabled', silent: true});
+  await until(() => t.shown('loginError'), 'gives up', 15000);
+  ok(!t.box.checked && t.box.disabled, 'unknown: not shown as on, and nothing to toggle');
+  ok(!t.shown('loginNote'), 'no longer says it is checking');
+});
+
+test('Rechecks when the window comes back: removal in System Settings shows', async () => {
+  const t = await open({status: 'enabled'});
+  await t.settle();
+  ok(t.box.checked, 'on');
+  t.os.status = 'notRegistered';   // the user removed it in System Settings
+  const before = t.posts.length;
+  t.w.dispatchEvent(new Event('focus'));
+  eq(t.posts.slice(before), [{action: 'status'}], 'asks again on focus');
+  await t.settle();
+  ok(!t.box.checked, 'now off');
+  t.os.status = 'enabled';
+  t.w.vfLoginItem({status: 'enabled'});   // App.swift pushes the status when the app becomes active
+  ok(t.box.checked, 'a pushed status shows too');
+});
+
+(async () => {
+  let passed = 0;
+  const list = document.getElementById('results');
+  for (const [name, fn] of tests) {
+    const li = document.createElement('li');
+    try { await fn(); passed++; li.className = 'pass'; li.textContent = name; }
+    catch (e) { li.className = 'fail'; li.textContent = name + '\n' + e.message; }
+    list.append(li);
+  }
+  for (const f of document.querySelectorAll('iframe')) f.remove();
+  document.getElementById('summary').textContent = `${passed} of ${tests.length} passed`;
+})();
+</script>
+</body>
+</html>

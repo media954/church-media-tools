@@ -111,6 +111,27 @@
     return out;
   }
 
+  /* Upcoming on Home: the next `days` dates after today that have open work, from the whole queue (never just
+     what didn't fit): [{due, label, count, first}]. label is short: "Tue 15" within two weeks, else "Feb 12". */
+  function upcoming(queueRows, today, days, locale) {
+    const now = dayNumber(today), out = [];
+    for (const row of queueRows) {
+      const d = dayNumber(row.due);
+      if (d === null || d <= now || row.done) continue;
+      const hit = out.find(x => x.due === row.due);
+      if (hit) { hit.count++; continue; }
+      out.push({due: row.due, d, count: 1, first: row.title});
+    }
+    out.sort((a, b) => a.d - b.d);
+    return out.slice(0, days).map(({due, d, count, first}) => {
+      const date = dayDate(due);
+      const label = d - now < 14
+        ? date.toLocaleDateString(locale, {weekday: 'short'}) + ' ' + date.getDate()
+        : date.toLocaleDateString(locale, due.slice(0, 4) === today.slice(0, 4) ? {month: 'short', day: 'numeric'} : {month: 'short', day: 'numeric', year: 'numeric'});
+      return {due, label, count, first};
+    });
+  }
+
   // ---- Calendar arithmetic: date keys only, so daylight saving and time zones never move a day ----
   const keyOf = n => { const d = new Date(n * 86400000); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`; };
   const addDays = (key, n) => keyOf(dayNumber(key) + n);
@@ -158,7 +179,8 @@
   }
 
   // ---- My tasks: one filter model for the list, its counts and Home's View all ----
-  const FILTER = {status: 'open', due: 'any', source: 'any', project: '', starred: false, text: ''};
+  // day: one date (YYYY-MM-DD) from Home's Upcoming; '' for any.
+  const FILTER = {status: 'open', due: 'any', source: 'any', project: '', starred: false, text: '', day: ''};
   function inDue(row, due, today) {
     if (due === 'any') return true;
     const b = bucket(row, today);
@@ -171,6 +193,7 @@
     const text = (f.text || '').trim().toLowerCase();
     return list.filter(r => (f.status === 'all' || (f.status === 'done') === !!r.done)
       && inDue(r, f.due, today)
+      && (!f.day || r.due === f.day)
       && (f.source === 'any' || (f.source === 'local' ? !r.readOnly : r.source === f.source))
       && (!f.project || r.project === f.project)
       && (!f.starred || (stars || []).includes(r.key))
@@ -178,7 +201,7 @@
   }
   const isDefault = f => Object.keys(FILTER).every(k => f[k] === FILTER[k]);
 
-  root.VFWork = {dayNumber, localKey, dueKey, bucket, rows, queue, completed, dueLabel, fullDate, fitCount, comingUp,
+  root.VFWork = {dayNumber, localKey, dueKey, bucket, rows, queue, completed, dueLabel, fullDate, fitCount, comingUp, upcoming,
     addDays, addMonths, weekday, weekStart, weekDays, monthWeeks, sameMonth, calendarItems, byDay, cellFit,
     FILTER, filterRows, isDefault, WEEK_START};
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -77,6 +77,74 @@ class DashboardTests(unittest.TestCase):
         code, data = self.post({'job': 'no-such-job'}, '/cancel')
         self.assertEqual((code, data), (400, {'error': 'That job has already finished.'}))
 
+    def test_cancel_leaves_retained_finished_jobs_unchanged(self):
+        jobs = {'done-job': {'state': 'done', 'message': 'Saved to your chosen folder', 'percent': 100},
+                'cancelled-job': {'state': 'cancelled', 'message': 'Cancelled.'},
+                'error-job': {'state': 'error', 'message': 'Could not download.'},
+                'running-job': {'state': 'running', 'message': 'Starting…'}}
+        before = json.loads(json.dumps(jobs))
+        with patch.dict(server.JOBS, jobs, clear=True):
+            for key in ('done-job', 'cancelled-job', 'error-job', 'no-such-job'):
+                code, data = self.post({'job': key}, '/cancel')
+                self.assertEqual((code, data), (400, {'error': 'That job has already finished.'}), key)
+            for key in ('done-job', 'cancelled-job', 'error-job'):
+                self.assertEqual(server.JOBS[key], before[key], f'{key} must not be changed')
+            self.assertEqual(self.post({'job': 'running-job'}, '/cancel'), (200, {'ok': True}))
+            self.assertTrue(server.JOBS['running-job']['cancel'])
+
+    def get(self, path):
+        handler = object.__new__(server.Handler)
+        handler.headers = {'X-Token': server.TOKEN}
+        handler.path = path
+        handler.wfile = io.BytesIO()
+        status = []
+        handler.send_response = status.append
+        handler.send_header = lambda *a: None
+        handler.end_headers = lambda: None
+        response = []
+        handler.reply = lambda code, data: response.append((code, data))
+        handler.do_GET()
+        return response[0] if response else (status[0], handler.wfile.getvalue().decode())
+
+    def test_history_readers_survive_a_damaged_root(self):
+        # null (and other non-list roots) used to raise TypeError in the readers.
+        for damaged in ('null', '{"title": "x"}', '7', '"text"', '{not json'):
+            server.HISTORY.write_text(damaged)
+            code, page = self.get('/?token=' + server.TOKEN)
+            self.assertEqual(code, 200, damaged)
+            self.assertIn('"history": []', page)
+            code, data = self.get('/history')
+            self.assertEqual(code, 500, damaged)
+            self.assertIn('History could not be read', data['error'])
+            with self.assertRaises(ValueError):
+                server.history_rows()
+            self.assertIsNone(server.record_for(str(self.root / 'clip.mp4')))
+            self.assertEqual(server.lyrics_state()['recent'], [])
+            self.assertEqual(self.post({'file': str(self.root / 'clip.mp4')}, '/folder'),
+                             (400, {'error': 'Choose a completed download.'}))
+            # The writers still move the damaged file aside rather than overwrite it.
+            server.add_history({'file': str(self.root / 'new.mp4'), 'title': 'New'})
+            self.assertEqual([r['title'] for r in server.history_rows()], ['New'])
+            kept = list(self.root.glob('history.damaged-*.json'))
+            self.assertTrue(any(p.read_text() == damaged for p in kept), damaged)
+            for p in kept: p.unlink()
+
+    def test_history_rows_keep_only_well_formed_fields(self):
+        clip = self.root / 'clip.mp4'
+        clip.write_bytes(b'x')
+        server.HISTORY.write_text(json.dumps([
+            None, 3, 'text', ['list'], {'title': 'No file'}, {'file': 5, 'title': 'Bad file'},
+            {'file': str(clip), 'title': 12, 'date': ['x'], 'request': {'url': 9, 'site': None, 'start': 1}},
+            {'file': str(clip), 'title': 'Sunday', 'date': '2026-12-06', 'request': 'not a dict'}]))
+        code, rows = self.get('/history')
+        self.assertEqual(code, 200)
+        self.assertEqual(rows, [{'file': str(clip), 'request': {'start': 1}, 'missing': False},
+                                {'file': str(clip), 'title': 'Sunday', 'date': '2026-12-06', 'missing': False}])
+        code, page = self.get('/?token=' + server.TOKEN)
+        self.assertEqual(code, 200)
+        self.assertIn('"title": "Sunday"', page)
+        self.assertNotIn('No file', page)
+
     @patch.object(server.subprocess, 'run')
     def test_folder_ignores_supplied_path_and_checks_token(self, run):
         path = '/dashboard/destination'

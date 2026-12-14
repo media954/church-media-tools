@@ -29,6 +29,10 @@
   // My tasks: one filter, kept while details open and closed, reset on a fresh visit.
   let filter = {...W.FILTER}, groupBy = 'due';
   let calendarRows = [], calendarStatus = '', calendarRead = null, calendarStale = '', allOpen = [];
+  // The church calendar connection (App.swift churchCalendar): which calendar, why it isn't connected, and whether a
+  // request or a native sheet is open. Only the newest request's answer counts.
+  let calendarInfo = null, calendarMessage = '', calendarBusy = '', calendarFlags = {};
+  let calendarSeq = 0, calendarLatest = 0, calendarTimer = 0, calendarVisited = false, calendarVisitTimer = 0;
   const home = $('homeTab'), grid = $('hubGrid'), dialog = $('hubDialog'), nav = $('hubNav');
   const bridge = () => window.webkit?.messageHandlers?.churchCalendar;
   const dateOf = key => new Date(key + 'T12:00');
@@ -309,7 +313,7 @@
       + (row.acknowledged === true ? ' · Acknowledged' : row.acknowledged === false ? ' · Not acknowledged' : ''));
     if (stars().includes(row.key)) fact('Starred', 'On this Mac only');
     el('p', box, row.readOnly
-      ? `This deadline comes from ${row.source || 'another app'} through your church calendar. Media Tools only reads it: complete, acknowledge or reschedule it in ${row.source || 'that app'}.`
+      ? `This deadline comes from ${row.source || 'another app'}${row.origin === 'calendar' ? ' through your church calendar' : ''}. Media Tools only reads it: complete, acknowledge or reschedule it in ${row.source || 'that app'}.`
       : 'Saved on this Mac. Changes here are the real task.', 'hubMuted hubOwner');
     if (!row.readOnly && !row.done) {
       // Reschedule (or give an undated task a day) right here.
@@ -449,6 +453,7 @@
      {filter} (My tasks with that filter). A fresh Calendar visit opens this month; a fresh My tasks visit
      starts with Open. */
   function open(name, target) {
+    calendarVisit(name);
     const fromView = view, wasHome = page === 'home';
     closePops(false);
     selectedProject = name === 'Projects' && typeof target === 'string' ? target : '';
@@ -628,10 +633,14 @@
       lastView = view;
       return;
     }
-    allRows = W.rows(state.tasks, [...(state.remote || []), ...calendarRows]);
+    // Church calendar deadlines belong to Calendar alone, by where they came from (never by title or source
+    // label): Home, Upcoming, My tasks, search and Projects only see local tasks and other task sources.
+    allRows = W.rows(state.tasks, state.remote || []);
     const queue = W.queue(allRows, today);
     allOpen = queue;
-    items = W.calendarItems(queue, state.services);
+    const taken = new Set(allRows.map(r => r.key));
+    const fromCalendar = W.rows([], calendarRows).filter(r => !taken.has(r.key)).map(r => Object.assign(r, {origin: 'calendar'}));
+    items = W.calendarItems(W.queue([...allRows, ...fromCalendar], today), state.services);
     itemsByDay = W.byDay(items);
     lastQueue = isHome ? queue.filter(t => t.bucket === 'overdue' || t.bucket === 'today') : queue;
     create.hidden = (isHome && !allRows.length) || isCalendar;
@@ -670,21 +679,61 @@
         : `${s.name}: updated ${s.updated || ''}`);
       if (s.state !== 'connected') button(line, 'Retry', load, 'ghost');
     }
-    calendarNote(parent);
   }
   const readTime = () => calendarRead ? calendarRead.toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'}) : '';
-  // Only a problem gets a line on Home: "nothing due" and "couldn't read" are never the same message.
-  function calendarNote(parent) {
-    if (calendarStatus === 'connected' || calendarStatus === '') return;
-    const line = el('p', parent, null, 'hubSource failed');
-    el('span', line, calendarStale
-      ? `Church calendar couldn’t be read just now. Showing deadlines read at ${readTime()}.`
-      : 'Church calendar: ' + calendarStatus);
-    if (bridge()) button(line, 'Try again', () => calendarRequest('refresh'), 'ghost');
+  const calendarName = () => calendarInfo ? `${calendarInfo.title} (${calendarInfo.account})` : 'the calendar you chose';
+  const CALENDAR_BUSY = {
+    working: 'Connecting to the church calendar…',
+    asking: 'Allow Calendar access in the macOS prompt to continue.',
+    choose: 'Choose the church calendar in the window that opened.',
+  };
+  const CALENDAR_EMPTY = 'No VF deadlines in it right now. Only all-day events tagged “VF • ” with a Slack link appear here; your other events stay private. New deadlines arrive with the hourly sync, so reading again can’t fetch them sooner.';
+  // What to do when the calendar isn't connected (or a request is open), in the Calendar toolbar and in My tasks.
+  // A request in progress shows what it is waiting for and no buttons, so nothing can be asked twice.
+  function calendarControls(box, prefix) {
+    const text = (t, cls = 'hubMuted') => el('span', box, t, cls + ' calConnectText');
+    const act = (label, action, key) => focusKey(button(box, label, () => calendarRequest(action), 'ghost'), prefix + ':' + key);
+    if (calendarBusy) { text(CALENDAR_BUSY[calendarBusy] || CALENDAR_BUSY.working); return; }
+    switch (calendarStatus) {
+      case 'denied':
+        text(calendarMessage, 'calProblem');
+        act('Open Privacy Settings', 'settings', 'settings');
+        act('Try again', 'retry', 'retry');
+        return;
+      case 'restricted': case 'noGoogle': case 'unavailable': case 'error':
+        text(calendarMessage || 'The church calendar couldn’t be read.', 'calProblem');
+        act('Try again', 'retry', 'retry');
+        if (calendarStatus === 'unavailable' || calendarStatus === 'error') act('Choose calendar', 'change', 'change');
+        return;
+      case 'needsAccess':
+        text(calendarMessage, 'calProblem');
+        act('Connect calendar', 'connect', 'connect');
+        return;
+      default:
+        // Not connected, disconnected, or the chooser was dismissed: a visible, quiet way to connect.
+        text(calendarFlags.disconnected ? 'Church calendar disconnected.' : 'Church calendar not connected.');
+        act('Connect calendar', 'connect', 'connect');
+    }
+  }
+  // My tasks: one compact line about the church calendar. Safe anywhere: without the Mac app and with nothing
+  // read it adds nothing. Returns the line, or null.
+  function calendarConnectLine(parent) {
+    const connected = calendarStatus === 'connected' || calendarRows.length;
+    if (!bridge() && !connected) return null;
+    const line = el('p', parent, null, 'hubSource calConnect' + (calendarStale ? ' failed' : ''));
+    if (connected && !calendarBusy) {
+      el('span', line, calendarStale
+        ? `Church calendar couldn’t be read just now. Showing deadlines read at ${readTime()}.`
+        : `Church calendar: ${calendarName()}${calendarRead ? ', read at ' + readTime() : ''}.`
+          + (calendarRows.length ? '' : ' No VF deadlines in it right now.'));
+      const details = focusKey(button(line, 'Calendar settings', e => { if (opening(e.currentTarget)) statusMenu(e.currentTarget); }, 'ghost'), 'mine:calStatus');
+      details.setAttribute('aria-haspopup', 'dialog');
+    } else calendarControls(line, 'mine:cal');
+    return line;
   }
 
   function renderHome(all, queue, now) {
-    if (!all.length && !fullScreen) {
+    if (!all.length) {
       emptyNote(grid, 'Nothing on your list yet', 'Add a task with a due date to see what’s next.',
         () => edit('tasks'), 'Add your first task');
       sourceLine(grid);
@@ -693,9 +742,7 @@
     const work = el('div', grid, null, 'hubWork');
     const main = el('section', work, null, 'hubMain');
     main.setAttribute('aria-label', 'Today');
-    if (!all.length) {
-      emptyNote(main, 'No tasks yet', 'Add a task to get started.', () => edit('tasks'), 'Add a task');
-    } else if (!queue.length && allOpen.length) {
+    if (!queue.length && allOpen.length) {
       emptyNote(main, 'Nothing due today', 'Upcoming and undated work is in My tasks.', () => open('My tasks'), 'View my tasks');
     } else if (!queue.length) {
       const done = W.completed(all).length;
@@ -709,10 +756,10 @@
       todayLink = button(footNode, '', () => open('My tasks', {filter: {due: 'today'}}), 'hubMore hubTodayLink');
       moreButton = button(footNode, '', () => open('My tasks', {filter: {due: 'attention'}}), 'hubMore');
     }
+    upcomingLine(main);
     sourceLine(main);
     asideNode = el('aside', work, null, 'hubAside');
-    asideNode.setAttribute('aria-label', 'Coming up');
-    if (fullScreen) return overview(work, all, now);
+    asideNode.setAttribute('aria-label', 'Next service');
     const next = upcomingServices(now)[0];
     if (next) {
       work.classList.add('withAside');
@@ -723,70 +770,24 @@
     }
   }
 
-  // ---- Full screen: every panel at once ----
-  function overviewPanel(work, name) {
-    const box = el('section', work, null, 'hubOverview');
-    box.setAttribute('aria-label', name);
-    const head = button(box, '', () => open(name), 'hubOverviewHead');
-    icon(head, ICONS[name]);
-    el('span', head, name);
-    el('span', head, '›', 'hubChevron');
-    return box;
-  }
-  function overview(work, all, now) {
-    work.classList.add('overview');
-    asideNode.hidden = true;
-    // Projects: each with how many tasks are open; a click opens it.
-    const projectBox = overviewPanel(work, 'Projects');
-    const names = projects();
-    if (!names.length) el('p', projectBox, 'No projects yet. Give a task a project name to group it.', 'hubMuted');
-    for (const name of names.slice(0, 8)) {
-      const openCount = all.filter(r => r.project === name && !r.done).length;
-      const row = button(projectBox, '', () => open('Projects', name), 'hubOverviewRow');
-      el('span', row, name);
-      el('small', row, openCount ? openCount + ' open' : 'all done', 'hubMuted');
-    }
-    if (names.length > 8) button(projectBox, `All ${names.length} projects`, () => open('Projects'), 'hubMore');
-    // Services: the next one, with its checklist to tick off right here.
-    const serviceBox = overviewPanel(work, 'Services');
-    const next = upcomingServices(now)[0];
-    if (!next) el('p', serviceBox, 'No services coming up.', 'hubMuted');
-    else {
-      el('strong', serviceBox, next.title, 'hubOverviewTitle');
-      el('span', serviceBox, `${date(next).toLocaleDateString(undefined, {weekday: 'long', month: 'short', day: 'numeric'})} · ${hour(next)}`, 'hubMuted');
-      const meter = el('div', serviceBox, null, 'hubMeter');
-      for (const ready of next.checks) el('i', meter, '', ready ? 'ready' : '');
-      steps.forEach((step, i) => {
-        const row = el('label', serviceBox, null, 'hubCheck');
-        const box = el('input', row);
-        box.type = 'checkbox';
-        box.checked = next.checks[i];
-        box.onchange = () => save(n => n.services[state.services.indexOf(next)].checks[i] = !next.checks[i]);
-        el('span', row, step);
-      });
-    }
-    // Calendar: this month (Sunday first, as everywhere), with today and the days that have something.
-    const calendarBox = overviewPanel(work, 'Calendar');
-    const days = el('div', calendarBox, null, 'hubMiniMonth');
-    el('span', days, dateOf(today).toLocaleDateString(undefined, {month: 'long', year: 'numeric'}), 'hubMiniTitle');
-    const weeks = W.monthWeeks(today);
-    for (const key of weeks[0]) el('small', days, dateOf(key).toLocaleDateString(undefined, {weekday: 'narrow'}));
-    for (const key of weeks.flat()) {
-      if (!W.sameMonth(key, today)) { el('span', days); continue; }
-      const count = (itemsByDay[key] || []).length;
-      const cell = button(days, String(+key.slice(8)), () => open('Calendar', {day: key, mode: 'month'}), 'hubMiniDay');
-      if (key === today) cell.setAttribute('aria-current', 'date');
-      if (count) cell.classList.add('hasEvents');
-      cell.setAttribute('aria-label', W.fullDate(key) + (count ? ', ' + count + ' scheduled' : ''));
-    }
-    button(calendarBox, 'View the week', () => open('Calendar', {day: today, mode: 'week'}), 'hubMore');
-    const soon = items.filter(e => e.day >= today).slice(0, 5);
-    if (!soon.length) el('p', calendarBox, 'No upcoming deadlines or services.', 'hubMuted');
-    for (const e of soon) {
-      const row = button(calendarBox, '', () => open('Calendar', {day: e.day, mode: 'month'}), 'hubOverviewRow');
-      el('span', row, e.title);
-      el('small', row, W.dueLabel(e.day, today), 'hubMuted');
-    }
+  /* Upcoming: a few quiet "Tue 15 · 2" pairs for the next dates with open work, from the whole future queue
+     (never just what didn't fit). The nearest shows its first title when there's room. A click shows that
+     day's tasks in My tasks. Nothing ahead: no line at all. */
+  function upcomingLine(parent) {
+    const days = W.upcoming(allOpen, today, 4);
+    if (!days.length) return;
+    const line = el('nav', parent, null, 'hubUpcoming');
+    line.setAttribute('aria-label', 'Upcoming');
+    el('span', line, 'Upcoming', 'hubLabel');
+    days.forEach((d, i) => {
+      const link = button(line, '', () => open('My tasks', {filter: {day: d.due}}), 'hubUpcomingDay');
+      focusKey(link, 'up:' + d.due);
+      el('span', link, d.label);
+      el('span', link, ' · ' + d.count, 'hubMuted');
+      if (i === 0) el('span', link, d.first, 'hubUpcomingTitle');
+      link.setAttribute('aria-label', `${W.fullDate(d.due)}: ${d.count === 1 ? '1 task' : d.count + ' tasks'}${i === 0 ? ', first ' + d.first : ''}`);
+      link.title = W.fullDate(d.due);
+    });
   }
 
   // ---- My tasks: search, one Filter menu, grouping, and Reset ----
@@ -797,6 +798,7 @@
   function renderMine() {
     const main = el('section', grid, null, 'hubMain hubMine');
     main.setAttribute('aria-label', 'My tasks');
+    calendarConnectLine(main);   // the church calendar's connection lives here and in Calendar, never on Home
     const bar = el('div', main, null, 'mineBar');
     const search = focusKey(el('input', bar), 'mine:search');
     search.type = 'search';
@@ -836,6 +838,7 @@
     };
     if (filter.status !== 'open') chip(STATUS_NAMES[filter.status], 'status');
     if (filter.due !== 'any') chip(DUE_NAMES[filter.due], 'due');
+    if (filter.day) chip('Due ' + dateOf(filter.day).toLocaleDateString(undefined, {weekday: 'short', month: 'short', day: 'numeric'}), 'day');
     if (filter.source !== 'any') chip(filter.source === 'local' ? SOURCE_LOCAL : filter.source, 'source');
     if (filter.project) chip('Project: ' + filter.project, 'project');
     if (filter.starred) chip('Starred', 'starred');
@@ -924,31 +927,87 @@
   }
 
   // ---- Calendar: one toolbar above one continuous grid. Month by default, Week as a closer look ----
+  /* Asks the Mac app. "refresh" is the silent background read: no request number, never while a request or a
+     native sheet is open. Every other action gets a number; answers to older numbers are dropped. "settings"
+     shows no spinner: its answer comes only when the user returns from System Settings. */
   function calendarRequest(action) {
-    bridge()?.postMessage(action);
+    const native = bridge();
+    if (!native) return;
+    if (action === 'refresh') {
+      if (!calendarBusy) native.postMessage({action});
+      return;
+    }
+    const request = ++calendarSeq;
+    calendarLatest = request;
+    clearTimeout(calendarTimer);
+    if (action !== 'settings' && action !== 'disconnect') {
+      calendarBusy = 'working';
+      // The app always answers; if it somehow doesn't, never leave a spinner behind.
+      calendarTimer = setTimeout(() => {
+        if (calendarLatest !== request || calendarBusy !== 'working') return;
+        window.vfCalendarResult({status: 'error', request, rows: [], calendar: calendarInfo, message: 'Media Tools didn’t answer. Try again.'});
+      }, 20000);
+      calendarPaint();
+    }
+    native.postMessage({action, request});
+  }
+  // The first intentional visit to Calendar or My tasks starts the shared connection flow, once per session.
+  // Passing through (rapid switching) doesn't: the view has to stay open for a moment. Launch, Home, timers and
+  // background refreshes never get here.
+  function calendarVisit(name) {
+    clearTimeout(calendarVisitTimer);
+    if (calendarVisited || !bridge() || (name !== 'Calendar' && name !== 'My tasks')) return;
+    calendarVisitTimer = setTimeout(() => {
+      if (calendarVisited || page !== 'home' || (view !== 'Calendar' && view !== 'My tasks')) return;
+      calendarVisited = true;
+      if (calendarBusy || calendarStatus === 'connected' || calendarFlags.disconnected || calendarFlags.dismissed) return;
+      calendarRequest('ensure');
+    }, 400);
   }
   let calendarSig = '';
-  window.vfCalendarResult = ({status, rows}) => {
-    if (status === 'connected') {
-      calendarRows = rows || [];
-      calendarRead = new Date();
-      calendarStale = '';
-    } else if (status === '') {
-      // An explicit disconnect forgets everything it read.
-      calendarRows = [];
-      calendarRead = null;
-      calendarStale = '';
-    } else {
-      // A failed read keeps the last good deadlines, marked as not current.
-      calendarStale = calendarRows.length ? status : '';
-    }
-    calendarStatus = status;
-    const sig = status + '\n' + JSON.stringify(calendarRows);
+  function calendarPaint() {
+    const sig = JSON.stringify([calendarStatus, calendarMessage, calendarBusy, calendarInfo, calendarFlags, calendarStale, calendarRows]);
     if (sig === calendarSig) return;
     calendarSig = sig;
     if (page !== 'home' || saving) return;
     if (dialog.open) { pendingRender = true; return; }
     render();
+  }
+  const CALENDAR_STATES = ['connected', '', 'cancelled', 'denied', 'restricted', 'needsAccess', 'noGoogle', 'unavailable', 'error'];
+  window.vfCalendarResult = (payload = {}) => {
+    let {status = '', rows, request, message = '', calendar = null} = payload;
+    if (request != null && request !== calendarLatest) return;   // an answer to an older request
+    if (request == null && calendarBusy) return;                 // a background read never overrides an open request
+    if (status === 'asking' || status === 'choose') {
+      // A native sheet is open: wait for it, however long it takes.
+      clearTimeout(calendarTimer);
+      calendarBusy = status;
+      calendarPaint();
+      return;
+    }
+    if (request != null) { clearTimeout(calendarTimer); calendarBusy = ''; }
+    // Older app builds sent the problem itself as the status.
+    if (!CALENDAR_STATES.includes(status)) { message = status; status = 'error'; }
+    // The same calendar unless the answer names a different one (older app builds name none).
+    const same = !calendar || !calendarInfo || (calendar.title === calendarInfo.title && calendar.account === calendarInfo.account);
+    if (status === 'connected') {
+      calendarRows = rows || [];
+      calendarRead = new Date();
+      calendarStale = '';
+    } else if (calendarRows.length && same && ['unavailable', 'error', 'cancelled'].includes(status)) {
+      // A failed read of the same calendar keeps its last good deadlines, marked as not current.
+      calendarStale = message || 'Not current.';
+    } else {
+      // Not connected, another calendar, or no access: nothing old stays.
+      calendarRows = [];
+      calendarRead = null;
+      calendarStale = '';
+    }
+    calendarInfo = status === '' ? null : calendar || (calendarRows.length ? calendarInfo : null);
+    calendarStatus = status;
+    calendarMessage = message;
+    calendarFlags = {disconnected: !!payload.disconnected, dismissed: !!payload.dismissed || status === 'cancelled'};
+    calendarPaint();
   };
   const periodText = () => {
     if (calMode === 'month') return dateOf(selectedDay).toLocaleDateString(undefined, {month: 'long', year: 'numeric'});
@@ -975,17 +1034,13 @@
     focusKey(iconButton(stepBox, ICONS.next, 'Next ' + unit, () => step(1)), 'cal:next');
     const end = el('div', bar, null, 'calEnd');
     if (bridge() || calendarStatus === 'connected' || calendarRows.length) {
-      if (calendarStatus === 'connected' || calendarRows.length) {
+      if ((calendarStatus === 'connected' || calendarRows.length) && !calendarBusy) {
         const status = focusKey(button(end, calendarStale ? 'Not current' : 'Church calendar', e => { if (opening(e.currentTarget)) statusMenu(e.currentTarget); },
           'ghost calStatus' + (calendarStale ? ' stale' : '')), 'cal:status');
         icon(status, ICONS.status);
         status.setAttribute('aria-haspopup', 'dialog');
-        status.title = calendarStale ? 'The church calendar couldn’t be read just now' : 'Church calendar: details and settings';
-      } else {
-        // Disconnected: Connect stays in view, with any reason it couldn't connect.
-        if (calendarStatus) el('small', end, calendarStatus, 'hubMuted calProblem');
-        focusKey(button(end, 'Connect calendar', () => calendarRequest('connect'), 'ghost'), 'cal:connect');
-      }
+        status.title = calendarStale ? 'The church calendar couldn’t be read just now' : 'Church calendar: ' + calendarName();
+      } else calendarControls(end, 'cal');
     }
     focusKey(button(end, calMode === 'month' ? 'View the week' : 'Back to month', () => {
       calMode = calMode === 'month' ? 'week' : 'month';
@@ -998,15 +1053,16 @@
   function statusMenu(anchor) {
     const box = pop(anchor, 'hubMenu calStatusPop', 'Church calendar');
     el('h3', box, 'Church calendar', 'hubPopTitle');
-    el('p', box, `Reads tagged VF deadlines from the calendar you chose on this Mac: ${calendarRows.length} right now.`);
+    el('p', box, `Connected to ${calendarName()}.`);
+    el('p', box, calendarRows.length ? `Reads tagged VF deadlines from it: ${calendarRows.length} right now.` : CALENDAR_EMPTY);
     if (calendarRead) el('p', box, (calendarStale ? 'Last good read at ' : 'Last read at ') + readTime() + '.', 'hubMuted');
     if (calendarStale) el('p', box, 'Couldn’t read it just now: ' + calendarStale, 'hubSource failed');
-    el('p', box, 'Slack and Chaser changes reach that calendar through the hourly sync, so reading it again can’t fetch them any sooner.', 'hubMuted');
+    if (calendarRows.length) el('p', box, 'Slack and Chaser changes reach that calendar through the hourly sync, so reading it again can’t fetch them any sooner.', 'hubMuted');
     const actions = el('div', box, null, 'hubPopActions');
     const act = (label, run, cls = 'ghost') => button(actions, label, () => { closePops(); run(); }, cls);
-    act('Read again', () => calendarRequest('refresh'), 'primary').dataset.first = '';
+    act('Read again', () => calendarRequest('retry'), 'primary').dataset.first = '';
     if (bridge()) {
-      act('Change calendar', () => calendarRequest('connect'));
+      act('Change calendar', () => calendarRequest('change'));
       act('Disconnect', () => calendarRequest('disconnect'));
     }
     if (state?.chaserLink) act('My tasks in Chaser', () => window.open(state.chaserLink, '_blank', 'noopener'));
@@ -1239,7 +1295,6 @@
     if (view !== 'Home' || page !== 'home' || !listNode || !footNode || !canvas.clientHeight) return;
     const rows = [...listNode.querySelectorAll('.hubRow')];
     const work = listNode.closest('.hubWork');
-    const coming = asideNode.querySelector('.hubComing');
     const service = !!asideNode.querySelector('.hubService');
     for (const node of listNode.children) node.hidden = false;
     footNode.hidden = false;
@@ -1259,12 +1314,11 @@
         return entry;
       });
       const footer = footNode.getBoundingClientRect().bottom - prev;
-      const reserve = [...work.querySelectorAll('.hubSource')].reduce((s, n) => s + n.offsetHeight + 10, 0);
+      const reserve = [...work.querySelectorAll('.hubSource, .hubUpcoming')].reduce((s, n) => s + n.offsetHeight + 10, 0);
       return W.fitCount(entries, canvas.clientHeight - (top - canvas.getBoundingClientRect().top + canvas.scrollTop) - reserve - 3, footer);
     }
-    const wide = !fullScreen && canvas.clientWidth >= 880 && canvas.clientHeight >= 385;
-    let count = measure(wide && service);
-    if (wide && !service && lastQueue[count]?.due) count = measure(true);
+    const wide = canvas.clientWidth >= 880 && canvas.clientHeight >= 385;
+    const count = measure(wide && service);
     const focused = rows.findIndex(r => r.contains(document.activeElement));
     if (focused >= count) rows[count - 1]?.querySelector('button')?.focus({preventScroll: true});
     rows.forEach((r, i) => {
@@ -1279,24 +1333,6 @@
     todayLink.setAttribute('aria-label', `${hiddenToday} due today, not shown here`);
     moreButton.textContent = `View all ${lastQueue.length} · ${rest} more`;
     moreButton.setAttribute('aria-label', 'View all ' + lastQueue.length + ' overdue and due today, ' + rest + ' not shown here');
-    // Coming up is rebuilt only when its days change, so a refit never pops it in mid-slide.
-    const days = wide ? W.comingUp(lastQueue.slice(count), today, 4) : [];
-    const sig = JSON.stringify(days);
-    if (coming?.dataset.sig === sig) return;
-    coming?.remove();
-    {
-      if (days.length) {
-        const box = el('div', asideNode, null, 'hubComing');
-        box.dataset.sig = sig;
-        el('span', box, 'Coming up', 'hubLabel');
-        for (const d of days) {
-          const link = button(box, '', () => open('Calendar', {day: d.due, mode: 'week'}), 'hubComingDay');
-          el('span', link, d.label);
-          el('span', link, d.count === 1 ? '1 task' : d.count + ' tasks', 'hubMuted');
-          link.title = W.fullDate(d.due);
-        }
-      }
-    }
   }
   // Only geometry outside the rows is observed, never the list being resized.
   const watch = new ResizeObserver(scheduleFit);
@@ -1308,6 +1344,7 @@
   window.addEventListener('resize', () => { if (pops.length) closePops(false); if (page === 'home') placeMark(); });
 
   window.vf.renderHome = render;
+  window.vf.reloadHome = load;   // the tests' pretend server changes synced work, then reads it again
   // Never watch Home's class to tidy up on leaving: 1.26.0 did, and the cleanup's own class write woke that
   // watcher again, forever, freezing the app. interface.js tab() calls vf.leaveHome if anything needs it.
 

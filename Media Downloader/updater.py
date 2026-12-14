@@ -104,16 +104,25 @@ def latest(fetch=urlopen_json, fetch_text=urlopen_text):
 
 
 def last_failure(storage):
-    """Report (once) why the last swap put the old app back."""
+    """Why the last swap put the old app back. Reading leaves the marker: it is cleared only once a
+    successful check has delivered it (clear_failure), or when a new update attempt starts."""
     if storage is None:
         return ''
     marker = Path(storage) / 'updates' / FAILED
     try:
         text = marker.read_text(errors='replace').strip()
-        marker.unlink()
     except OSError:
         return ''
     return 'The last update could not be installed, so the previous version was kept. ' + text[-500:]
+
+
+def clear_failure(storage):
+    if storage is None:
+        return
+    try:
+        (Path(storage) / 'updates' / FAILED).unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def version_key(text):
@@ -136,7 +145,10 @@ def check(root, fetch=urlopen_json, storage=None, fetch_text=urlopen_text):
     commit = info.get('commit')
     current = label(info) or ('Development' if bundle is None else 'Unknown')
     failure = last_failure(storage)
+    # An offline or failed check raises here, and the saved failure waits for the next check.
     newest = latest(fetch, fetch_text)
+    if failure:
+        clear_failure(storage)
     return {'current': current, 'latest': newest, 'available': newer(info, newest),
             'can_update': bundle is not None, 'reason': '' if bundle else DEV_REASON,
             'last_error': failure}
@@ -233,6 +245,8 @@ def update(job, req, run, root, storage):
     bundle = app_bundle(root)
     if bundle is None:
         raise ValueError(DEV_REASON)
+    # A new attempt replaces the last one's failure report.
+    clear_failure(storage)
     progress.phase(job, 0, 3, 'Checking GitHub', expected=2)
     target = latest()
     if target['sha'] == build_info(root).get('commit'):

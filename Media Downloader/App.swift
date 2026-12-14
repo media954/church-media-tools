@@ -1,5 +1,6 @@
 import EventKit
 import Cocoa
+import ServiceManagement
 import UniformTypeIdentifiers
 import WebKit
 // Files dropped on the window: the page gets each file's real location (WebKit alone would only give
@@ -42,66 +43,295 @@ class DropWebView: WKWebView {
  }
 }
 class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScriptMessageHandler {
- private let store = EKEventStore()
+ // ---- Church calendar: read-only EventKit, one shared connection flow ----
+ // The page posts {action, request} (plain strings still work). Actions: "refresh" is a silent background read
+ // (never prompts, reads only a saved calendar); "ensure" is the first intentional visit to Calendar or My tasks
+ // (no prompt after an explicit Disconnect or a dismissed chooser); "connect" and "retry" are the user's own
+ // Connect / Try again; "change" always shows the chooser; "settings" opens Privacy › Calendars and rechecks once
+ // on return; "disconnect" forgets the calendar until the user connects again. Every interactive request ends in
+ // one vfCalendarResult carrying its request number: connected, "" (not connected), cancelled, denied, restricted,
+ // needsAccess, noGoogle or unavailable. "asking" and "choose" only say a native sheet is open.
+ private var store = EKEventStore()
  private let calendarKey = "VFChurchCalendar"
- private var reading = false
- private func calendarResult(_ status:String, _ rows:[[String:String]] = []) {
-  (web as? DropWebView)?.call("vfCalendarResult", [["status":status,"rows":rows]])
+ private let calendarNameKey = "VFChurchCalendarName"   // [title, account]: finds the same calendar if its ID changes
+ private let disconnectedKey = "VFChurchCalendarDisconnected"
+ private let dismissedKey = "VFChurchCalendarDismissed"
+ private var reading = false            // a background read is running
+ private var generation = 0             // bumped when the calendar changes or is forgotten: older reads are dropped
+ private var flowOpen = false           // a permission prompt or the chooser is open
+ private var flowRequest:Int?           // the newest request waiting on that sheet
+ private var settingsRequest:Int?       // a user-initiated trip to System Settings, rechecked once on return
+ private var returnWatcher:NSObjectProtocol?
+ private var chooser:ChoiceWatcher?
+ private final class ChoiceWatcher: NSObject {
+  var changed:() -> Void = {}
+  @objc func pick(_ sender:Any?) { changed() }
  }
- private func churchCalendar(_ action:String) {
+ private enum Access { case full, undecided, denied, restricted, writeOnly }
+ private func calendarAccess() -> Access {
+  let status = EKEventStore.authorizationStatus(for:.event)
+  if #available(macOS 14, *) {
+   switch status {
+   case .fullAccess: return .full
+   case .writeOnly: return .writeOnly
+   case .notDetermined: return .undecided
+   case .restricted: return .restricted
+   default: return .denied
+   }
+  }
+  switch status {
+  case .notDetermined: return .undecided
+  case .restricted: return .restricted
+  case .denied: return .denied
+  default: return .full
+  }
+ }
+ private func calendarResult(_ status:String, _ request:Int?, rows:[[String:String]] = [], message:String = "",
+                             calendar:[String:String]? = nil, extra:[String:Any] = [:]) {
+  var payload:[String:Any] = ["status":status,"rows":rows]
+  if let request = request { payload["request"] = request }
+  if !message.isEmpty { payload["message"] = message }
+  if let calendar = calendar ?? savedName() { payload["calendar"] = calendar }
+  for (key, value) in extra { payload[key] = value }
+  (web as? DropWebView)?.call("vfCalendarResult", [payload])
+ }
+ private func savedName() -> [String:String]? {
+  guard UserDefaults.standard.string(forKey:calendarKey) != nil,
+   let name = UserDefaults.standard.stringArray(forKey:calendarNameKey), name.count == 2 else { return nil }
+  return ["title":name[0],"account":name[1]]
+ }
+ private func churchCalendar(_ body:Any) {
+  var action = "refresh", request:Int? = nil
+  if let text = body as? String { action = text }
+  else if let dict = body as? [String:Any] {
+   action = dict["action"] as? String ?? "refresh"
+   request = (dict["request"] as? NSNumber)?.intValue
+  }
   let prefs = UserDefaults.standard
-  if action == "disconnect" {
+  switch action {
+  case "disconnect":
+   generation += 1
+   settingsRequest = nil
    prefs.removeObject(forKey:calendarKey)
-   calendarResult("")
+   prefs.removeObject(forKey:calendarNameKey)
+   prefs.set(true, forKey:disconnectedKey)
+   calendarResult("", request, extra:["disconnected":true])
+  case "settings":
+   settingsRequest = request
+   watchForReturn()
+   if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
+    NSWorkspace.shared.open(url)
+   }
+  case "ensure", "connect", "retry", "change":
+   // One sheet at a time: a second request while one is open is answered when that sheet closes.
+   if flowOpen { flowRequest = request; return }
+   let manual = action != "ensure"
+   if manual { prefs.removeObject(forKey:disconnectedKey); prefs.removeObject(forKey:dismissedKey) }
+   ensureCalendar(request, choose:action == "change", manual:manual)
+  default:
+   backgroundRead(request)
+  }
+ }
+ // Silent: never asks for access or shows a sheet. Reads the saved calendar or says why it can't.
+ private func backgroundRead(_ request:Int?) {
+  let prefs = UserDefaults.standard
+  if flowOpen || (request == nil && reading) { return }
+  guard prefs.string(forKey:calendarKey) != nil else {
+   var extra:[String:Any] = [:]
+   if prefs.bool(forKey:disconnectedKey) { extra["disconnected"] = true }
+   if prefs.bool(forKey:dismissedKey) { extra["dismissed"] = true }
+   calendarResult("", request, extra:extra)
    return
   }
-  let id = prefs.string(forKey:calendarKey)
-  if action != "connect" && id == nil { return }
-  let status = EKEventStore.authorizationStatus(for:.event)
-  let granted:Bool
-  if #available(macOS 14, *) { granted = status == .fullAccess }
-  else { granted = status == .authorized }
-  if !granted {
-   let denied = "Allow Calendar access in System Settings → Privacy & Security → Calendars."
-   guard action == "connect", status != .denied, status != .restricted else { calendarResult(denied); return }
+  switch calendarAccess() {
+  case .full: break
+  case .undecided:
+   calendarResult("needsAccess", request, message:"Calendar access needs to be allowed again. Choose Connect.")
+   return
+  default: accessProblem(request); return
+  }
+  guard let cal = savedCalendar() else { unavailable(request); return }
+  readCalendar(cal, request)
+ }
+ private func ensureCalendar(_ request:Int?, choose:Bool, manual:Bool) {
+  let prefs = UserDefaults.standard
+  if !manual && prefs.bool(forKey:disconnectedKey) { calendarResult("", request, extra:["disconnected":true]); return }
+  if !manual && prefs.string(forKey:calendarKey) == nil && prefs.bool(forKey:dismissedKey) {
+   calendarResult("", request, extra:["dismissed":true]); return
+  }
+  switch calendarAccess() {
+  case .full: break
+  case .undecided:
+   // Ask once with the native sheet, then carry on with the same flow.
+   flowOpen = true
+   flowRequest = request
+   calendarResult("asking", request)
    let reply:(Bool, Error?) -> Void = { ok, _ in
     DispatchQueue.main.async {
-     if ok { self.churchCalendar("connect") } else { self.calendarResult(denied) }
+     self.flowOpen = false
+     let latest = self.flowRequest
+     if ok { self.ensureCalendar(latest, choose:choose, manual:manual) } else { self.accessProblem(latest) }
     }
    }
    if #available(macOS 14, *) { store.requestFullAccessToEvents(completion:reply) }
-   else { store.requestAccess(to:.event,completion:reply) }
+   else { store.requestAccess(to:.event, completion:reply) }
+   return
+  default: accessProblem(request); return
+  }
+  if !choose, let cal = savedCalendar() { readCalendar(cal, request); return }
+  let found = calendarChoices()
+  if found.google.isEmpty && found.other.isEmpty {
+   calendarResult("noGoogle", request, message:"No Google calendar is set up on this Mac. In System Settings → Internet Accounts, choose the church Google account and turn on Calendars. Once it has synced, choose Try again.")
    return
   }
-  if action == "connect" {
-   let calendars = store.calendars(for:.event)
-   let alert = NSAlert()
-   alert.messageText = "Choose your church calendar"
-   alert.informativeText = "Select the Google calendar that holds your VF deadlines. If it’s missing, enable Calendars for your Google account in System Settings → Internet Accounts."
-   let menu = NSPopUpButton(frame:NSRect(x:0,y:0,width:330,height:28))
-   menu.addItem(withTitle:"Choose calendar…")
-   for (i, cal) in calendars.enumerated() {
-    menu.addItem(withTitle:"\(i+1). \(cal.title) — \(cal.source.title)")
-   }
-   alert.accessoryView = menu
-   alert.addButton(withTitle:"Connect")
-   alert.addButton(withTitle:"Cancel")
-   alert.beginSheetModal(for:window) { response in
-    guard response == .alertFirstButtonReturn, menu.indexOfSelectedItem > 0 else { return }
-    prefs.set(calendars[menu.indexOfSelectedItem-1].calendarIdentifier,forKey:self.calendarKey)
-    self.churchCalendar("refresh")
-   }
-   return
+  if !choose, let only = found.unique { rememberCalendar(only); readCalendar(only, request); return }
+  showChooser(found.google, found.other, best:found.best, request:request)
+ }
+ private func accessProblem(_ request:Int?) {
+  switch calendarAccess() {
+  case .restricted:
+   calendarResult("restricted", request, message:"Calendar access is restricted on this Mac (Screen Time or a management profile), so Media Tools can’t read the church calendar. Whoever manages this Mac can allow it.")
+  case .writeOnly:
+   calendarResult("denied", request, message:"Media Tools can only add events, not read them. In System Settings → Privacy & Security → Calendars, choose Full Access for Media Tools.")
+  case .undecided:
+   calendarResult("needsAccess", request, message:"Calendar access wasn’t allowed. Choose Connect to be asked again.")
+  default:
+   calendarResult("denied", request, message:"Calendar access is off for Media Tools. Turn it on in System Settings → Privacy & Security → Calendars.")
   }
-  guard !reading, let selected = id else { return }
-  reading = true
+ }
+ private func unavailable(_ request:Int?) {
+  calendarResult("unavailable", request, message:"The chosen calendar isn’t on this Mac right now. Check that Calendars is on for its account in System Settings → Internet Accounts, or choose Try again.")
+ }
+ // The saved ID first. macOS can give a calendar a new ID when it rebuilds its store: then the one calendar with
+ // the same title on the same account is the same calendar. Two or none: unavailable, never a guess.
+ private func savedCalendar() -> EKCalendar? {
+  let prefs = UserDefaults.standard
+  guard let id = prefs.string(forKey:calendarKey) else { return nil }
+  if let cal = store.calendar(withIdentifier:id) { return cal }
+  guard let name = prefs.stringArray(forKey:calendarNameKey), name.count == 2 else { return nil }
+  let same = store.calendars(for:.event).filter { $0.title == name[0] && $0.source.title == name[1] }
+  guard same.count == 1 else { return nil }
+  prefs.set(same[0].calendarIdentifier, forKey:calendarKey)
+  return same[0]
+ }
+ // Google, as far as EventKit shows it: a CalDAV account named "Google" or after a gmail.com / googlemail.com
+ // address. A Google Workspace account on the church's own domain only shows its address, so it can't be told
+ // from another CalDAV server: its calendars are offered in the chooser instead of picked automatically.
+ private func looksGoogle(_ source:EKSource) -> Bool {
+  guard source.sourceType == .calDAV else { return false }
+  let title = source.title.lowercased()
+  return title.contains("google") || title.hasSuffix("@gmail.com") || title.hasSuffix("@googlemail.com")
+ }
+ // A Google calendar that could be the shared church one: not the account's own (named after its address),
+ // holidays, birthdays or week numbers. Only names are compared, never event contents.
+ private func isSecondary(_ cal:EKCalendar) -> Bool {
+  let title = cal.title.lowercased()
+  return cal.title != cal.source.title && !title.contains("@") && !title.contains("holiday")
+   && !title.contains("birthday") && !title.contains("week number")
+ }
+ private func calendarChoices() -> (google:[EKCalendar], other:[EKCalendar], unique:EKCalendar?, best:EKCalendar?) {
+  let usable = store.calendars(for:.event).filter { $0.type != .birthday && $0.type != .subscription }
+  let order:(EKCalendar, EKCalendar) -> Bool = { a, b in
+   let account = a.source.title.localizedCaseInsensitiveCompare(b.source.title)
+   return account == .orderedSame ? a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending : account == .orderedAscending
+  }
+  let google = usable.filter { looksGoogle($0.source) }.sorted(by:order)
+  let other = usable.filter {
+   !looksGoogle($0.source) && ($0.source.sourceType == .calDAV || $0.source.sourceType == .exchange)
+    && $0.source.title.lowercased() != "icloud"
+  }.sorted(by:order)
+  let secondary = google.filter(isSecondary)
+  let unique = secondary.count == 1 ? secondary[0] : nil
+  // Only preselected in the chooser, never connected on its own: one secondary Google calendar named for the church.
+  let named = secondary.filter { cal in
+   let words = cal.title.lowercased().components(separatedBy:CharacterSet.alphanumerics.inverted)
+   return words.contains("church") || words.contains("vf") || words.contains("victory")
+  }
+  return (google, other, unique, unique ?? (named.count == 1 ? named[0] : nil))
+ }
+ private func rememberCalendar(_ cal:EKCalendar) {
+  let prefs = UserDefaults.standard
+  if prefs.string(forKey:calendarKey) != cal.calendarIdentifier { generation += 1 }
+  prefs.set(cal.calendarIdentifier, forKey:calendarKey)
+  prefs.set([cal.title, cal.source.title], forKey:calendarNameKey)
+  prefs.removeObject(forKey:disconnectedKey)
+  prefs.removeObject(forKey:dismissedKey)
+ }
+ private func showChooser(_ google:[EKCalendar], _ other:[EKCalendar], best:EKCalendar?, request:Int?) {
+  let list = google + other
+  flowOpen = true
+  flowRequest = request
+  calendarResult("choose", request, extra:["candidates":list.map { ["title":$0.title,"account":$0.source.title] }])
+  let alert = NSAlert()
+  alert.messageText = "Choose your church calendar"
+  alert.informativeText = google.isEmpty
+   ? "No Google account was recognised by name. A Google account on the church’s own domain shows its address: choose its calendar. If it’s missing, turn on Calendars for it in System Settings → Internet Accounts."
+   : "Choose the Google calendar that holds the VF deadlines. Media Tools only reads tagged VF deadlines from it."
+  let menu = NSPopUpButton(frame:NSRect(x:0,y:0,width:360,height:28), pullsDown:false)
+  // Items go straight into the menu: addItem(withTitle:) would drop a second calendar with the same name.
+  menu.menu?.addItem(NSMenuItem(title:"Choose a calendar…", action:nil, keyEquivalent:""))
+  for (i, cal) in list.enumerated() {
+   if i == google.count && i > 0 { menu.menu?.addItem(.separator()) }
+   let item = NSMenuItem(title:"\(cal.title) — \(cal.source.title)", action:nil, keyEquivalent:"")
+   item.representedObject = cal.calendarIdentifier
+   menu.menu?.addItem(item)
+  }
+  alert.accessoryView = menu
+  alert.addButton(withTitle:"Connect")
+  alert.addButton(withTitle:"Cancel")
+  let connect = alert.buttons[0]
+  let preselect = UserDefaults.standard.string(forKey:calendarKey).flatMap { id in list.contains { $0.calendarIdentifier == id } ? id : nil }
+   ?? best?.calendarIdentifier
+  if let id = preselect, let item = menu.itemArray.first(where:{ $0.representedObject as? String == id }) { menu.select(item) }
+  else { menu.selectItem(at:0) }
+  // Connect only once a real calendar is selected.
+  let watcher = ChoiceWatcher()
+  watcher.changed = { connect.isEnabled = menu.selectedItem?.representedObject is String }
+  menu.target = watcher
+  menu.action = #selector(ChoiceWatcher.pick(_:))
+  chooser = watcher
+  watcher.changed()
+  alert.beginSheetModal(for:window) { response in
+   self.flowOpen = false
+   self.chooser = nil
+   let latest = self.flowRequest
+   if response == .alertFirstButtonReturn, let id = menu.selectedItem?.representedObject as? String,
+      let cal = self.store.calendar(withIdentifier:id) {
+    self.rememberCalendar(cal)
+    self.readCalendar(cal, latest)
+    return
+   }
+   // Cancel keeps a working connection as it was; otherwise no more automatic asking until the user connects.
+   if let cal = self.savedCalendar() { self.readCalendar(cal, latest, extra:["cancelled":true]); return }
+   UserDefaults.standard.set(true, forKey:self.dismissedKey)
+   self.calendarResult("cancelled", latest)
+  }
+ }
+ private func readCalendar(_ cal:EKCalendar, _ request:Int?, extra:[String:Any] = [:]) {
+  let id = cal.calendarIdentifier, gen = generation
+  let info = ["title":cal.title,"account":cal.source.title]
+  if request == nil { reading = true }
   DispatchQueue.global(qos:.utility).async {
-   let rows = self.deadlines(selected)
+   let rows = self.deadlines(id)
    DispatchQueue.main.async {
-    self.reading = false
-    guard prefs.string(forKey:self.calendarKey) == selected else { self.churchCalendar("refresh"); return }
-    self.calendarResult(rows == nil ? "Calendar unavailable. Choose your church calendar again." : "connected",rows ?? [])
+    if request == nil { self.reading = false }
+    // Disconnected or changed meanwhile: that newer request answers instead.
+    guard gen == self.generation, UserDefaults.standard.string(forKey:self.calendarKey) == id else { return }
+    if let rows = rows { self.calendarResult("connected", request, rows:rows, calendar:info, extra:extra) }
+    else { self.unavailable(request) }
    }
+  }
+ }
+ // After the user opens Privacy › Calendars from the page: on coming back, check once and carry on connecting.
+ private func watchForReturn() {
+  guard returnWatcher == nil else { return }
+  returnWatcher = NotificationCenter.default.addObserver(forName:NSApplication.didBecomeActiveNotification, object:nil, queue:.main) { [weak self] _ in
+   guard let self = self, let request = self.settingsRequest else { return }
+   self.settingsRequest = nil
+   // A store made before access changed can miss the calendars.
+   self.store = EKEventStore()
+   self.generation += 1
+   self.churchCalendar(["action":"connect","request":request] as [String:Any])
   }
  }
  private func deadlines(_ id:String) -> [[String:String]]? {
@@ -124,6 +354,58 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
   }
  }
  var window:NSWindow!; var web:WKWebView!; var process:Process?; var pipe:Pipe?; var initialPageLoaded=false
+ // Settings › Open at Login (assets/login.js). The page always gets what macOS reports, never a saved
+ // preference, and nothing is registered until the user turns the switch on.
+ private func loginResult(_ status:String, _ error:String = "") {
+  var body:[String:String] = ["status":status]
+  if !error.isEmpty { body["error"] = error }
+  (web as? DropWebView)?.call("vfLoginItem", [body])
+ }
+ private func loginItem(_ action:String) {
+  guard #available(macOS 13.0, *) else { loginResult("unsupported"); return }
+  let service = SMAppService.mainApp
+  var problem = ""
+  switch action {
+  case "enable":
+   // Already on (or waiting for approval): registering again would add nothing.
+   if service.status != .enabled && service.status != .requiresApproval {
+    do { try service.register() } catch { problem = error.localizedDescription }
+   }
+  case "disable":
+   if service.status == .enabled || service.status == .requiresApproval {
+    do { try service.unregister() } catch { problem = error.localizedDescription }
+   }
+  case "openSettings":
+   SMAppService.openSystemSettingsLoginItems()
+   return
+  default:
+   break
+  }
+  let status:String
+  switch service.status {
+  case .enabled: status = "enabled"
+  case .requiresApproval: status = "requiresApproval"
+  case .notFound: status = "notFound"
+  case .notRegistered: status = "notRegistered"
+  @unknown default: status = "notRegistered"
+  }
+  // Waiting for approval is explained by the page itself; an error then only repeats it.
+  if status == "requiresApproval" { problem = "" }
+  if problem.isEmpty && action == "enable" && status != "enabled" && status != "requiresApproval" {
+   problem = "macOS didn’t turn on Open at Login."
+  }
+  if problem.isEmpty && action == "disable" && (status == "enabled" || status == "requiresApproval") {
+   problem = "macOS didn’t turn off Open at Login."
+  }
+  loginResult(status, problem)
+ }
+ private func watchLoginItem() {
+  // Login Items can be changed in System Settings while the app is open: recheck whenever it comes back.
+  NotificationCenter.default.addObserver(forName:NSApplication.didBecomeActiveNotification,object:nil,queue:.main){ [weak self] _ in
+   guard let self = self, self.initialPageLoaded else { return }
+   self.loginItem("status")
+  }
+ }
  func applicationDidFinishLaunching(_ notification:Notification) {
   let menu=NSMenu(); let appItem=NSMenuItem(); menu.addItem(appItem); let appMenu=NSMenu(); appItem.submenu=appMenu
   appMenu.addItem(withTitle:"Quit Media Tools",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
@@ -137,12 +419,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
   fullScreen.keyEquivalentModifierMask = [.command,.control]
   NSApp.mainMenu=menu
   let config=WKWebViewConfiguration();config.mediaTypesRequiringUserActionForPlayback=[];config.userContentController.add(self,name:"chooseFolder");config.userContentController.add(self,name:"chooseFile");config.userContentController.add(self,name:"openFolder");config.userContentController.add(self,name:"quitForUpdate");config.userContentController.add(self,name:"churchCalendar")
+  config.userContentController.add(self,name:"loginItem")
   web=DropWebView(frame:.zero,configuration:config); web.navigationDelegate=self; web.underPageBackgroundColor=NSColor(white:0.13,alpha:1)
   window=NSWindow(contentRect:NSRect(x:0,y:0,width:1200,height:820),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
   window.appearance=NSAppearance(named:.darkAqua);window.title="Media Tools";window.minSize=NSSize(width:760,height:620);window.collectionBehavior.insert(.fullScreenPrimary);window.contentView=web;window.center();window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
   // Home shows every panel in full screen: tell the page when the window goes in and out.
   NotificationCenter.default.addObserver(forName:NSWindow.didEnterFullScreenNotification,object:window,queue:.main){ [weak self] _ in self?.tellFullScreen(true) }
   NotificationCenter.default.addObserver(forName:NSWindow.didExitFullScreenNotification,object:window,queue:.main){ [weak self] _ in self?.tellFullScreen(false) }
+  watchLoginItem()
   guard let root=Bundle.main.resourceURL else{return}
   let p=Process();process=p;p.executableURL=root.appendingPathComponent("python/bin/python3");p.arguments=[root.appendingPathComponent("tool/server.py").path,"--no-browser"]
   var env=ProcessInfo.processInfo.environment;env["PYTHONHOME"]=root.appendingPathComponent("python").path;env["PYTHONDONTWRITEBYTECODE"]="1";p.environment=env
@@ -218,7 +502,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
     NSWorkspace.shared.open(url)
    }
   case "churchCalendar":
-   if let action = message.body as? String { churchCalendar(action) }
+   churchCalendar(message.body)
+  case "loginItem":
+   if let body = message.body as? [String:Any], let action = body["action"] as? String { loginItem(action) }
   case "quitForUpdate":
    NSApp.terminate(nil)
   default:
