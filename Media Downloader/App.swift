@@ -54,7 +54,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
   let fullScreen = viewMenu.addItem(withTitle:"Toggle Full Screen",action:#selector(NSWindow.toggleFullScreen(_:)),keyEquivalent:"f")
   fullScreen.keyEquivalentModifierMask = [.command,.control]
   NSApp.mainMenu=menu
-  let config=WKWebViewConfiguration();config.mediaTypesRequiringUserActionForPlayback=[];config.userContentController.add(self,name:"chooseFolder");config.userContentController.add(self,name:"chooseFile");config.userContentController.add(self,name:"quitForUpdate")
+  let config=WKWebViewConfiguration();config.mediaTypesRequiringUserActionForPlayback=[];config.userContentController.add(self,name:"chooseFolder");config.userContentController.add(self,name:"chooseFile");config.userContentController.add(self,name:"openFolder");config.userContentController.add(self,name:"quitForUpdate")
   web=DropWebView(frame:.zero,configuration:config); web.navigationDelegate=self; web.underPageBackgroundColor=NSColor(white:0.13,alpha:1)
   window=NSWindow(contentRect:NSRect(x:0,y:0,width:1200,height:820),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
   window.appearance=NSAppearance(named:.darkAqua);window.title="Media Tools";window.minSize=NSSize(width:760,height:620);window.collectionBehavior.insert(.fullScreenPrimary);window.contentView=web;window.center();window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
@@ -127,6 +127,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
   case "chooseFile":
    let panel=NSOpenPanel();panel.canChooseDirectories=false;panel.canChooseFiles=true;panel.allowsMultipleSelection=false;panel.allowedContentTypes=[UTType.audio,UTType.movie]+["mkv","webm","opus"].compactMap{UTType(filenameExtension:$0)};panel.prompt="Choose recording"
    present(panel,callback:"fileChosen")
+  case "openFolder":
+   // Home's folder button: pick any folder, starting in the download folder, and open it in Finder.
+   let panel=NSOpenPanel();panel.canChooseDirectories=true;panel.canChooseFiles=false;panel.allowsMultipleSelection=false;panel.prompt="Open";panel.message="Which folder do you want to open?"
+   if let body=message.body as? [String:Any],let start=body["start"] as? String,!start.isEmpty{panel.directoryURL=URL(fileURLWithPath:start,isDirectory:true)}
+   panel.beginSheetModal(for:window){ response in
+    guard response == .OK,let url=panel.url else{return}
+    NSWorkspace.shared.open(url)
+   }
   case "quitForUpdate":
    NSApp.terminate(nil)
   default:

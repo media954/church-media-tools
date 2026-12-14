@@ -2,6 +2,11 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.27.2: Folder button asks which folder
+
+- Home's folder button is a folder with an arrow just above its corner, set apart by a small gap.
+- Clicking it asks which folder to open, starting in the download folder, then opens it in Finder.
+
 ## 1.27.1: Clearer highlights
 
 - While a download or caption job runs, its tab icon in the top bar pulses in the accent colour.

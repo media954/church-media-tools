@@ -7,8 +7,9 @@
     Projects: 'M4 6h16 M4 12h16 M4 18h10',
     Services: 'M2 7l10-5 10 5-10 5Z M2 12l10 5 10-5 M2 17l10 5 10-5',
     Calendar: 'M3 5h18v16H3Z M3 10h18 M8 3v4 M16 3v4',
-    // An open-folder: the folder with an arrow up out of it (opens the download folder in Finder).
-    folder: 'M2 5h7l2 3h11v12H2Z M12 17.5v-6.5 M9 13.5l3-3 3 3',
+    // A folder with an arrow just above its top-right corner. The folder's corner is left out around the
+    // arrow, so a gap separates them (asks which folder to open, starting in the download folder).
+    folder: 'M14 8h-4l-2-3H2v15h18v-9 M16 10l6-6 M17 4h5v5',
     profile: 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21v-2a8 6 0 0 1 16 0v2Z',
   };
   const GROUPS = {overdue: 'Overdue', today: 'Today', upcoming: 'Upcoming', none: 'No date'};
@@ -142,8 +143,12 @@
     return control;
   });
   const tools = $('hubTools');
-  const folderButton = button(tools, '', () => api('/dashboard/destination', {}).catch(error), 'ghost');
-  folderButton.title = 'Open download folder';
+  // On the Mac a folder picker opens at the download folder and Finder opens the folder you choose.
+  const pickFolder = window.webkit?.messageHandlers?.openFolder;
+  const folderButton = button(tools, '', () => pickFolder
+    ? pickFolder.postMessage({start: $('destination')?.title || ''})
+    : api('/dashboard/destination', {}).catch(error), 'ghost');
+  folderButton.title = 'Open a folder';
   folderButton.setAttribute('aria-label', folderButton.title);
   icon(folderButton, ICONS.folder);
   const profileButton = button(tools, '', () => { if (state) edit('displayName'); }, 'ghost hubProfile');
