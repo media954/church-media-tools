@@ -78,6 +78,67 @@
     el('span', box, e.message || String(e));
     button(box, 'Reload', () => { box.replaceChildren(); load(); }, 'ghost');
   }
+  // Only this endpoint can supply action rights. Neither stored rows nor
+  // EventKit imports gain them by sharing a source label or title.
+  let chaserRows = [], connected = false, syncing = false, problem = '', homeSource = '';
+  const selectedSource = () => connected ? homeSource || 'Chaser' : 'any';
+  const homeTasks = options => open('My tasks', {filter: {source: selectedSource(), ...options}});
+  async function syncChaser(change = {}) {
+    if (syncing || (change.action && problem)) return;
+    syncing = true;
+    const writing = !!change.action;
+    const repaint = writing || connected || !!problem;
+    if (repaint) render();
+    try {
+      const result = await api('/dashboard/chaser', change);
+      if (typeof result.connected !== 'boolean' || !Array.isArray(result.rows) ||
+          (writing && !result.connected)) throw new Error();
+      if (writing) {
+        const current = result.rows.find(r => r.key === change.key);
+        const field = change.action === 'complete' ? 'done' : 'acknowledged';
+        if (current?.[field] !== true) throw new Error();
+      }
+      connected = result.connected;
+      chaserRows = connected ? result.rows : [];
+      problem = '';
+    } catch {
+      problem = writing ? 'Chaser change unconfirmed. Refresh to check.' :
+        'Chaser unavailable. Check Keychain, Slack member ID and connection.';
+    } finally {
+      syncing = false;
+      if (repaint || problem || connected) {
+        if (!dialog.open && !saving) render();
+        else pendingRender = true;
+      }
+    }
+  }
+  function remoteActions(row) {
+    if (row.origin !== 'chaser' || row.done || problem) return [];
+    return ['acknowledge', 'complete'].filter(action => row.actions.includes(action) &&
+      (action !== 'acknowledge' || row.acknowledged === false)).map(action => ({
+      label: action === 'complete' ? 'Complete' : 'Acknowledge',
+      run: () => syncChaser({key: row.key, action})
+    }));
+  }
+  function chaserBar(parent, tabs) {
+    if (!connected && !problem) return;
+    const line = el('div', parent, null, 'chaserBar');
+    if (tabs && connected) {
+      const group = el('div', line, null, 'chaserTabs');
+      group.setAttribute('role', 'group');
+      group.setAttribute('aria-label', 'Show tasks from');
+      for (const [source, label] of [['Chaser', 'Chaser'], ['any', 'All tasks'], ['local', 'On this Mac']]) {
+        const b = focusKey(button(group, label, () => { homeSource = source; render(); }, 'ghost'), 'scope:' + source);
+        b.setAttribute('aria-pressed', String(source === selectedSource()));
+      }
+    }
+    const message = problem ? problem + (connected ? ' Showing last known tasks.' : '') :
+      syncing ? 'Checking Chaser…' : tabs ? '' : 'Chaser';
+    const status = el('span', line, message, 'hubMuted');
+    status.setAttribute('role', problem ? 'alert' : 'status');
+    focusKey(button(line, 'Refresh', () => syncChaser(), 'ghost'), 'chaser:refresh').disabled = syncing;
+  }
+
   async function load() {
     try {
       state = await api('/dashboard', {});
@@ -292,7 +353,7 @@
       {label: row.done ? 'Reopen' : 'Complete', run: () => complete(row)},
       {label: 'Edit…', run: () => edit('tasks', row.task)},
     ];
-    const list = [];
+    const list = remoteActions(row);
     if (row.link && slackLink(row.link)) list.push({label: 'Open in Slack', run: () => window.open(row.link, '_blank', 'noopener')});
     if (row.link) list.push({label: 'Copy link', run: () => copyText(row.link, anchor)});
     list.push({label: stars().includes(row.key) ? 'Remove star' : 'Star', run: () => toggleStar(row)});
@@ -312,7 +373,7 @@
     fact('Status', (row.done ? 'Completed' : b === 'overdue' ? 'Open, overdue' : 'Open')
       + (row.acknowledged === true ? ' · Acknowledged' : row.acknowledged === false ? ' · Not acknowledged' : ''));
     if (stars().includes(row.key)) fact('Starred', 'On this Mac only');
-    el('p', box, row.readOnly
+    el('p', box, row.origin === 'chaser' ? 'Actions update your assignment in Chaser.' : row.readOnly
       ? `This deadline comes from ${row.source || 'another app'}${row.origin === 'calendar' ? ' through your church calendar' : ''}. Media Tools only reads it: complete, acknowledge or reschedule it in ${row.source || 'that app'}.`
       : 'Saved on this Mac. Changes here are the real task.', 'hubMuted hubOwner');
     if (!row.readOnly && !row.done) {
@@ -523,6 +584,16 @@
       due.title = 'Due ' + W.fullDate(row.due);
       title.setAttribute('aria-description', 'Due ' + W.fullDate(row.due) + (b === 'overdue' ? ', overdue' : ''));
     } else el('span', item, '', 'hubDue');
+    const actions = remoteActions(row);
+    if (actions.length) {
+      item.classList.add('chaserRow');
+      const controls = el('div', item, null, 'chaserActions');
+      for (const action of actions) {
+        const b = focusKey(button(controls, action.label, action.run, 'ghost'), action.label + ':' + row.key);
+        b.disabled = syncing;
+        b.setAttribute('aria-label', action.label + ': ' + row.title);
+      }
+    }
     const more = iconButton(item, ICONS.more, 'More for ' + row.title, e => {
       if (opening(e.currentTarget)) menu(e.currentTarget, 'Actions for ' + row.title, actionsFor(row, e.currentTarget));
     }, 'ghost hubRowMore');
@@ -623,6 +694,7 @@
     create.textContent = service ? '+ Add service' : '+ New task';
     create.onclick = () => service ? newService(today) : newTask();
     create.disabled = !state || saving;
+    $('hubError').querySelector('.chaserBar')?.remove();
     grid.replaceChildren();
     listNode = footNode = moreButton = todayLink = asideNode = null;
     grid.className = 'hub-' + view.toLowerCase().replace(/\s+/g, '-');
@@ -635,16 +707,25 @@
     }
     // Church calendar deadlines belong to Calendar alone, by where they came from (never by title or source
     // label): Home, Upcoming, My tasks, search and Projects only see local tasks and other task sources.
-    allRows = W.rows(state.tasks, state.remote || []);
+    const assignments = W.rows([], chaserRows);
+    const rights = new Map(chaserRows.map(r => [r.key, r.actions || []]));
+    for (const row of assignments) {
+      row.origin = 'chaser';
+      row.actions = rights.get(row.key);
+    }
+    allRows = assignments.concat(W.rows(state.tasks, state.remote || []).filter(r => !rights.has(r.key)));
     const queue = W.queue(allRows, today);
-    allOpen = queue;
+    const scope = selectedSource();
+    const inScope = r => scope === 'any' || (scope === 'local' ? !r.readOnly : r.origin === 'chaser');
+    allOpen = queue.filter(inScope);
     const taken = new Set(allRows.map(r => r.key));
     const fromCalendar = W.rows([], calendarRows).filter(r => !taken.has(r.key)).map(r => Object.assign(r, {origin: 'calendar'}));
     items = W.calendarItems(W.queue([...allRows, ...fromCalendar], today), state.services);
     itemsByDay = W.byDay(items);
-    lastQueue = isHome ? queue.filter(t => t.bucket === 'overdue' || t.bucket === 'today') : queue;
-    create.hidden = (isHome && !allRows.length) || isCalendar;
-    if (isHome) renderHome(allRows, lastQueue, now);
+    lastQueue = isHome ? allOpen.filter(t => t.bucket === 'overdue' || t.bucket === 'today') : queue;
+    create.hidden = (isHome && !allRows.length && !connected) || isCalendar;
+    if (problem && isCalendar) chaserBar($('hubError'), false);
+    if (isHome) renderHome(allRows.filter(inScope), lastQueue, now);
     else if (view === 'My tasks') renderMine();
     else if (view === 'Projects') renderProjects(allRows);
     else if (isCalendar) renderCalendar();
@@ -688,7 +769,7 @@
     choose: 'Choose the church calendar in the window that opened.',
   };
   const CALENDAR_EMPTY = 'No VF deadlines in it right now. Only all-day events tagged “VF • ” with a Slack link appear here; your other events stay private. New deadlines arrive with the hourly sync, so reading again can’t fetch them sooner.';
-  // What to do when the calendar isn't connected (or a request is open), in the Calendar toolbar and in My tasks.
+  // What to do when the calendar isn't connected (or a request is open), in the Calendar toolbar.
   // A request in progress shows what it is waiting for and no buttons, so nothing can be asked twice.
   function calendarControls(box, prefix) {
     const text = (t, cls = 'hubMuted') => el('span', box, t, cls + ' calConnectText');
@@ -715,25 +796,9 @@
         act('Connect calendar', 'connect', 'connect');
     }
   }
-  // My tasks: one compact line about the church calendar. Safe anywhere: without the Mac app and with nothing
-  // read it adds nothing. Returns the line, or null.
-  function calendarConnectLine(parent) {
-    const connected = calendarStatus === 'connected' || calendarRows.length;
-    if (!bridge() && !connected) return null;
-    const line = el('p', parent, null, 'hubSource calConnect' + (calendarStale ? ' failed' : ''));
-    if (connected && !calendarBusy) {
-      el('span', line, calendarStale
-        ? `Church calendar couldn’t be read just now. Showing deadlines read at ${readTime()}.`
-        : `Church calendar: ${calendarName()}${calendarRead ? ', read at ' + readTime() : ''}.`
-          + (calendarRows.length ? '' : ' No VF deadlines in it right now.'));
-      const details = focusKey(button(line, 'Calendar settings', e => { if (opening(e.currentTarget)) statusMenu(e.currentTarget); }, 'ghost'), 'mine:calStatus');
-      details.setAttribute('aria-haspopup', 'dialog');
-    } else calendarControls(line, 'mine:cal');
-    return line;
-  }
-
   function renderHome(all, queue, now) {
-    if (!all.length) {
+    if (!all.length && !connected) {
+      chaserBar(grid, true);
       emptyNote(grid, 'Nothing on your list yet', 'Add a task with a due date to see what’s next.',
         () => edit('tasks'), 'Add your first task');
       sourceLine(grid);
@@ -742,19 +807,23 @@
     const work = el('div', grid, null, 'hubWork');
     const main = el('section', work, null, 'hubMain');
     main.setAttribute('aria-label', 'Today');
-    if (!queue.length && allOpen.length) {
+    chaserBar(main, true);
+    if (!all.length) {
+      emptyNote(main, selectedSource() === 'Chaser' ? 'No Chaser assignments' : 'No tasks here',
+        'See all your work in My tasks.', () => open('My tasks'), 'View my tasks');
+    } else if (!queue.length && allOpen.length) {
       emptyNote(main, 'Nothing due today', 'Upcoming and undated work is in My tasks.', () => open('My tasks'), 'View my tasks');
     } else if (!queue.length) {
       const done = W.completed(all).length;
-      emptyNote(main, 'All done', 'You can reopen completed tasks in My tasks.',
-        () => open('My tasks', {filter: {status: 'done'}}), `View completed (${done})`).classList.add('hubCalm');
+      emptyNote(main, 'All done', 'Review completed work in My tasks.',
+        () => homeTasks({status: 'done'}), `View completed (${done})`).classList.add('hubCalm');
     } else {
       listNode = groupedRows(main, queue);
       listNode.querySelector('.hubRow').classList.add('lead');
       footNode = el('div', main, null, 'hubFooter');
       // When overdue work fills the window, today's work still has a visible way in.
-      todayLink = button(footNode, '', () => open('My tasks', {filter: {due: 'today'}}), 'hubMore hubTodayLink');
-      moreButton = button(footNode, '', () => open('My tasks', {filter: {due: 'attention'}}), 'hubMore');
+      todayLink = button(footNode, '', () => homeTasks({due: 'today'}), 'hubMore hubTodayLink');
+      moreButton = button(footNode, '', () => homeTasks({due: 'attention'}), 'hubMore');
     }
     upcomingLine(main);
     sourceLine(main);
@@ -780,7 +849,7 @@
     line.setAttribute('aria-label', 'Upcoming');
     el('span', line, 'Upcoming', 'hubLabel');
     days.forEach((d, i) => {
-      const link = button(line, '', () => open('My tasks', {filter: {day: d.due}}), 'hubUpcomingDay');
+      const link = button(line, '', () => homeTasks({day: d.due}), 'hubUpcomingDay');
       focusKey(link, 'up:' + d.due);
       el('span', link, d.label);
       el('span', link, ' · ' + d.count, 'hubMuted');
@@ -798,7 +867,7 @@
   function renderMine() {
     const main = el('section', grid, null, 'hubMain hubMine');
     main.setAttribute('aria-label', 'My tasks');
-    calendarConnectLine(main);   // the church calendar's connection lives here and in Calendar, never on Home
+    chaserBar(main, false);
     const bar = el('div', main, null, 'mineBar');
     const search = focusKey(el('input', bar), 'mine:search');
     search.type = 'search';
@@ -821,7 +890,7 @@
     }, 'ghost'), 'mine:reset');
     mineChips = el('div', main, null, 'mineChips');
     mineResults = el('div', main, null, 'mineResults');
-    el('p', main, 'Tasks you add are saved on this Mac. Deadlines from Slack are read from your church calendar: open one to see where it changes.', 'hubMuted hubFootnote');
+    el('p', main, 'Tasks you add are saved on this Mac.', 'hubMuted hubFootnote');
     mineUpdate();
   }
   function mineUpdate() {
@@ -951,14 +1020,14 @@
     }
     native.postMessage({action, request});
   }
-  // The first intentional visit to Calendar or My tasks starts the shared connection flow, once per session.
+  // Ask for calendar access only on an intentional visit to Calendar.
   // Passing through (rapid switching) doesn't: the view has to stay open for a moment. Launch, Home, timers and
   // background refreshes never get here.
   function calendarVisit(name) {
     clearTimeout(calendarVisitTimer);
-    if (calendarVisited || !bridge() || (name !== 'Calendar' && name !== 'My tasks')) return;
+    if (calendarVisited || !bridge() || name !== 'Calendar') return;
     calendarVisitTimer = setTimeout(() => {
-      if (calendarVisited || page !== 'home' || (view !== 'Calendar' && view !== 'My tasks')) return;
+      if (calendarVisited || page !== 'home' || view !== 'Calendar') return;
       calendarVisited = true;
       if (calendarBusy || calendarStatus === 'connected' || calendarFlags.disconnected || calendarFlags.dismissed) return;
       calendarRequest('ensure');
@@ -1375,6 +1444,12 @@
   tab('home');
   render();
   load();
+  syncChaser();
+  const refreshChaser = () => {
+    if (!document.hidden && page === 'home' && !dialog.open && !saving && !pops.length) syncChaser();
+  };
+  window.addEventListener('focus', refreshChaser);
+  setInterval(refreshChaser, 60000);
   const refreshCalendar = () => calendarRequest('refresh');
   refreshCalendar();
   window.addEventListener('focus', refreshCalendar);

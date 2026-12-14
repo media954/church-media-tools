@@ -89,3 +89,15 @@ for test in "Lyric Tools/Developer Tests/"*.cjs; do node "$test" || exit 1; done
 ```
 
 The downloader tests include offline media exports with FFmpeg. `test_caption_limits.py` covers caption grouping, the retired words setting and rebuilding (fixtures in `Media Downloader/fixtures/`). `test_captions_workflow.py` covers subtitle tracks, run folders and the shareable transcript. `test_lyrics.py` and `test_updater.py` cover lyric job settings, the update check, safe unpacking and the swap script. The lyrics tests cover timing, grouping and caption-script behaviour. Generated transcripts, model weights, download history and local environments stay on each laptop.
+
+### Connect Chaser on this Mac
+
+1. Copy your Slack member ID from your profile and create a personal API key in Chaser’s Connect page for that same account. See the [Chaser v2 API](https://www.trychaser.com/api).
+2. In Keychain Access, select the login keychain and create a new password item named **VF Media Chaser** with account **Media Tools**. Enter the Slack member ID, a colon and the API key together in the password field, with no spaces. Keep that value out of the profile URL, Terminal, logs and Git.
+3. Reopen Media Tools or bring the planner to the front. Allow the Keychain read if prompted. To disconnect, delete that item and refresh. Revoke the key in Chaser if it is no longer needed.
+
+Home defaults to Chaser after a successful connection. Switch to All tasks or On this Mac for local work. My tasks opens with all open work, including future and undated assignments. The planner refreshes on launch, on focus and about once a minute while visible. Calendar imports and their connection controls stay in Calendar.
+
+Chaser actions affect the API key owner's assignment. Acknowledge appears only for a pending acknowledgement. Complete uses the personal endpoint. Chaser v2 lists no approval method. If a change is unconfirmed, refresh and check the assignment before retrying. The app never retries writes automatically.
+
+For offline verification run `python3 scripts/run_tests.py home nav connect login` and, from Media Downloader, `python3 -m unittest test_dashboard`. These tests use fictional tasks. On a Mac, also verify Keychain access, initial sync and removal without clicking any live task actions.
