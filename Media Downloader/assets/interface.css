@@ -85,26 +85,30 @@
    the secondary grey lifts a little at the light end so it stays readable. The accent is separate. */
 @supports (color: oklch(from red l c h)) and (color: color-mix(in srgb, black, white)) {
   :root {
-    --bg: oklch(from var(--bg-tone) calc(l + var(--lightness) * 0.0009) c h);
-    --panel: oklch(from var(--panel-tone) calc(l + var(--lightness) * 0.0009) c h);
-    --card: oklch(from var(--card-tone) calc(l + var(--lightness) * 0.0009) c h);
-    --control: oklch(from var(--control-tone) calc(l + var(--lightness) * 0.0009) c h);
-    --control-hover: oklch(from var(--control-hover-tone) calc(l + var(--lightness) * 0.0009) c h);
-    --line: oklch(from var(--line-tone) calc(l + var(--lightness) * 0.0009) c h);
-    --line-strong: oklch(from var(--line-strong-tone) calc(l + var(--lightness) * 0.0009) c h);
-    --hover-border: oklch(from var(--hover-border-tone) calc(l + var(--lightness) * 0.0009) c h);
-    --focus-border: oklch(from var(--focus-border-tone) calc(l + var(--lightness) * 0.0009) c h);
-    --screen: oklch(from var(--screen-tone) calc(l + var(--lightness) * 0.0009) c h);
-    --muted: oklch(from var(--muted-tone) calc(l + max(0, var(--lightness)) * 0.0006) c h);
+    --bg: oklch(from var(--bg-tone) calc(l + var(--lightness) * 0.0009) calc(c * var(--tint, 1)) h);
+    --panel: oklch(from var(--panel-tone) calc(l + var(--lightness) * 0.0009) calc(c * var(--tint, 1)) h);
+    --card: oklch(from var(--card-tone) calc(l + var(--lightness) * 0.0009) calc(c * var(--tint, 1)) h);
+    --control: oklch(from var(--control-tone) calc(l + var(--lightness) * 0.0009) calc(c * var(--tint, 1)) h);
+    --control-hover: oklch(from var(--control-hover-tone) calc(l + var(--lightness) * 0.0009) calc(c * var(--tint, 1)) h);
+    --line: oklch(from var(--line-tone) calc(l + var(--lightness) * 0.0009) calc(c * var(--tint, 1)) h);
+    --line-strong: oklch(from var(--line-strong-tone) calc(l + var(--lightness) * 0.0009) calc(c * var(--tint, 1)) h);
+    --hover-border: oklch(from var(--hover-border-tone) calc(l + var(--lightness) * 0.0009) calc(c * var(--tint, 1)) h);
+    --focus-border: oklch(from var(--focus-border-tone) calc(l + var(--lightness) * 0.0009) calc(c * var(--tint, 1)) h);
+    --screen: oklch(from var(--screen-tone) calc(l + var(--lightness) * 0.0009) calc(c * var(--tint, 1)) h);
+    --ink: oklch(from var(--ink-tone) calc(l + var(--ink-adjust, 0)) c h);
+    --muted: oklch(from var(--muted-tone) calc(l + max(0, var(--lightness)) * 0.0006 + var(--ink-adjust, 0)) c h);
+    --accent: oklch(from var(--base-accent, #aebcf7) clamp(.76, calc(l * var(--brightness, 1)), .96) calc(c * var(--saturation, 1)) h);
+    --accent-surface: oklch(from var(--accent) .337 calc(c * .46) h);
+    --accent-hover: oklch(from var(--accent) .385 calc(c * .6) h);
   }
 }
 /* One very soft glow for deliberately coloured UI, from the colour in use: 4px, no spread, about 10%.
    --glow follows the accent; --glow-own and --glow-text follow the element's own colour (currentColor),
    so every palette works. Text gets the lighter one so it stays crisp. Never pulses, never stacks. */
 :root {
-  --glow: 0 0 4px 0 color-mix(in srgb, var(--accent) 11%, transparent);
-  --glow-own: 0 0 4px 0 color-mix(in srgb, currentColor 11%, transparent);
-  --glow-text: 0 0 3px color-mix(in srgb, currentColor 8%, transparent);
+  --glow: 0 0 4px 0 color-mix(in srgb, var(--accent) var(--glow-alpha, 11%), transparent);
+  --glow-own: 0 0 4px 0 color-mix(in srgb, currentColor var(--glow-alpha, 11%), transparent);
+  --glow-text: 0 0 3px color-mix(in srgb, currentColor var(--text-glow, 8%), transparent);
 }
 
 * { box-sizing: border-box; }
@@ -231,8 +235,8 @@ h2 { font-size: 15px; font-weight: 600; }
 .tabs button:hover:not(:disabled) { color: var(--ink); background: transparent; }
 .tabs button:hover:not(:disabled), .tabs button:active:not(:disabled) { transform: none; background: transparent; }
 .tabs button.active, .tabs button.active:hover { color: var(--accent); }
-.tab-label { display: inline-flex; align-items: center; gap: 7px; transition: transform .32s cubic-bezier(.34, 1.56, .64, 1); }
-.tabs button:active:not(:disabled) .tab-label { transform: scale(.88); transition-duration: .08s; transition-timing-function: ease-out; }
+.tab-label { display: inline-flex; align-items: center; gap: 7px; transition: transform var(--hover-time,.19s) ease-out; }
+.tabs button:active:not(:disabled) .tab-label { transform: scale(.96); transition-duration: .08s; transition-timing-function: ease-out; }
 /* Destination pictograms: muted at rest, the accent when that tab is chosen; the same drawing
    sits at the start of each page's title. Rounded 1.75 px strokes on a 24 px grid. */
 .symbols { position: absolute; width: 0; height: 0; overflow: hidden; }
@@ -244,20 +248,18 @@ h2 { font-size: 15px; font-weight: 600; }
 .gear-icon { width: 16px; height: 16px; }
 h1:has(.page-icon) { display: flex; align-items: center; gap: 9px; }
 /* Heading tracking animation: letters are separate only while it plays. */
-.tracking-word { white-space: pre; }
-.tracking-word > span { display: inline-block; will-change: transform; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .empty-state h1:has(.page-icon) { justify-content: center; }
 .page-icon { width: 1.05em; height: 1.05em; color: var(--muted); }
 .tab-glider {
-  position: absolute; z-index: 0; top: 0; bottom: 0; left: 0; right: 100%;
+  position: absolute; z-index: 0; top: 0; bottom: 0; left: 0; width: 0; transform-origin: left;
   overflow: hidden; pointer-events: none;
 }
-.tab-glider::after {
-  content: ""; position: absolute; inset: auto 12px 0; height: 2px; border-radius: 2px; background: var(--accent);
+.tab-glider > span {
+  transform-origin: left; position: absolute; inset: auto 12px 0; height: 2px; border-radius: 2px; background: var(--accent);
 }
 .tab-glider::before {
-  content: ""; position: absolute; inset: 10px 1px; border-radius: 8px; background: var(--accent-surface);
+  content: ""; position: absolute; opacity: var(--highlight,1); inset: 10px 1px; border-radius: 8px; background: var(--accent-surface);
 }
 .topbar-end { display: flex; justify-content: flex-end; }
 button.icon-button {
@@ -861,7 +863,7 @@ dialog .row { display: flex; align-items: center; justify-content: space-between
 .link-form:focus-within img { transform: rotate(-12deg) scale(1.08); }
 
 /* ---------- The soft glow on coloured UI (tokens at the top) ---------- */
-.tab-glider::after, .switch-tile input:checked, .rail .playhead { box-shadow: var(--glow); }
+.tab-glider > span, .switch-tile input:checked, .rail .playhead { box-shadow: var(--glow); }
 .toggle-glider { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent), 0 6px 14px -10px #000, var(--glow); }
 .rail .playhead::after { box-shadow: 0 0 0 2px var(--card), var(--glow); }
 .tabs button.active, .toggle button.active, button.icon-button.active,
@@ -966,3 +968,26 @@ body.tools-running #lyricsNav .tab-icon { color: var(--accent); animation: jobPu
 .hue-control button:disabled, #lightnessReset:disabled { visibility: hidden; }
 /* Quiet buttons: hover tints the border, no new colour. */
 #historyList .history-item button:hover:not(:disabled) { border-color: var(--line-strong); background: var(--control-hover); }
+
+
+/* Keep slider widths fixed when Reset appears or a value gains a digit. */
+.appearance-card details { border-top: 1px solid var(--line); padding-top: 12px; min-width: 0; }
+.appearance-card summary { cursor: pointer; font-size: 14px; font-weight: 600; }
+.appearance-card details > :not(summary) { margin: 12px 0 0; }
+.appearance-card .appearance-row { grid-template-columns: 126px minmax(0,1fr); }
+.appearance-card :is(.hue-control,.lightness-control) {
+  display: grid; grid-template-columns: minmax(0,300px) 54px 62px; gap: 8px; align-items: center;
+}
+.appearance-card .lightness-control { align-items: start; }
+.appearance-card output { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; text-align: right; line-height: 26px; }
+.appearance-card input[type=range] { width: 100%; min-width: 0; padding: 0; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.paletteTools, .motionChoice { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.paletteTools select { min-width: 136px; }
+#accentWell { width: 40px; height: 32px; padding: 2px; cursor: pointer; }
+#accentHex { width: 108px; font: 13px ui-monospace, monospace; }
+#hexError { color: var(--danger); }
+.motionChoice input { accent-color: var(--accent); }
+.quietMotion *, .quietMotion *::before, .quietMotion *::after {
+  transition: none !important; animation: none !important; scroll-behavior: auto !important;
+}
+.quietMotion .topbar :is(.tab-label,.gear-icon,.tab-icon), .quietMotion #hubNav .hubFace { transform: none !important; }

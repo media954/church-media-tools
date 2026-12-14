@@ -67,8 +67,25 @@ TONE_SCALE = 2
 def old_tone(value):
     return 5 * int((50 + value / 2) / 5 + 0.5)   # halves round up, onto the slider's steps of 5
 
+PALETTE_LIMITS = {'accent_hue': (0,359), 'grey_hue': (0,359), 'lightness': (-100,100),
+                  'saturation': (0,175), 'brightness': (75,120), 'tint': (0,200),
+                  'contrast': (90,120), 'highlight': (0,100), 'glow': (0,200)}
+VISUAL_LIMITS = {k:v for k,v in PALETTE_LIMITS.items() if k not in ('accent_hue','grey_hue','lightness')}
+VISUAL_LIMITS.update(speed=(50,175), stretch=(0,100), distance=(0,32), lift=(0,25), drift=(0,10))
+
+def valid_look(value, palette=False):
+    limits = PALETTE_LIMITS if palette else VISUAL_LIMITS
+    keys = set(limits) | ({'hex'} if palette else {'hex','reduced'})
+    if not isinstance(value, dict) or set(value) != keys: return False
+    if not palette and type(value['reduced']) is not bool: return False
+    if palette and not valid_lightness(value['lightness']): return False
+    if not isinstance(value['hex'], str) or not re.fullmatch(r'(?:#[0-9a-fA-F]{6})?', value['hex']): return False
+    return all(type(value[k]) is int and low <= value[k] <= high for k,(low,high) in limits.items())
+
 def client_preferences():
     saved = preferences()
+    if not valid_look(saved.get('visual')): saved.pop('visual', None)
+    if not valid_look(saved.get('custom_palette'), True): saved.pop('custom_palette', None)
     warmth = saved.get('warmth')
     if not valid_warmth(warmth):
         warmth = 100 if saved.get('greys') == 'warm' else 50
@@ -132,6 +149,14 @@ def save_preferences(req):
             if not valid_lightness(req['lightness']):
                 raise ValueError('Choose a lightness between -100 and 100 in steps of 5.')
             data['lightness'] = req['lightness']
+        for key in ('visual','custom_palette'):
+            if key not in req: continue
+            if key == 'custom_palette' and req[key] is None:
+                data.pop(key,None)
+                continue
+            if not valid_look(req[key], key == 'custom_palette'):
+                raise ValueError('Invalid appearance settings.')
+            data[key] = req[key]
         if 'warmth' in req:
             if not valid_warmth(req['warmth']):
                 raise ValueError('Choose a grey tone between 0 and 100 in steps of 5.')

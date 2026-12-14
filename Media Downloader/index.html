@@ -24,7 +24,7 @@
 </svg>
 <div id="appShell">
   <header class="topbar">
-    <span class="tab-glider" aria-hidden="true"></span>
+    <span class="tab-glider" aria-hidden="true"><span></span></span>
     <button class="brand" id="brandHome" aria-controls="homeTab" title="Home"><img src="/assets/victory-faith-white.png" alt=""><strong>VF Media</strong></button>
     <nav class="tabs" aria-label="Media Tools">
       <button id="downloadNav" data-tab="download" class="active" aria-current="page" aria-controls="downloadTab"><span class="tab-label"><svg class="tab-icon" aria-hidden="true" focusable="false"><use href="#icon-download"/></svg>Download</span></button>
@@ -374,6 +374,13 @@
       <h3 class="section-label">Appearance</h3>
       <div class="card appearance-card">
         <div class="appearance-row">
+          <label for="palette">Palette</label>
+          <div class="paletteTools">
+            <select id="palette"><option>Original</option><option>Graphite</option><option>Midnight</option><option>Frost</option><option value="Custom">Custom</option></select>
+            <button class="ghost" id="resetLook" type="button">Reset appearance</button>
+          </div>
+        </div>
+        <div class="appearance-row">
           <label for="accentHue">Accent colour</label>
           <div class="hue-control">
             <div class="tone-control"><input id="accentHue" type="range" min="0" max="359" step="1" value="__ACCENT_HUE__"></div>
@@ -397,6 +404,23 @@
             <button type="button" id="lightnessReset" class="ghost">Reset</button>
           </div>
         </div>
+        <details id="colourDetails">
+          <summary>Fine-tune colours</summary>
+          <div class="appearance-row">
+            <label for="accentHex">Base colour</label>
+            <div class="paletteTools">
+              <input id="accentWell" aria-label="Choose base colour" type="color">
+              <input id="accentHex" maxlength="7" spellcheck="false" aria-describedby="hexError" autocomplete="off">
+              <small id="hexError" hidden>Enter six hex digits, like #AFBCF7.</small>
+            </div>
+          </div>
+          <p class="muted">The accent slider replaces the base colour. Dark accents are lightened for readability.</p>
+        </details>
+        <details id="motionDetails">
+          <summary>Motion</summary>
+          <label class="motionChoice"><input type="checkbox" id="lessMotion">Reduce motion</label>
+          <p class="muted">Your Mac’s Reduce Motion setting always takes priority.</p>
+        </details>
         <p id="appearanceStatus" role="status"></p>
       </div>
       <h3 class="section-label">About</h3>

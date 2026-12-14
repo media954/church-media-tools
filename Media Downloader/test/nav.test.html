@@ -20,7 +20,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const CAP = 200;
 // Runs in the frame before any of the app's scripts.
-function harness(cap) {
+function harness(cap, empty) {
   window.__observerCalls = 0;
   window.__runaway = false;
   const Real = window.MutationObserver;
@@ -38,6 +38,7 @@ function harness(cap) {
     {id: 'aaaaaa2', title: 'Made-up task for today', project: '', done: false, due: day(0)},
     {id: 'aaaaaa3', title: 'Made-up task without a date', project: 'Sample', done: false, due: ''},
   ], services: [], remote: [], sources: []};
+  if (empty) planner.tasks = [];
   const replies = {
     '/dashboard': () => planner,
     '/history': () => Array.from({length: 40}, (_, i) => ({title: 'Made-up download ' + (i + 1), file: '/made/up/' + i + '.mp4',
@@ -57,7 +58,7 @@ function harness(cap) {
 }
 
 let frame, w, d;
-async function boot() {
+async function boot(empty = false) {
   const source = await (await fetch('../index.html')).text();
   const initial = {preferences: {destination: '', kind: 'mp4', accent: 'blue', warmth: 50, lightness: 0}, history: [],
                    build: {version: '0.0.0', commit: 'test', built: '2030-01-01T00:00:00Z', bundled: true}};
@@ -65,7 +66,7 @@ async function boot() {
     .replaceAll('/assets/', '../assets/')
     .replace('__BOOTSTRAP__', JSON.stringify(initial))
     .replaceAll('__ACCENT_HUE__', '274').replaceAll('__GREY_HUE__', '286').replaceAll('__LIGHTNESS__', '0')
-    .replace('<head>', '<head><script>(' + harness + ')(' + CAP + ')<\/script>');
+    .replace('<head>', '<head><script>(' + harness + ')(' + CAP + ',' + empty + ')<\/script>');
   frame = document.createElement('iframe');
   document.body.append(frame);
   await new Promise(r => { frame.onload = r; frame.srcdoc = page; });
@@ -125,10 +126,28 @@ test('Full screen shows My work, Projects, Services and Calendar together, and l
   await sleep(30);
   eq(d.getElementById('hubTitle').textContent, 'Sample', 'a project opens from its row');
   click('homeNav');
+  const day = d.querySelectorAll('.hubMiniDay')[5];
+  day.click();
+  eq(d.querySelector('.dayButton[aria-pressed=true]').textContent,'6','mini month opens the chosen date');
+  click('homeNav');
   w.vf.setFullScreen(false);
   await sleep(30);
   eq(d.querySelectorAll('.hubOverview').length, 0, 'out of full screen, the panels go');
   await settled('after full screen');
+});
+
+test('Empty fullscreen Home keeps all destinations and a working Add action', async () => {
+  const old = {frame,w,d};
+  try {
+    await boot(true);
+    w.vf.setFullScreen(true);
+    ok(d.querySelectorAll('.hubOverview').length === 3,'overview sections');
+    d.querySelector('.hubEmpty button').click();
+    ok(d.querySelector('dialog[open]'),'Add opens an editor');
+  } finally {
+    if (frame !== old.frame) frame.remove();
+    ({frame,w,d} = old);
+  }
 });
 
 test('History is one panel: the page stays put, the list scrolls inside it and says where you are', async () => {
@@ -206,19 +225,20 @@ test('Every page and every Home view animates in, and Home moves its rows, not o
   d.getAnimations().forEach(a => a.finish());
 });
 
-test('The heading’s letters slide in from their first letter, beside the icon, in both directions', async () => {
-  for (const [from, to] of [['lyricsNav', 'downloadNav'], ['downloadNav', 'lyricsNav'], ['updatesNav', 'homeNav'], ['downloadNav', 'homeNav']]) {
-    click(from);
+test('Headings keep natural text, icon and width through both directions', async () => {
+  for (const [id, heading] of [['lyricsNav','lyricsHeading'],['downloadNav','downloadHeading'],['historyNav','historyHeading'],['updatesNav','settingsHeading'],['homeNav','hubTitle']]) {
+    const title = d.getElementById(heading);
+    const icon = title.querySelector('svg');
+    click(id);
+    const text = title.textContent;
+    ok(text.trim() && !title.querySelector('.tracking-word'), id + ': one readable title');
+    const width = title.getBoundingClientRect().width;
     d.getAnimations().forEach(a => a.finish());
-    click(to);
-    const letters = d.getAnimations().filter(a => a.effect?.target?.parentElement?.classList.contains('tracking-word'));
-    ok(letters.length > 2, to + ': letters animate');
-    const first = letters[0].effect.getKeyframes()[0].transform;
-    eq(first, 'translateX(0em)', to + ' from ' + from + ': the first letter stays anchored');
-    ok(letters.every(a => !/-/.test(a.effect.getKeyframes()[0].transform)), to + ': no letter starts to the left of its place');
-    d.getAnimations().forEach(a => a.finish());
+    eq(title.textContent, text, id + ': no text swap at rest');
+    ok(icon === title.querySelector('svg'), id + ': stable icon');
+    ok(Math.abs(title.getBoundingClientRect().width - width) < 1, id + ': stable width');
   }
-  // Renaming the heading mid-animation keeps the new name.
+  // A second click during an entrance must keep the new title.
   click('downloadNav');
   d.getAnimations().forEach(a => a.finish());
   click('homeNav');
@@ -227,6 +247,73 @@ test('The heading’s letters slide in from their first letter, beside the icon,
   await sleep(30);
   eq(d.getElementById('hubTitle').textContent, 'Projects', 'the heading shows the view that opened');
   d.dispatchEvent(new w.KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+});
+
+test('Interrupted stretches resume from the visible rectangle', async () => {
+  click('homeNav');
+  glider().getAnimations().forEach(a => a.finish());
+  click('lyricsNav');
+  const slide = glider().getAnimations()[0];
+  slide.pause();
+  slide.currentTime = 115;
+  const before = glider().getBoundingClientRect();
+  click('downloadNav');
+  const after = glider().getBoundingClientRect();
+  ok(Math.abs(before.left-after.left)<1 && Math.abs(before.width-after.width)<1, 'no jump on reversal');
+  const second = glider().getAnimations()[0];
+  click('downloadNav');
+  ok(glider().getAnimations()[0] === second,'same tab keeps its animation');
+});
+
+test('Custom colour survives presets, motion is optional and reset restores defaults', async () => {
+  click('updatesNav');
+  const change = (id, value) => {
+    const el = d.getElementById(id);
+    el.value = value;
+    el.dispatchEvent(new w.Event('change'));
+  };
+  change('accentHex','bad');
+  eq(d.getElementById('accentHex').getAttribute('aria-invalid'),'true','reject invalid colour');
+  change('accentHex','#99AABB');
+  change('palette','Midnight');
+  change('palette','Custom');
+  eq(d.getElementById('accentHex').value,'#99AABB','custom palette restored');
+  click('lessMotion');
+  click('homeNav');
+  click('downloadNav');
+  eq(glider().getAnimations().length,0,'motion off');
+  click('updatesNav');
+  click('resetLook');
+  eq(d.getElementById('palette').value,'Original','palette reset');
+  eq(d.getElementById('lessMotion').checked,false,'motion reset');
+});
+
+test('Compact, regular and wide layouts keep controls inside the workspace', async () => {
+  for (const [width,height] of [[760,620],[1200,820],[1728,1080]]) {
+    frame.style.width = width+'px';
+    frame.style.height = height+'px';
+    w.vf.setFullScreen(width > 1400);
+    for (const id of ['homeNav','lyricsNav','historyNav','downloadNav','updatesNav']) {
+      click(id);
+      if (id === 'updatesNav') {
+        d.getElementById('colourDetails').open = true;
+        d.getElementById('motionDetails').open = true;
+      }
+      await sleep(70);
+      d.getAnimations().forEach(a => { if (a.effect.getTiming().iterations !== Infinity) a.finish(); });
+      const workspace = d.getElementById('workspace');
+      ok(workspace.scrollWidth <= workspace.clientWidth+1, id+' overflow at '+width);
+      const active = d.getElementById(id).getBoundingClientRect();
+      ok(active.left >= 0 && active.right <= width, id+' reachable at '+width);
+      if (id === 'updatesNav') {
+        const card = d.querySelector('.appearance-card');
+        ok(card.scrollWidth <= card.clientWidth+1, 'appearance overflow at '+width);
+      }
+    }
+  }
+  frame.style.width = '1200px';
+  frame.style.height = '820px';
+  w.vf.setFullScreen(false);
 });
 
 test('Thirty rounds of switching, including the current page again, stay responsive', async () => {

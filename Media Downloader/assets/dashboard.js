@@ -154,12 +154,26 @@
   const profileButton = button(tools, '', () => { if (state) edit('displayName'); }, 'ghost hubProfile');
   icon(profileButton, ICONS.profile);
 
+  // Only the face moves. Keep the button rectangle stationary during hover.
+  for (const item of dock) {
+    const face = item.querySelector('.hubFace');
+    item.addEventListener('pointermove', event => {
+      if (still() || event.pointerType === 'touch') return;
+      const rect = item.getBoundingClientRect();
+      const offset = ((event.clientX - rect.left) / rect.width - .5) * 2;
+      face.style.setProperty('--drift', String(offset));
+    });
+    item.addEventListener('pointerleave', () => face.style.removeProperty('--drift'));
+  }
   let month = new Date(), selectedDay = '';
   const ORDER = ['Home', ...destinations];
-  function open(name) {
+  function open(name, target) {
     const fromView = view, wasHome = page === 'home';
-    selectedProject = '';
-    if (name === 'Calendar' && (view !== name || !selectedDay)) {
+    selectedProject = name === 'Projects' && target ? target : '';
+    if (name === 'Calendar' && target) {
+      selectedDay = target;
+      month = new Date(target + 'T12:00');
+    } else if (name === 'Calendar' && (view !== name || !selectedDay)) {
       month = new Date();
       selectedDay = W.localKey(month);
     }
@@ -325,8 +339,8 @@
   }
 
   function renderHome(all, queue, now) {
-    if (!all.length) {
-      emptyNote(grid, 'Nothing on your list yet', 'Add the first thing you need to do. Give it a due date and it’s put in order for you.',
+    if (!all.length && !fullScreen) {
+      emptyNote(grid, 'Nothing on your list yet', 'Add a task with a due date to see what’s next.',
         () => edit('tasks'), 'Add your first task');
       sourceLine(grid);
       return;
@@ -334,9 +348,11 @@
     const work = el('div', grid, null, 'hubWork');
     const main = el('section', work, null, 'hubMain');
     main.setAttribute('aria-label', 'My work');
-    if (!queue.length) {
+    if (!all.length) {
+      emptyNote(main, 'No tasks yet', 'Add a task to get started.', () => edit('tasks'), 'Add a task');
+    } else if (!queue.length) {
       const done = W.completed(all).length;
-      emptyNote(main, 'All done', 'Nothing is open. Completed tasks stay in All tasks, where you can reopen them.',
+      emptyNote(main, 'All done', 'You can reopen completed tasks in All tasks.',
         () => open('All tasks'), `View completed (${done})`).classList.add('hubCalm');
     } else {
       listNode = groupedRows(main, queue);
@@ -375,12 +391,12 @@
     const names = projects();
     if (!names.length) el('p', projectBox, 'No projects yet. Give a task a project name to group it.', 'hubMuted');
     for (const name of names.slice(0, 8)) {
-      const open = all.filter(r => r.project === name && !r.done).length;
-      const row = button(projectBox, '', () => { openView('Projects'); selectedProject = name; render(); }, 'hubOverviewRow');
+      const openCount = all.filter(r => r.project === name && !r.done).length;
+      const row = button(projectBox, '', () => open('Projects', name), 'hubOverviewRow');
       el('span', row, name);
-      el('small', row, open ? open + ' open' : 'all done', 'hubMuted');
+      el('small', row, openCount ? openCount + ' open' : 'all done', 'hubMuted');
     }
-    if (names.length > 8) button(projectBox, `All ${names.length} projects`, () => openView('Projects'), 'hubMore');
+    if (names.length > 8) button(projectBox, `All ${names.length} projects`, () => open('Projects'), 'hubMore');
     // Services: the next one, with its checklist to tick off right here.
     const serviceBox = overviewPanel(work, 'Services');
     const next = upcomingServices(now)[0];
@@ -409,21 +425,21 @@
     for (let d = new Date(first); d.getMonth() === first.getMonth(); d.setDate(d.getDate() + 1)) {
       const key = W.localKey(d);
       const count = events.filter(e => e.key === key).length;
-      const cell = button(days, String(d.getDate()), () => { openView('Calendar'); month = new Date(first); selectedDay = key; render(); }, 'hubMiniDay');
+      const cell = button(days, String(d.getDate()), () => open('Calendar', key), 'hubMiniDay');
       if (d.getDate() === 1) cell.style.gridColumnStart = String(d.getDay() + 1);
       if (key === today) cell.setAttribute('aria-current', 'date');
       if (count) cell.classList.add('hasEvents');
       cell.setAttribute('aria-label', W.fullDate(key) + (count ? ', ' + count + ' scheduled' : ''));
     }
     const soon = events.filter(e => e.key >= today).slice(0, 5);
-    if (!soon.length) el('p', calendarBox, 'Nothing dated coming up.', 'hubMuted');
+    if (!soon.length) el('p', calendarBox, 'No upcoming deadlines or services.', 'hubMuted');
     for (const e of soon) {
-      const row = button(calendarBox, '', () => { openView('Calendar'); month = new Date(e.key + 'T12:00'); selectedDay = e.key; render(); }, 'hubOverviewRow');
+      const row = button(calendarBox, '', () => open('Calendar', e.key), 'hubOverviewRow');
       el('span', row, e.title);
       el('small', row, W.dueLabel(e.key, today), 'hubMuted');
     }
   }
-  const openView = name => open(name);
+
 
   function renderAll(all, queue) {
     const main = el('section', grid, null, 'hubMain');
@@ -450,7 +466,7 @@
       return;
     }
     if (selectedProject && names.includes(selectedProject)) {
-      button(main, '‹ All projects', () => { selectedProject = ''; render(); }, 'ghost hubBack');
+      button(main, '‹ All projects', () => { open('Projects'); window.vf.enterView?.(1); }, 'ghost hubBack');
       const rows = all.filter(r => r.project === selectedProject);
       const open = W.queue(rows, today);
       if (open.length) groupedRows(main, open); else el('p', main, 'Nothing open in this project.', 'hubMuted');
@@ -465,7 +481,7 @@
     const holder = el('div', main, null, 'hubList');
     for (const name of names) {
       const list = all.filter(r => r.project === name);
-      const row = button(holder, '', () => { selectedProject = name; render(); }, 'hubRow hubProjectRow');
+      const row = button(holder, '', () => { open('Projects', name); window.vf.enterView?.(-1); }, 'hubRow hubProjectRow');
       el('strong', row, name);
       el('span', row, `${list.filter(t => t.done).length} of ${list.length} done`, 'hubDue');
     }

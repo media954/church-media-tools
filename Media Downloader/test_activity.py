@@ -58,7 +58,25 @@ class AccentTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     server.save_preferences({'accent': 'red'})
 
-    def test_appearance_is_three_sliders_with_hue_tokens(self):
+    def test_visual_preferences_round_trip_and_bounds(self):
+        from unittest.mock import patch
+        import tempfile
+        from pathlib import Path
+        palette = dict(accent_hue=274, grey_hue=286, lightness=-20, hex='#abcdEF',
+                       saturation=100, brightness=100, tint=100, contrast=100, highlight=90, glow=100)
+        visual = {k:v for k,v in palette.items() if k not in ('accent_hue','grey_hue','lightness')}
+        visual.update(speed=100, stretch=65, distance=18, lift=14, drift=3, reduced=False)
+        with tempfile.TemporaryDirectory() as folder, patch.object(server, 'PREFERENCES', Path(folder)/'prefs.json'):
+            server.save_preferences(dict(visual=visual, custom_palette=palette))
+            server.save_preferences({'level': True})
+            self.assertEqual(server.client_preferences()['visual'], visual)
+            self.assertEqual(server.client_preferences()['custom_palette'], palette)
+            for bad in [dict(speed=0), dict(stretch=101), dict(reduced=1), dict(hex='red'), dict(drift=True)]:
+                with self.assertRaises(ValueError):
+                    server.save_preferences(dict(visual=dict(visual, **bad)))
+            self.assertEqual(server.client_preferences()['visual'], visual)
+
+    def test_appearance_keeps_core_sliders_with_hue_tokens(self):
         import pathlib, re
         here = pathlib.Path(server.__file__).parent
         page = (here / 'index.html').read_text(encoding='utf-8')

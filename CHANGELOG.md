@@ -2,6 +2,14 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.28.0: Smoother tabs and more control over appearance
+
+- The tab highlight stretches as it travels and follows quick changes of direction. Headings stay intact as they slide into place.
+- Settings → Appearance has Original, Graphite, Midnight and Frost palettes. Custom remembers your own colours. Fine-tune the accent with a colour picker or hex code, adjust contrast, tint, glow and tab fill, or reset the look.
+- Motion controls adjust speed, stretch, slide distance, hover zoom and parallax. Reduce Motion also follows your Mac.
+- Full-screen Home keeps the calendar, services and projects in view with an empty task list. Project and date shortcuts open directly, and narrow windows use fewer columns.
+- History keeps your scroll position during refresh and ignores old replies.
+
 ## 1.27.2: Folder button asks which folder
 
 - Home's folder button is a folder with an arrow just above its corner, set apart by a small gap.

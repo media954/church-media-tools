@@ -67,155 +67,133 @@ $('backgroundCancel').onclick = async () => {
   }
 };
 
-/* The highlight and underline glide from tab to tab. Settings is apart, by the gear: going there they
-   squish where they are and vanish; coming back they grow out of the tab that was picked. */
+// The destination is always the resting layout. Animate from the visible rectangle,
+// including an interrupted stretch, without moving hit targets or reflowing the bar.
 const glider = document.querySelector('.tab-glider');
+const underline = glider.firstElementChild;
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
-let gliderOn = null;
-let gliderMotion;
-function gliderBox(button) {
-  const bar = glider.parentElement.getBoundingClientRect();
-  const box = button.getBoundingClientRect();
-  return {left: (box.left - bar.left) + 'px', right: (bar.right - box.right) + 'px'};
-}
-const SQUISHED = {opacity: 0, transform: 'scale(.25, .55)'};
-const WHOLE = {opacity: 1, transform: 'none'};
+const motion = {speed: 100, stretch: 65, distance: 18, reduced: false};
+const still = () => reduceMotion.matches || motion.reduced;
+const ms = time => time * 100 / motion.speed;
+let gliderOn, destination, entrance = [];
 function placeGlider(animate = true) {
   const active = document.querySelector('.topbar [data-tab].active');
   if (!active) return;
-  // The pill belongs to the centre tabs. History and Settings (the utilities on the right) have their own cue.
-  const centre = button => !!button?.closest('.topbar > nav.tabs');
-  const settings = !centre(active);
-  const moved = active !== gliderOn;
-  const shouldAnimate = animate && moved && gliderOn && !reduceMotion.matches;
-  const fromSettings = gliderOn && !centre(gliderOn);
-  gliderMotion?.cancel();
+  const centre = el => !!el?.closest('.topbar > nav.tabs');
+  const bar = glider.parentElement.getBoundingClientRect();
+  const box = active.getBoundingClientRect();
+  const left = box.left - bar.left;
+  const target = [left, box.width].join('/');
+  if (active === gliderOn && target === destination && !still()) return;
+  const moving = animate && gliderOn && !still();
+  const returning = !centre(gliderOn);
+  const visible = glider.getBoundingClientRect();
+  const alpha = Number(getComputedStyle(glider).opacity);
+  const line = underline.getBoundingClientRect();
   gliderOn = active;
-  if (settings) {   // a utility: the pill stays where it was, squished away
+  destination = target;
+  for (const node of [glider, underline]) node.getAnimations().forEach(a => a.cancel());
+  const pose = (dx, scale, opacity = 1) => ({transform: 'translateX(' + dx + 'px) scaleX(' + scale + ')', opacity});
+  const ease = 'cubic-bezier(.22,.85,.28,1)';
+  if (!centre(active)) {
     glider.style.opacity = '0';
-    // From History to Settings (or back) it's already away: don't flash it in to squish it again.
-    if (shouldAnimate && !fromSettings) gliderMotion = glider.animate([WHOLE, SQUISHED], {duration: 220, easing: 'cubic-bezier(.5, 0, .75, 0)'});
+    if (moving && !returning && visible.width) {
+      const base = glider.getBoundingClientRect();
+      glider.animate([pose(visible.left - base.left, visible.width / base.width, alpha),
+                      pose(base.width * .32, .36, 0)], {duration: ms(150), easing: ease});
+    }
     return;
   }
-  const to = gliderBox(active);
-  const resized = to.left !== glider.style.left || to.right !== glider.style.right;
-  if (!moved && !resized && !reduceMotion.matches && glider.style.opacity !== '0') return;
-  const current = getComputedStyle(glider);
-  const from = {left: current.left, right: current.right};
-  glider.style.left = to.left;
-  glider.style.right = to.right;
-  glider.style.opacity = '1';
-  if (!shouldAnimate) return;
-  gliderMotion = fromSettings
-    ? glider.animate([{...to, ...SQUISHED}, {...to, ...WHOLE}], {duration: 340, easing: 'cubic-bezier(.34, 1.4, .64, 1)'})
-    : glider.animate([{...from, ...WHOLE}, {...to, ...WHOLE}], {duration: 260, easing: 'cubic-bezier(.25, .7, .25, 1)'});
+  Object.assign(glider.style, {left: left + 'px', width: box.width + 'px', opacity: '1'});
+  if (!moving || !box.width || !visible.width) return;
+  const amount = motion.stretch / 100;
+  if (returning && alpha < .05) {
+    glider.animate([pose(box.width * .28, .44, 0), pose(0, 1)],
+      {duration: ms(240), easing: 'cubic-bezier(.2,.8,.3,' + (1 + .38 * amount) + ')'});
+    return;
+  }
+  const dx = visible.left - box.left;
+  const ratio = visible.width / box.width;
+  const travel = box.width / 2 - dx - visible.width / 2;
+  const extra = Math.min(42, Math.abs(travel) * .42) * amount;
+  const middle = visible.width * .4 + box.width * .6 + extra;
+  const midX = dx + visible.width / 2 + travel * .6 - middle / 2;
+  glider.animate([
+    {...pose(dx, ratio, alpha), easing: 'cubic-bezier(.3,0,.65,.55)'},
+    {...pose(midX, middle / box.width), offset: .38, easing: ease},
+    pose(0, 1)
+  ], {duration: ms(305)});
+  // Undo the parent's initial stretch on the line, then let its trailing edge catch up.
+  const width = box.width - 24;
+  if (width > 0 && ratio > 0) underline.animate([
+    pose((line.left - visible.left) / ratio - 12, line.width / ratio / width),
+    {...pose(-Math.sign(travel) * extra * .12, 1), offset: .42},
+    pose(0, 1)
+  ], {duration: ms(330), easing: 'ease-in-out'});
 }
 placeGlider(false);
 document.fonts?.ready.then(() => placeGlider(false));
-reduceMotion.addEventListener('change', () => placeGlider(false));
-// The header changes width with the window and when its fonts arrive: keep the highlight in place.
-new ResizeObserver(() => placeGlider(false)).observe(document.querySelector('.topbar'));
-new ResizeObserver(() => placeGlider(false)).observe(document.querySelector('.tabs'));
+function syncMotion() {
+  document.documentElement.classList.toggle('quietMotion', still());
+  if (still()) {
+    entrance.forEach(a => a.cancel());
+    entrance = [];
+    placeGlider(false);
+  }
+}
+reduceMotion.addEventListener('change', syncMotion);
+const watchHeader = new ResizeObserver(() => placeGlider(false));
+watchHeader.observe(document.querySelector('.topbar'));
+watchHeader.observe(document.querySelector('.tabs'));
 
-// A new page slides in the way the highlight travels: going to a tab on the left, the content moves
-// right to left; going right, left to right. It cascades from the top down, each block a little behind
-// the one above and easing out on its own, so the page flows in rather than moving as one slab.
-// Only transform and opacity change (layout and scroll stay put) and everything stays clickable.
 const HOME_VIEW = ['#hubHead', '#hubGrid .hubGroup', '#hubGrid .hubRow', '#hubGrid .hubMore', '#hubGrid .hubSource',
-                   '#hubGrid .hubAside > *', '#hubGrid > :not(.hubWork)'];
+                   '#hubGrid .hubOverview', '#hubGrid .hubMain > .hubEmpty', '#hubGrid .hubAside > *', '#hubGrid > :not(.hubWork)'];
 const ENTRANCE = {
   // Home: the heading, then each task row, group label and side note in turn, then the row of destinations.
   home: () => [...HOME_VIEW, '#hubNav'],
   download: () => $('mediaWorkspace').classList.contains('hidden')
     ? ['#emptyState h1', '#emptyState p', '#linkForm', '#clipOffer', '#batchPanel', '#downloadRecent .section-head',
-       '#recentList > *', '#exportOptions', '#jobFooter']
+       '#recentList', '#exportOptions', '#jobFooter']
     : ['#linkForm', '#clipOffer', '#mediaWorkspace .source-text', '#mediaWorkspace .toggle', '#screen', '#trimTools',
        '#batchPanel', '#exportOptions', '#jobFooter'],
   lyrics: () => ['#lyricsTab .page-head h1', '#lyricsTab .page-head p', '.lyric-workflow > .field',
                  '#lyricRecentOptions', '.lyric-timing', '#lyricsTab .job-footer'],
   // The list card itself moves (its rows are redrawn when History refreshes, which would cut their motion short).
-  history: () => ['#historyTab .page-head h1', '#historySearch', '#historyList'],
+  history: () => ['#historyTab .page-head', '#historyList'],
   updates: () => ['#updatesTab .page-head', '#updatesTab > :not(.page-head)'],
 };
-// The page's main heading also closes up its letter spacing as it arrives, like an After Effects
-// tracking animation. The anchor is always the first letter, beside the page's icon: it rides with the
-// heading, and the others start spread out to its right, the farthest most, and each slides back into its
-// own place. Anchored there, no letter ever runs over the icon, and every page does it the same way.
-// It lasts as long as the page's own entrance.
-// Only during the animation are the letters separate (hidden from screen readers, which read the heading
-// as one name); afterwards the plain text is back, with its natural kerning.
-const HEADINGS = {home: 'hubTitle', download: 'downloadHeading', lyrics: 'lyricsHeading', history: 'historyHeading', updates: 'settingsHeading'};
-const TRACKING = {duration: 360, spread: .09, easing: 'cubic-bezier(.22, 1, .36, 1)'};   // spread: em per letter
-let tracking = null;
-function settleHeading() {
-  if (!tracking) return;
-  for (const animation of tracking.animations) animation.cancel();
-  // If the page rewrote its heading meanwhile (Home renaming a view), keep the new text.
-  if (tracking.visual.isConnected) tracking.heading.replaceChildren(...tracking.original);
-  tracking = null;
-}
-function trackHeading(name, direction) {
-  settleHeading();
-  const heading = $(HEADINGS[name]);
-  const text = heading && [...heading.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
-  if (!text || !heading.getClientRects().length) return;
-  const original = [...heading.childNodes];
-  const letters = [...text.textContent];
-  const visual = document.createElement('span');
-  visual.className = 'tracking-word';
-  visual.setAttribute('aria-hidden', 'true');
-  const spoken = document.createElement('span');
-  spoken.className = 'sr-only';
-  spoken.textContent = text.textContent;
-  const spans = letters.map(letter => {
-    const span = document.createElement('span');
-    span.textContent = letter;
-    visual.append(span);
-    return span;
-  });
-  heading.replaceChildren(...original.filter(node => node !== text), visual, spoken);
-  const far = Math.max(1, letters.length - 1);
-  const animations = spans.map((span, index) => span.animate([
-    {transform: `translateX(${index * TRACKING.spread}em)`, opacity: 1 - .5 * index / far},
-    {transform: 'translateX(0)', opacity: 1},
-  ], {duration: TRACKING.duration, easing: TRACKING.easing}));
-  tracking = {heading, original, animations, visual};
-  Promise.all(animations.map(animation => animation.finished)).then(() => {
-    if (tracking?.heading === heading) settleHeading();
-  }, () => {});
-}
-
-const CASCADE_STEP = 30;   // ms between one block and the next one down
-const CASCADE_STEPS = 8;   // long pages: everything past this joins the last step, so they arrive as quickly
-let entrance = [];
+// Animate intact text with its icon. Never split glyphs, replace the accessible
+// name or change text metrics while the destination is settling.
 function enterPage(name, from) {
-  if (!from) return enter(name, [], 0);
-  enter(name, ENTRANCE[name](), TABS.indexOf(name) < TABS.indexOf(from) ? 1 : -1);  // 1: starts right, moves left
+  const direction = TABS.indexOf(name) < TABS.indexOf(from) ? 1 : -1;
+  enter(ENTRANCE[name](), from ? direction : 0);
 }
-// Home's own views (All tasks, Projects…) arrive the same way, without the row of destinations moving.
-window.vf.enterView = direction => { if (page === 'home') enter('home', HOME_VIEW, direction); };
-function enter(name, selectors, direction) {
-  for (const animation of entrance) animation.cancel();
+window.vf.enterView = direction => { if (page === 'home') enter(HOME_VIEW, direction); };
+function enter(selectors, direction) {
+  entrance.forEach(a => a.cancel());
   entrance = [];
-  settleHeading();   // a quick switch: the last heading lands at once, the new one starts fresh
-  if (reduceMotion.matches || !direction) return;
-  trackHeading(name, direction);
+  if (still() || !direction) return;
   const view = $('workspace').getBoundingClientRect();
-  const blocks = selectors.flatMap(selector => [...document.querySelectorAll(selector)])
-    .map(element => ({element, box: element.getBoundingClientRect()}))
-    .filter(({element, box}) => element.getClientRects().length && box.top < view.bottom && box.bottom > view.top)
-    .sort((a, b) => Math.abs(a.box.top - b.box.top) < 16 ? a.box.left - b.box.left : a.box.top - b.box.top);  // rows top-down, each row left to right
-  blocks.forEach(({element}, index) => {
-    const step = Math.min(index, CASCADE_STEPS);
-    const distance = Math.max(16, 34 - step * 2) * direction;
+  const candidates = new Set(document.querySelectorAll(selectors.join(',')));
+  const blocks = [];
+  for (const element of candidates) {
+    // A row inside a section must never inherit two slides.
+    let parent = element.parentElement;
+    while (parent && !candidates.has(parent)) parent = parent.parentElement;
+    if (parent) continue;
+    const box = element.getBoundingClientRect();
+    if (box.height && box.top < view.bottom && box.bottom > view.top) blocks.push({element, top: box.top});
+  }
+  blocks.sort((a,b) => a.top - b.top);
+  let row = -Infinity, step = -1;
+  for (const {element, top} of blocks) {
+    if (top - row > 12) { row = top; step = Math.min(4, step + 1); }
+    const x = motion.distance * direction;
     entrance.push(element.animate([
-      {opacity: 0, transform: `translateX(${distance}px)`},
-      {opacity: 1, transform: 'translateX(0)'},
-    ], {
-      duration: 320 + step * 12, delay: step * CASCADE_STEP,
-      easing: 'cubic-bezier(.22, 1, .36, 1)', fill: 'backwards',
-    }));
-  });
+      {opacity: .2, transform: 'translateX(' + x + 'px)'},
+      {opacity: 1, transform: 'translateX(0px)'}
+    ], {duration: ms(240), delay: ms(step * 14), easing: 'cubic-bezier(.2,.78,.24,1)', fill: 'backwards'}));
+  }
 }
 
 /* Takes the editor to something: opens its tab (with the usual highlight, heading and entrance motion),
@@ -251,7 +229,7 @@ function go(target, {block = 'nearest'} = {}) {
       const above = box.top - view.top - margin;
       const below = box.bottom - view.bottom + margin;
       const move = block === 'start' || box.height > view.height - 2 * margin || above < 0 ? above : below;
-      pane.scrollTo({top: Math.max(0, pane.scrollTop + move), behavior: reduceMotion.matches ? 'auto' : 'smooth'});
+      pane.scrollTo({top: Math.max(0, pane.scrollTop + move), behavior: still() ? 'auto' : 'smooth'});
     }
     if (element.tabIndex < 0 && !element.hasAttribute('tabindex')) element.setAttribute('tabindex', '-1');
     element.focus({preventScroll: true});
@@ -279,7 +257,7 @@ function tab(name) {
   }
   renderBackgroundJob();
   pagers[name]?.render();
-  if (name === 'history') refreshHistory();
+  if (changed && name === 'history') refreshHistory();
   if (name === 'updates') loadEngine();
   if (name === 'download' && changed) offerClipboard();
   window.vf.onTab?.(name);
@@ -1107,9 +1085,23 @@ function historyPlace() {
 }
 $('historyList').addEventListener('scroll', () => { if (!placeFrame) placeFrame = requestAnimationFrame(historyPlace); }, {passive: true});
 new ResizeObserver(() => historyPlace()).observe($('historyList'));
+let historyRequest = 0;
 async function refreshHistory() {
-  try { historyRows = await api('/history'); renderHistory(); }
-  catch (error) { $('historyList').textContent = error.message || 'Could not read download history.'; }
+  const request = ++historyRequest;
+  try {
+    const rows = await api('/history');
+    if (request !== historyRequest) return;
+    const list = $('historyList');
+    const scroll = list.scrollTop;
+    historyRows = rows;
+    renderHistory();
+    list.scrollTop = scroll;
+    historyPlace();
+  } catch (error) {
+    if (request !== historyRequest) return;
+    $('historyList').textContent = error.message || 'Could not read download history.';
+    $('historyCount').textContent = '';
+  }
 }
 // After the page reloads (or the web view restarts) while a job runs, pick that job up again.
 async function reattachDownload(active) {
@@ -1228,45 +1220,146 @@ function saveAppearance(preference) {
   });
 }
 
-// Accent colour and grey tone: one hue each (0–359), previewed while dragging, saved when let go.
-const HUE_NAMES = [[15, 'red'], [45, 'orange'], [75, 'amber'], [105, 'yellow green'], [150, 'green'], [190, 'teal'],
-                   [230, 'sky blue'], [265, 'blue'], [300, 'violet'], [335, 'magenta'], [360, 'red']];
-const hueName = value => HUE_NAMES.find(([top]) => value < top)[1];
-function hueSlider(id, property, key, fallback, reset) {
-  const input = $(id);
-  const preview = () => {
-    document.documentElement.style.setProperty(property, String(input.valueAsNumber));
-    input.setAttribute('aria-valuetext', `${hueName(input.valueAsNumber)} (${input.value}°)` +
-      (input.valueAsNumber === fallback ? ', the original' : ''));
-    $(reset).disabled = input.valueAsNumber === fallback;
+// Presets affect colours only. Keep the last custom palette when auditioning another.
+function setupAppearance(saved) {
+  const root = document.documentElement;
+  const defaults = {accent_hue:274, grey_hue:286, lightness:0, hex:'', saturation:100,
+    brightness:100, tint:100, contrast:100, highlight:100, glow:100};
+  const palettes = {
+    Original: defaults,
+    Graphite: {...defaults, tint:0, saturation:10, glow:0, contrast:110},
+    Midnight: {...defaults, accent_hue:262, grey_hue:260, lightness:-60, tint:180},
+    Frost: {...defaults, accent_hue:208, grey_hue:230, lightness:40, tint:145, saturation:85}
   };
-  const commit = value => { input.value = value; preview(); saveAppearance({[key]: input.valueAsNumber}); };
-  input.oninput = preview;
-  input.onchange = () => commit(input.valueAsNumber);
-  $(reset).onclick = () => { commit(fallback); input.focus(); };
-  return value => { input.value = Number.isInteger(value) ? value : fallback; preview(); };
+  const controls = [];
+  const options = saved.visual || {};
+  const current = {...defaults, ...options, accent_hue:saved.accent_hue ?? 274,
+    grey_hue:saved.grey_hue ?? 286, lightness:saved.lightness ?? 0};
+  let custom = saved.custom_palette || null;
+  const palette = () => Object.fromEntries(Object.keys(defaults).map(k => [k,current[k]]));
+  const picker = $('palette');
+  function persist() {
+    const {accent_hue,grey_hue,lightness,...visual} = current;
+    saveAppearance({accent_hue,grey_hue,lightness,visual,custom_palette:custom});
+  }
+  function update(key, value, commit) {
+    current[key] = value;
+    if (key === 'accent_hue') current.hex = '';
+    if (Object.hasOwn(defaults,key)) custom = palette();
+    preview();
+    if (commit) persist();
+  }
+  function slider(key, label, min, max, initial, section, unit = '%') {
+    let input, reset;
+    if (section) {
+      const row = document.createElement('div');
+      row.className = 'appearance-row';
+      row.innerHTML = '<label for="look-' + key + '">' + label + '</label><div class="hue-control">' +
+        '<input type="range" id="look-' + key + '"><button class="ghost" type="button">Reset</button></div>';
+      $(section).append(row);
+      input = row.querySelector('input');
+      reset = row.querySelector('button');
+      Object.assign(input,{min,max,step:unit === '%' ? 5 : 1});
+    } else {
+      input = $(label);
+      reset = $(label.replace('Hue','') + 'Reset');
+    }
+    const value = document.createElement('output');
+    value.htmlFor.add(input.id);
+    input.closest('.hue-control,.lightness-control').insertBefore(value,reset);
+    reset.setAttribute('aria-label', 'Reset ' + input.labels[0].textContent.toLowerCase());
+    current[key] ??= initial;
+    input.oninput = () => update(key,input.valueAsNumber,false);
+    input.onchange = () => update(key,input.valueAsNumber,true);
+    reset.onclick = () => { update(key,initial,true); input.focus(); };
+    controls.push(() => {
+      input.value = current[key];
+      value.textContent = current[key] + unit;
+      input.setAttribute('aria-valuetext', value.textContent);
+      reset.disabled = current[key] === initial && !(key === 'accent_hue' && current.hex);
+    });
+  }
+  slider('accent_hue','accentHue',0,359,274,null,'°');
+  slider('grey_hue','greyHue',0,359,286,null,'°');
+  slider('lightness','lightness',-100,100,0);
+  slider('saturation','Saturation',0,175,100,'colourDetails');
+  slider('brightness','Brightness',75,120,100,'colourDetails');
+  slider('tint','Grey tint',0,200,100,'colourDetails');
+  slider('contrast','Text contrast',90,120,100,'colourDetails');
+  slider('highlight','Tab fill',0,100,100,'colourDetails');
+  slider('glow','Glow',0,200,100,'colourDetails');
+  slider('speed','Speed',50,175,100,'motionDetails');
+  slider('stretch','Tab stretch',0,100,65,'motionDetails');
+  slider('distance','Slide distance',0,32,18,'motionDetails',' px');
+  slider('lift','Hover zoom',0,25,14,'motionDetails');
+  slider('drift','Parallax',0,10,3,'motionDetails',' px');
+  current.reduced ??= false;
+  const field = $('accentHex');
+  const canvas = document.createElement('canvas').getContext('2d', {willReadFrequently:true});
+  // Convert the app's OKLCH hue to an sRGB value for the native colour well.
+  function hexForHue(hue) {
+    canvas.fillStyle = '#aebcf7';
+    canvas.fillStyle = 'oklch(.805 .086 ' + hue + ')';
+    canvas.fillRect(0,0,1,1);
+    return '#' + Array.from(canvas.getImageData(0,0,1,1).data.slice(0,3), n => n.toString(16).padStart(2,'0')).join('');
+  }
+  function preview() {
+    const c = current;
+    const css = (key,v) => root.style.setProperty('--' + key,String(v));
+    css('accent-hue',c.accent_hue);
+    css('grey-hue',c.grey_hue);
+    css('lightness',c.lightness);
+    const hex = c.hex || hexForHue(c.accent_hue);
+    $('accentWell').value = hex;
+    field.value = hex.toUpperCase();
+    field.removeAttribute('aria-invalid');
+    $('hexError').hidden = true;
+    css('base-accent', c.hex || 'oklch(.805 .086 var(--accent-hue))');
+    for (const key of ['brightness','saturation','tint','highlight']) css(key,c[key]/100);
+    css('ink-adjust',(c.contrast-100)*.002);
+    css('glow-alpha',c.glow*.11+'%');
+    css('text-glow',c.glow*.08+'%');
+    css('lift',1+c.lift/100);
+    css('rise',-Math.min(7,c.lift*.36)+'px');
+    css('drift-range',c.drift+'px');
+    css('hover-time',19000 / c.speed + 'ms');
+    Object.assign(motion,{speed:c.speed,stretch:c.stretch,distance:c.distance,reduced:c.reduced});
+    $('lessMotion').checked = c.reduced;
+    syncMotion();
+    picker.value = Object.keys(palettes).find(name =>
+      Object.keys(defaults).every(k => c[k] === palettes[name][k])) || 'Custom';
+    // Preserve a pre-1.28 colour combination before the first preset change.
+    if (!custom && picker.value === 'Custom') custom = palette();
+    picker.querySelector('[value="Custom"]').disabled = !custom;
+    controls.forEach(paint => paint());
+  }
+  picker.onchange = () => {
+    Object.assign(current, palettes[picker.value] || custom);
+    preview();
+    persist();
+  };
+  $('resetLook').onclick = () => {
+    Object.assign(current,defaults,{speed:100,stretch:65,distance:18,lift:14,drift:3,reduced:false});
+    preview();
+    persist();
+  };
+  $('lessMotion').onchange = e => update('reduced',e.target.checked,true);
+  $('accentWell').oninput = e => update('hex',e.target.value,false);
+  $('accentWell').onchange = e => update('hex',e.target.value,true);
+  field.onchange = () => {
+    const hex = field.value.trim().replace(/^#?/,'#');
+    if (/^#[a-f0-9]{6}$/i.test(hex)) update('hex',hex.toLowerCase(),true);
+    else {
+      field.setAttribute('aria-invalid','true');
+      $('hexError').hidden = false;
+    }
+  };
+  field.onkeydown = e => {
+    if (e.key === 'Enter') field.blur();
+    if (e.key === 'Escape') { preview(); field.blur(); }
+  };
+  preview();
 }
-const setAccentHue = hueSlider('accentHue', '--accent-hue', 'accent_hue', 274, 'accentReset');
-const setGreyHue = hueSlider('greyHue', '--grey-hue', 'grey_hue', 286, 'greyReset');
-// Lightness: darker or lighter greys, keeping their tint. 0 is the original look.
-const lightness = $('lightness');
-function previewLightness() {
-  const value = lightness.valueAsNumber || 0;
-  document.documentElement.style.setProperty('--lightness', String(value));
-  lightness.setAttribute('aria-valuetext', value === 0 ? 'Default' : `${Math.abs(value)}% ${value < 0 ? 'darker' : 'lighter'}`);
-  $('lightnessReset').disabled = value === 0;
-}
-lightness.oninput = previewLightness;
-lightness.onchange = () => {
-  previewLightness();
-  saveAppearance({lightness: lightness.valueAsNumber});
-};
-$('lightnessReset').onclick = () => {
-  lightness.value = 0;
-  previewLightness();
-  saveAppearance({lightness: 0});
-  lightness.focus();
-};
 Object.assign(window.vf, { api, show, tab, go, time, reveal, refreshHistory, Meter, pagers, track, reconnecting });
 const initialState = JSON.parse($('initialState').textContent);
 const saved = initialState.preferences;
@@ -1275,10 +1368,7 @@ setDestination(saved.destination || 'Downloads');
 $('level').checked = saved.level === true;
 if (Array.from($('cookies').options).some(option => option.value === saved.cookies)) $('cookies').value = saved.cookies;
 noteCookies();
-setAccentHue(saved.accent_hue);
-setGreyHue(saved.grey_hue);
-lightness.value = saved.lightness ?? 0;
-previewLightness();
+setupAppearance(saved);
 qualities();
 draw();
 historyRows = Array.isArray(initialState.history) ? initialState.history : [];

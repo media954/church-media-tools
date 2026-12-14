@@ -158,10 +158,10 @@ button.hubProjectRow:hover:not(:disabled) { background: var(--control); transfor
 .hubFace {
   pointer-events:none; display:grid; justify-items:center; gap:6px;
   font-size:12px; font-weight:500; transform-origin:bottom;
-  transition:transform .26s cubic-bezier(.34,1.5,.64,1), color .16s;
+  transition:transform var(--hover-time,.19s) cubic-bezier(.2,.8,.3,1.12), color .16s;
 }
 /* One icon floats at a time: the one under the pointer (or with keyboard focus) lifts and grows a little. */
-#hubNav .hubNavItem:is(:hover,:focus-visible) .hubFace { transform:translateY(-7px) scale(1.14); }
+#hubNav .hubNavItem:is(:hover,:focus-visible) .hubFace { transform:translateY(var(--rise,-5px)) translateX(calc(var(--drift,0) * var(--drift-range,3px))) scale(var(--lift,1.14)); }
 #hubNav .hubFace svg { width:24px; height:24px; stroke-width:1.6; }
 #hubNav .hubNavItem:is(:hover,:focus-visible) { color:var(--ink); }
 #hubNav .hubNavItem[aria-current=page] { color:var(--accent); }
@@ -234,3 +234,19 @@ button.hubMiniDay {
 button.hubMiniDay:hover:not(:disabled) { background: var(--control); transform: none; }
 .hubMiniDay[aria-current=date] { color: var(--accent); border-color: var(--accent); font-weight: 700; }
 .hubMiniDay.hasEvents::after { content: ''; position: absolute; bottom: 3px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--accent); }
+
+
+#hubTitle, .hubOverviewTitle { overflow-wrap: anywhere; max-width: 100%; }
+.hubWork.overview > * { min-width: 0; }
+@media (max-width: 1199px) {
+  .hubWork.overview { grid-template-columns: repeat(2,minmax(0,1fr)); row-gap: 24px; }
+  .hubWork.overview > .hubOverview:nth-of-type(3) { padding-left: 0; border-left: none; }
+}
+@media (max-width: 820px) {
+  .hubWork.overview { grid-template-columns: minmax(0,1fr); }
+  .hubWork.overview > .hubOverview { padding-left: 0; border-left: none; }
+}
+.hubWork.overview .hubEmpty {
+  justify-self: start; justify-items: start; text-align: left; padding: 4px 0 16px;
+}
+.hubWork.overview .hubEmpty p { max-width: 32ch; }
