@@ -19,6 +19,14 @@ import Foundation
         precondition(Chaser.project(task,member:"U1")?["link"] == nil)
         task["completed_at"] = "2026-12-15"
         precondition(Chaser.project(task,member:"U1") == nil)
+        task.removeValue(forKey:"completed_at")
+        task["assignees"] = [["slack_user_id":"U3","has_acknowledged":false]]
+        task["channel"] = ["name":"vf-media"]
+        precondition(Chaser.project(task,member:"U3")?["channel"] as? String == "vf-media")
+        precondition(Chaser.reason(Chaser.Failure.rejected(401,"invalid_api_key")).contains("API key"))
+        precondition(Chaser.reason(Chaser.Failure.rejected(401,"slack_auth_required")).contains("Slack"))
+        precondition(Chaser.reason(Chaser.Failure.identity).contains("member ID"))
+        precondition(!Chaser.reason(Chaser.Failure.rejected(400,"private")).contains("private"))
         print("Chaser projection checks passed")
     }
 }

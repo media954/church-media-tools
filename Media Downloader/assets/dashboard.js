@@ -27,7 +27,7 @@
   // Calendar: one selected local day; the visible month or week is derived from it.
   let calMode = 'month', selectedDay = today;
   // My tasks: one filter, kept while details open and closed, reset on a fresh visit.
-  let filter = {...W.FILTER}, groupBy = 'due';
+  let filter = {...W.FILTER}, groupBy = 'due', hideAction = false;
   let calendarRows = [], calendarStatus = '', calendarRead = null, calendarStale = '', allOpen = [];
   // The church calendar connection (App.swift churchCalendar): which calendar, why it isn't connected, and whether a
   // request or a native sheet is open. Only the newest request's answer counts.
@@ -487,7 +487,7 @@
     }
     if (name === 'My tasks' && (target?.filter || fromView !== 'My tasks')) {
       filter = {...W.FILTER, ...(target?.filter || {})};
-      groupBy = 'due';
+      groupBy = 'due'; hideAction = false;
     }
     view = name;
     canvas.scrollTop = 0;
@@ -535,7 +535,7 @@
     title.title = row.title;
     title.setAttribute('aria-haspopup', 'dialog');
     if (row.done) title.classList.add('hubDone');
-    const meta = [row.project, row.readOnly && row.source].filter(Boolean);
+    const meta = [row.project, row.readOnly && row.source, row.channel && '#' + row.channel].filter(Boolean);
     const starred = stars().includes(row.key);
     if (meta.length || starred) {
       const line = el('div', text, meta.join(' · '), 'hubMeta');
@@ -547,10 +547,16 @@
       due.title = 'Due ' + W.fullDate(row.due);
       title.setAttribute('aria-description', 'Due ' + W.fullDate(row.due) + (b === 'overdue' ? ', overdue' : ''));
     } else el('span', item, '', 'hubDue');
-    const actions = chaserActions(row);
-    if (actions.length) {
-      const buttons = el('div', text, null, 'chaserActions');
-      for (const a of actions) button(buttons, a.label, a.run, 'ghost');
+    if (liveTask(row)) {
+      item.classList.add('chaserRow');
+      const label = row.acknowledged ? 'Acknowledged' : 'Needs acknowledgment';
+      const status = focusKey(button(item, label, e => {
+        if (opening(e.currentTarget)) menu(e.currentTarget, 'Update Chaser status', chaserActions(row));
+      }, 'ghost chaserStatus'), 'status:' + row.key);
+      status.disabled = !chaser.valid;
+      status.setAttribute('aria-haspopup', 'menu');
+      status.setAttribute('aria-label', label + ' · ' + row.title);
+      status.classList.toggle('pending', !row.acknowledged);
     }
     const more = iconButton(item, ICONS.more, 'More for ' + row.title, e => {
       if (opening(e.currentTarget)) menu(e.currentTarget, 'Actions for ' + row.title, actionsFor(row, e.currentTarget));
@@ -830,6 +836,11 @@
     const main = el('section', grid, null, 'hubMain hubMine');
     main.setAttribute('aria-label', 'My tasks');
     chaserLine(main);
+    if (window.webkit?.messageHandlers?.chaser) {
+      const links = el('div', main, null, 'chaserLinks');
+      button(links, 'Web dashboard ↗', () => window.open('https://app.trychaser.com/', '_blank', 'noopener'), 'ghost');
+      button(links, 'API keys ↗', () => window.open('https://app.trychaser.com/integrations', '_blank', 'noopener'), 'ghost');
+    }
     calendarConnectLine(main);   // the church calendar's connection lives here and in Calendar, never on Home
     const bar = el('div', main, null, 'mineBar');
     const search = focusKey(el('input', bar), 'mine:search');
@@ -837,23 +848,23 @@
     search.placeholder = 'Search my tasks';
     search.setAttribute('aria-label', 'Search my tasks');
     search.value = filter.text;
-    search.oninput = () => { filter.text = search.value; mineUpdate(); };
+    search.oninput = () => { filter.text = search.value; hideAction = false; mineUpdate(); };
     mineFilterButton = focusKey(button(bar, 'Filter', e => { if (opening(e.currentTarget)) filterMenu(e.currentTarget); }, 'ghost'), 'mine:filter');
     mineFilterButton.setAttribute('aria-haspopup', 'dialog');
     const group = focusKey(el('select', bar), 'mine:group');
     group.setAttribute('aria-label', 'Group by');
-    for (const [value, label] of [['due', 'Group by due date'], ['source', 'Group by source'], ['project', 'Group by project']]) group.append(new Option(label, value));
+    for (const [value, label] of [['due', 'Group by due date'], ['source', 'Group by source'], ['project', 'Group by project'], ['ack', 'Group by status'], ['channel', 'Group by channel']]) group.append(new Option(label, value));
     group.value = groupBy;
     group.onchange = () => { groupBy = group.value; mineUpdate(); };
     mineReset = focusKey(button(bar, 'Reset', () => {
       filter = {...W.FILTER};
-      groupBy = 'due';
+      groupBy = 'due'; hideAction = false;
       render();
       home.querySelector('[data-focus="mine:search"]')?.focus();
     }, 'ghost'), 'mine:reset');
     mineChips = el('div', main, null, 'mineChips');
     mineResults = el('div', main, null, 'mineResults');
-    el('p', main, 'Tasks you add are saved on this Mac. Deadlines from Slack are read from your church calendar: open one to see where it changes.', 'hubMuted hubFootnote');
+    el('p', main, 'Local tasks stay on this Mac. Chaser status changes sync to your assignment. Church calendar deadlines appear in Calendar.', 'hubMuted hubFootnote');
     mineUpdate();
   }
   function mineUpdate() {
@@ -868,6 +879,7 @@
       const b = button(mineChips, text + ' ×', () => { filter[key] = W.FILTER[key]; mineUpdate(); mineFilterButton.focus(); }, 'ghost mineChip');
       b.setAttribute('aria-label', 'Remove filter: ' + text);
     };
+    if (filter.ack !== 'any') chip(filter.ack === 'yes' ? 'Acknowledged' : 'Needs acknowledgment', 'ack');
     if (filter.status !== 'open') chip(STATUS_NAMES[filter.status], 'status');
     if (filter.due !== 'any') chip(DUE_NAMES[filter.due], 'due');
     if (filter.day) chip('Due ' + dateOf(filter.day).toLocaleDateString(undefined, {weekday: 'short', month: 'short', day: 'numeric'}), 'day');
@@ -885,10 +897,27 @@
     }
     const openRows = W.queue(list, today), done = W.completed(list);
     if (groupBy === 'due') {
-      if (openRows.length) groupedRows(mineResults, openRows);
+      const attention = r => r.bucket === 'overdue' || r.bucket === 'today' || (liveTask(r) && !r.acknowledged);
+      const urgent = openRows.filter(attention);
+      if (urgent.length && chaser.rows.length) {
+        const toggle = focusKey(button(mineResults, '', () => {
+          hideAction = !hideAction;
+          mineUpdate();
+          mineResults.querySelector('.actionToggle')?.focus();
+        }, 'ghost actionToggle'), 'mine:attention');
+        toggle.setAttribute('aria-expanded', String(!hideAction));
+        el('span', toggle, 'Action needed');
+        el('span', toggle, String(urgent.length), 'hubCount');
+        el('span', toggle, hideAction ? 'Show' : 'Hide', 'actionHint');
+        if (!hideAction) groupedRows(mineResults, urgent);
+        const later = openRows.filter(r => !attention(r));
+        if (later.length) groupedRows(mineResults, later, undefined, GROUPS, true);
+      } else if (openRows.length) groupedRows(mineResults, openRows);
       if (done.length) groupedRows(mineResults, done, () => 'done', {done: 'Completed'}, true).classList.add('hubSection');
     } else {
-      const of = groupBy === 'source' ? r => r.readOnly ? r.source || 'Synced' : SOURCE_LOCAL : r => r.project || 'No project';
+      const of = groupBy === 'ack' ? r => r.done ? 'Completed' : !liveTask(r) ? 'Open' : r.acknowledged ? 'Acknowledged' : 'Needs acknowledgment'
+        : groupBy === 'channel' ? r => r.channel ? '#' + r.channel : 'No channel'
+        : groupBy === 'source' ? r => r.readOnly ? r.source || 'Synced' : SOURCE_LOCAL : r => r.project || 'No project';
       groupedRows(mineResults, [...openRows, ...done].sort((a, b) => of(a).localeCompare(of(b))), of, {});
     }
   }
@@ -903,12 +932,13 @@
         input.type = 'radio';
         input.name = 'filter-' + key;
         input.checked = filter[key] === value;
-        input.onchange = () => { filter[key] = value; mineUpdate(); };
+        input.onchange = () => { filter[key] = value; hideAction = false; mineUpdate(); };
         el('span', line, label);
       }
       return set;
     };
     radios('Show', 'status', Object.entries(STATUS_NAMES)).querySelector('input').dataset.first = '';
+    if (chaser.rows.length || filter.ack !== 'any') radios('Chaser status', 'ack', [['any','Any status'],['no','Needs acknowledgment'],['yes','Acknowledged']]);
     radios('Due', 'due', Object.entries(DUE_NAMES));
     const sources = [...new Set(allRows.filter(r => r.readOnly).map(r => r.source).filter(Boolean))];
     if (sources.length) radios('Source', 'source', [['any', 'Any source'], ['local', SOURCE_LOCAL], ...sources.map(s => [s, s])]);

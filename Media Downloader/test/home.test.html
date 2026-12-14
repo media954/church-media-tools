@@ -183,6 +183,15 @@ test('My tasks filters: due ranges, completion, source, stars, search; missing d
   ok(W.isDefault({...W.FILTER}) && !W.isDefault({...W.FILTER, due: 'today'}), 'Reset knows the default');
 });
 
+test('Chaser status and channel filters keep unassigned local work separate', () => {
+  const rows = W.rows([], [false,true].map((acknowledged,i) => ({
+    key:'chaser:'+i, title:'Test', source:'Chaser', acknowledged, channel:'vf-media'
+  })));
+  const matches = ack => W.filterRows(rows,{...W.FILTER,ack,text:'vf-media'},WED,[]).map(r=>r.key);
+  eq(matches('yes'),['chaser:1'],'acknowledged');
+  eq(matches('no'),['chaser:0'],'waiting');
+});
+
 (async () => {
   let passed = 0;
   const list = document.getElementById('results');

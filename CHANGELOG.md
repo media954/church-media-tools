@@ -2,6 +2,12 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.32.1: Chaser connection and task status
+
+- Connect with a personal API key. Media Tools can infer your Slack member ID from an individual assignment. Connection errors now distinguish network, key, account and response problems.
+- Open a task’s status menu to acknowledge or complete it. My tasks adds status filters, grouping by status or channel, and a collapsible Action needed section.
+- Open the Chaser dashboard or API keys directly from My tasks.
+
 ## 1.32.0: Personal Chaser assignments
 
 - Choose Connect Chaser on Home or in My tasks. Enter your personal API key and Slack member ID. The app saves the key in Mac Keychain after a successful read.

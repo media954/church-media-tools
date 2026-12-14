@@ -20,15 +20,39 @@ final class Chaser: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         completionHandler(nil)
     }
 
+    enum Failure: Error {
+        case rejected(Int, String), identity, format
+    }
+    static func reason(_ error: Error) -> String {
+        switch error {
+        case Failure.identity: return "Check your Slack member ID. It didn’t match the assignments returned by Chaser."
+        case Failure.format: return "Chaser returned an unexpected task format."
+        case Failure.rejected(_, "slack_auth_required"): return "Chaser needs Slack authorization. Open Chaser in Slack and check your account."
+        case Failure.rejected(_, "invalid_api_key"), Failure.rejected(401, _): return "Chaser rejected the API key. Copy the full key from Connect."
+        case Failure.rejected(403, _): return "Chaser denied access. Check your API key permissions."
+        case Failure.rejected(429, _), Failure.rejected(_, "rate_limit_exceeded"): return "Chaser is limiting requests. Try again in a minute."
+        case Failure.rejected(let status, _): return "Chaser rejected the request (HTTP \(status))."
+        case let e as URLError where e.code == .timedOut: return "Chaser timed out. Try again."
+        case let e as URLError: return "Couldn’t reach api.trychaser.com (network error \(e.errorCode))."
+        default: return "Couldn’t read the Chaser response."
+        }
+    }
+
+    static func identity(_ person:Row) -> String? {
+        (person["slack_user_id"] as? String) ?? (person["user_id"] as? String) ?? (person["id"] as? String)
+    }
+
     static func project(_ task: Row, member: String) -> Row? {
         guard let id = task["id"] as? String, !id.isEmpty,
               let title = task["summary"] as? String,
               let people = task["assignees"] as? [Row],
-              let me = people.first(where: { $0["id"] as? String == member }),
-              me["completed_at"] is NSNull, task["completed_at"] is NSNull else { return nil }
+              let me = people.first(where: { identity($0) == member }),
+              me["completed_at"] as? String == nil, task["completed_at"] as? String == nil,
+              me["completed"] as? Bool != true, task["completed"] as? Bool != true else { return nil }
         var row: Row = ["key":"chaser:"+id,"source":"Chaser","title":title,
                         "due":task["due_date"] as? String ?? "",
                         "acknowledged":me["has_acknowledged"] as? Bool ?? false]
+        if let channel = task["channel"] as? Row, let name = channel["name"] as? String { row["channel"] = name }
         if let link = task["link"] as? String, let url = URL(string:link),
            url.scheme == "https", let host = url.host, host == "slack.com" || host.hasSuffix(".slack.com") {
             row["link"] = link
@@ -38,33 +62,52 @@ final class Chaser: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
 
     private func request(_ method:String, _ body:Row) async throws -> Row {
         var req = URLRequest(url:URL(string:"https://api.trychaser.com/v2/tasks."+method)!,timeoutInterval:15)
-        req.httpMethod = "POST"
+        if method == "list" {
+            var parts = URLComponents(url:req.url!,resolvingAgainstBaseURL:false)!
+            parts.queryItems = body.map { URLQueryItem(name:$0.key,value:String(describing:$0.value)) }
+            req.url = parts.url
+        } else {
+            req.httpMethod = "POST"
+            req.setValue("application/json",forHTTPHeaderField:"Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject:body)
+        }
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
-        req.setValue("application/json",forHTTPHeaderField:"Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject:body)
         let (data,response) = try await session.data(for:req)
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
-              let result = try JSONSerialization.jsonObject(with:data) as? Row,
-              result["ok"] as? Bool == true else { throw URLError(.badServerResponse) }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let json = try? JSONSerialization.jsonObject(with:data) as? Row
+        guard (200...299).contains(status), json?["ok"] as? Bool != false else {
+            throw Failure.rejected(status,json?["error"] as? String ?? "")
+        }
+        guard let result = json, result["ok"] as? Bool == true else { throw Failure.format }
         return result
     }
 
     private func list() async throws -> [Row] {
         var result:[Row] = [], seen = Set<String>(), cursors = Set<String>()
         var params:Row = ["assigned_to_me":true,"include_completed":false,"limit":50]
-        var matched = false
+        var assigned:[Row] = []
         repeat {
             let page = try await request("list",params)
-            guard let tasks = page["tasks"] as? [Row] else { throw URLError(.cannotParseResponse) }
-            for task in tasks {
-                if (task["assignees"] as? [Row])?.contains(where: { $0["id"] as? String == member }) == true { matched = true }
-                if let row = Self.project(task,member:member), let id = row["key"] as? String, seen.insert(id).inserted {
-                    result.append(row)
-                }
-            }
+            guard let tasks = page["tasks"] as? [Row] else { throw Failure.format }
+            assigned.append(contentsOf:tasks)
             let meta = page["response_metadata"] as? Row
             guard let cursor = meta?["next_cursor"] as? String, !cursor.isEmpty else {
-                if !matched && (!tasks.isEmpty || !cursors.isEmpty) { throw URLError(.userAuthenticationRequired) }
+                let groups = try assigned.map { task -> Set<String> in
+                    guard let people = task["assignees"] as? [Row], !people.isEmpty,
+                          task["summary"] is String, task["id"] is String else { throw Failure.format }
+                    let ids = Set(people.compactMap(Self.identity))
+                    guard !ids.isEmpty else { throw Failure.format }
+                    return ids
+                }
+                // Only infer identity from an unambiguous, individually assigned task.
+                if member.isEmpty, let solo = groups.first(where: { $0.count == 1 }) { member = solo.first! }
+                guard groups.allSatisfy({ $0.contains(member) }) else { throw Failure.identity }
+                for task in assigned {
+                    if let row = Self.project(task,member:member), let id = row["key"] as? String, seen.insert(id).inserted {
+                        result.append(row)
+                    }
+                }
                 return result
             }
             guard cursors.insert(cursor).inserted, cursors.count < 100 else { throw URLError(.badServerResponse) }
@@ -88,11 +131,11 @@ final class Chaser: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         if action == "connect" {
             let alert = NSAlert()
             alert.messageText = "Connect your Chaser account"
-            alert.informativeText = "Use your personal API key from Chaser → Connect and your Slack member ID from your profile. The key is saved in Mac Keychain after a successful read."
+            alert.informativeText = "Use your personal API key from Chaser → Connect and optionally your Slack member ID. Leave the ID blank to detect it from a solo assignment. The key is saved in Mac Keychain after a successful read."
             let token = NSSecureTextField(frame:NSRect(x:0,y:34,width:340,height:26))
             token.placeholderString = "Chaser API key"
             let user = NSTextField(frame:NSRect(x:0,y:0,width:340,height:26))
-            user.placeholderString = "Your Slack member ID"
+            user.placeholderString = "Slack member ID (optional)"
             let box = NSView(frame:NSRect(x:0,y:0,width:340,height:62))
             box.addSubview(token); box.addSubview(user); alert.accessoryView = box
             alert.window.initialFirstResponder = token
@@ -100,10 +143,10 @@ final class Chaser: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             let value = token.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
             let uid = user.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).uppercased()
-            guard !value.isEmpty, uid.range(of:"^[UW][A-Z0-9]+$",options:.regularExpression) != nil else {
-                report("Enter your API key and Slack member ID."); return
+            guard !value.isEmpty, uid.isEmpty || uid.range(of:"^[UW][A-Z0-9]+$",options:.regularExpression) != nil else {
+                report("Enter the full key and leave the Slack ID blank to auto-detect."); return
             }
-            key = value; member = uid; rows = []; valid = false
+            key = value.lowercased().hasPrefix("bearer ") ? String(value.dropFirst(7)) : value; member = uid; rows = []; valid = false
         } else if action == "restore" {
             guard UserDefaults.standard.bool(forKey:"VFChaser") else { return }
             var query = credential, item:CFTypeRef?
@@ -150,12 +193,12 @@ final class Chaser: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
                     UserDefaults.standard.set(status == errSecSuccess,forKey:"VFChaser")
                     if status != errSecSuccess { report("Chaser connected for this session only."); return }
                 }
-                report("Chaser · updated "+DateFormatter.localizedString(from:Date(),dateStyle:.none,timeStyle:.short))
+                report("Chaser · \(rows.count) open · updated "+DateFormatter.localizedString(from:Date(),dateStyle:.none,timeStyle:.short))
             } catch {
                 if action == "connect" { key = ""; member = "" }
                 report(accepted ? "Saved in Chaser. Refresh to see changes." :
                     target != nil ? "Update unconfirmed. Refresh before retrying." :
-                    "Chaser unavailable. Check your connection, key and member ID.")
+                    Self.reason(error))
             }
         }
     }

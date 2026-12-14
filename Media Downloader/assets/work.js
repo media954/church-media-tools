@@ -50,7 +50,7 @@
       if (!r || seen.has(r.key)) continue;
       seen.add(r.key);
       out.push({key: r.key, id: r.key, title: r.title, project: r.project || '', due: dueKey(r), done: !!r.done,
-        source: r.source || '', readOnly: true, link: r.link || '', task: null,
+        channel: r.channel || '', source: r.source || '', readOnly: true, link: r.link || '', task: null,
         // Shown only when the source supplies it. Acknowledged never means done.
         acknowledged: typeof r.acknowledged === 'boolean' ? r.acknowledged : null});
     }
@@ -180,7 +180,7 @@
 
   // ---- My tasks: one filter model for the list, its counts and Home's View all ----
   // day: one date (YYYY-MM-DD) from Home's Upcoming; '' for any.
-  const FILTER = {status: 'open', due: 'any', source: 'any', project: '', starred: false, text: '', day: ''};
+  const FILTER = {ack: 'any', status: 'open', due: 'any', source: 'any', project: '', starred: false, text: '', day: ''};
   function inDue(row, due, today) {
     if (due === 'any') return true;
     const b = bucket(row, today);
@@ -192,12 +192,13 @@
   function filterRows(list, f, today, stars) {
     const text = (f.text || '').trim().toLowerCase();
     return list.filter(r => (f.status === 'all' || (f.status === 'done') === !!r.done)
+      && (!f.ack || f.ack === 'any' || (r.source === 'Chaser' && r.acknowledged === (f.ack === 'yes')))
       && inDue(r, f.due, today)
       && (!f.day || r.due === f.day)
       && (f.source === 'any' || (f.source === 'local' ? !r.readOnly : r.source === f.source))
       && (!f.project || r.project === f.project)
       && (!f.starred || (stars || []).includes(r.key))
-      && (!text || (r.title + ' ' + r.project + ' ' + r.source).toLowerCase().includes(text)));
+      && (!text || (r.title + ' ' + r.project + ' ' + r.source + ' ' + (r.channel || '')).toLowerCase().includes(text)));
   }
   const isDefault = f => Object.keys(FILTER).every(k => f[k] === FILTER[k]);
 
