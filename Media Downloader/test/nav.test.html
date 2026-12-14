@@ -804,30 +804,37 @@ test('Chaser acts on assigned tasks and leaves Calendar alone', async () => {
   await boot(true);
   const calls = [];
   w.webkit = {messageHandlers:{chaser:{postMessage: msg => calls.push(msg)}}};
-  const rows = [{key:'chaser:t1',source:'Chaser',title:'Check lights',due:dayKey(0),acknowledged:false},
+  const rows = [{key:'chaser:t1',source:'Chaser',title:'Check lights',link:'https://example.slack.com/archives/C1/p1',due:dayKey(0),acknowledged:false},
                 {key:'chaser:t2',source:'Chaser',title:'Check audio',due:dayKey(4),acknowledged:true}];
   const update = valid => w.vfChaserResult({rows,connected:true,valid,message:'Chaser'});
   update(true);
-  const buttons = () => [...d.querySelectorAll('.chaserStatus:not([aria-disabled="true"])')];
-  eq(buttons().map(b => b.textContent), ['Needs acknowledgment'], 'only today');
+  const buttons = () => [...d.querySelectorAll('.chaserActions .primary:not([aria-disabled="true"])')];
+  const controls = () => [...d.querySelectorAll('.chaserActions button')];
+  eq(controls().map(b => b.textContent), ['Acknowledge','Complete','Today','Tomorrow','Friday','Pick date','Open in Slack'], 'visible actions');
+  ok(!d.querySelector('.chaserRow :is(.hubRowMore,.hubSyncMark)'), 'no nested menu or sync mark');
   buttons()[0].click();
-  eq([...d.querySelectorAll('.hubMenuItem')].map(b => b.textContent), ['Acknowledge','Complete'], 'status menu');
-  d.querySelector('.hubMenuItem').click();
   eq(calls[0], {action:'acknowledge',key:'chaser:t1'}, 'one assignment');
   update(false);
-  eq(buttons().length,0,'no actions while stale');
+  controls()[1].click();
+  eq(calls.length,1,'no actions while stale');
   rows[0].acknowledged = true;
   update(true);
+  ok(d.querySelector('.chaserRow .hubMeta').textContent.includes('Acknowledged'), 'status is readable');
   buttons()[0].click();
-  d.querySelector('.hubMenuItem').click();
   eq(calls[1], {action:'complete',key:'chaser:t1'}, 'complete after refresh');
+  controls().slice(1,5).forEach(b => b.click());
+  const field = d.querySelector('.taskPop input[type=date]');
+  field.value = dayKey(10);
+  field.form.requestSubmit();
+  eq(calls.slice(2).map(c => c.due), [dayKey(0),dayKey(1),dayKey((12-new Date().getDay())%7 || 7),dayKey(10)], 'local dates');
+  ok(calls.slice(2).every(c => c.action === 'reschedule' && c.key === 'chaser:t1'), 'right assignment');
   dock('My tasks').click();
   eq(buttons().length,2,'future assignment');
   d.querySelector('.actionToggle').click();
   eq(buttons().length,1,'hiding action needed keeps future assignments');
   d.querySelector('.actionToggle').click();
   dock('Calendar').click();
-  ok(!d.querySelector('.chaserStatus') && !d.body.innerText.includes('Check lights'),'calendar isolated');
+  ok(!d.querySelector('.chaserActions') && !d.body.innerText.includes('Check lights'),'calendar isolated');
 });
 
 test('My tasks: one Chaser menu, Escape in a search with text stays put, Home only hears about problems', async () => {

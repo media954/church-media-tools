@@ -78,6 +78,23 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         return row
     }
 
+    // Build only the fields the user approved. Chaser keeps omitted fields, including due_time.
+    nonisolated static func mutation(_ action:String, id:String, due:String?) -> (method:String, body:Row, prompt:String)? {
+        switch action {
+        case "complete": return ("complete", ["task_id":id], "Complete your assignment in Chaser?")
+        case "acknowledge": return ("acknowledge", ["task_id":id], "Acknowledge in Chaser?")
+        case "reschedule":
+            guard let due, due.utf8.count == 10 else { return nil }
+            let format = DateFormatter()
+            format.locale = Locale(identifier:"en_US_POSIX")
+            format.timeZone = TimeZone(secondsFromGMT:0)
+            format.dateFormat = "yyyy-MM-dd"
+            guard let date = format.date(from:due), format.string(from:date) == due else { return nil }
+            return ("update", ["task_id":id, "due_date":due], "Change the Chaser due date to \(due) for all assignees?")
+        default: return nil
+        }
+    }
+
     // The key is passed in: a reconnect that fails never changes the key in use.
     private func request(_ method:String, _ body:Row, key:String) async throws -> Row {
         var req = URLRequest(url:URL(string:"https://api.trychaser.com/v2/tasks."+method)!,timeoutInterval:15)
@@ -208,26 +225,30 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
             useKey = key; useMember = member
         }
         guard !useKey.isEmpty else { report(message); return }
-        var target:String?
-        if action == "complete" || action == "acknowledge" {
+        var target:(method:String, body:Row, prompt:String)?
+        if !["restore","refresh","connect"].contains(action) {
             guard valid, let id = body["key"] as? String, let row = rows.first(where: { $0["key"] as? String == id }),
                   let title = row["title"] as? String else { report(message); return }
+            guard let change = Self.mutation(action, id:String(id.dropFirst(7)), due:body["due"] as? String) else {
+                report(action == "reschedule" ? "Choose a valid Chaser due date." : message)
+                return
+            }
             let confirm = NSAlert()
-            confirm.messageText = action == "complete" ? "Complete your assignment in Chaser?" : "Acknowledge in Chaser?"
+            confirm.messageText = change.prompt
             confirm.informativeText = title
             confirm.addButton(withTitle:action.capitalized); confirm.addButton(withTitle:"Cancel")
             guard confirm.runModal() == .alertFirstButtonReturn else { report(message); return }
-            target = String(id.dropFirst(7))
-        } else if !["restore","refresh","connect"].contains(action) { report(message); return }
-        let wasValid = valid, tryKey = useKey, tryMember = useMember, taskID = target
+            target = change
+        }
+        let wasValid = valid, tryKey = useKey, tryMember = useMember, mutation = target
         busy = true; valid = false
-        report(taskID == nil ? "Refreshing Chaser…" : "Updating Chaser…")
+        report(mutation == nil ? "Refreshing Chaser…" : "Updating Chaser…")
         Task { @MainActor in
             defer { busy = false }
             var accepted = false
             do {
-                if let id = taskID {
-                    _ = try await request(action,["task_id":id],key:tryKey)
+                if let change = mutation {
+                    _ = try await request(change.method,change.body,key:tryKey)
                     accepted = true
                 }
                 let found = try await list(key:tryKey, member:tryMember)
@@ -243,7 +264,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
                 // A failed reconnect keeps what was working before (the same key Keychain still holds).
                 if action == "connect" { valid = wasValid }
                 report(accepted ? "Saved in Chaser. Refresh to see changes." :
-                    taskID != nil ? "Update unconfirmed. Refresh before retrying." :
+                    mutation != nil ? "Update unconfirmed. Refresh before retrying." :
                     Self.reason(error))
             }
         }

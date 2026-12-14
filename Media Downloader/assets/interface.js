@@ -124,13 +124,14 @@ function placeGlider(animate = true) {
   const ratio = visible.width / box.width;
   const travel = box.width / 2 - dx - visible.width / 2;
   const extra = Math.min(42, Math.abs(travel) * .42) * amount;
-  const middle = visible.width * .4 + box.width * .6 + extra;
-  const midX = dx + visible.width / 2 + travel * .6 - middle / 2;
-  glider.animate([
-    {...pose(dx, ratio, alpha), easing: 'cubic-bezier(.3,0,.65,.55)'},
-    {...pose(midX, middle / box.width), offset: .38, easing: ease},
-    pose(0, 1)
-  ], {duration: ms(305)});
+  // Keep the centre on a single easing curve. Stretch and release symmetrically
+  // along that path so the highlight never accelerates abruptly at peak width.
+  const frames = Array.from({length: 9}, (_, i) => {
+    const t = i / 8;
+    const width = visible.width + (box.width - visible.width) * t + extra * 4 * t * (1 - t);
+    return pose(dx + (visible.width - width) / 2 + travel * t, width / box.width, alpha + (1 - alpha) * t);
+  });
+  glider.animate(frames, {duration: ms(285), easing: 'cubic-bezier(.22,.65,.26,1)'});
   // Undo the parent's initial stretch on the line, then let its trailing edge catch up.
   const width = box.width - 24;
   if (width > 0 && ratio > 0) underline.animate([
@@ -200,9 +201,9 @@ function enter(selectors, direction) {
     if (top - row > 12) { row = top; step = Math.min(4, step + 1); }
     const x = motion.distance * direction;
     entrance.push(element.animate([
-      {opacity: .2, transform: 'translateX(' + x + 'px)'},
+      {opacity: .36, transform: 'translateX(' + x + 'px)'},
       {opacity: 1, transform: 'translateX(0px)'}
-    ], {duration: ms(180), delay: ms(step * 12), easing: 'cubic-bezier(.2,.78,.24,1)', fill: 'backwards'}));
+    ], {duration: ms(235), delay: ms(step * 10), easing: 'cubic-bezier(.23,.65,.27,1)', fill: 'backwards'}));
   }
 }
 
@@ -262,21 +263,24 @@ function tab(name) {
   const from = page;
   page = name;
   if (from === 'home' && changed) window.vf.leaveHome?.();
-  for (const id of TABS) show(id + 'Tab', id === name);
-  for (const button of document.querySelectorAll('[data-tab]')) {
-    const selected = button.dataset.tab === name;
-    button.classList.toggle('active', selected);
-    if (selected) button.setAttribute('aria-current', 'page');
-    else button.removeAttribute('aria-current');
-  }
-  placeGlider();
-  if (name === 'home') window.vf.renderHome?.();
-  if (changed) {
+  // Planner destinations share one tab. Leave its chrome untouched on
+  // those switches instead of forcing a layout of the outgoing task list.
+  if (changed || !gliderOn) {
+    for (const id of TABS) show(id + 'Tab', id === name);
+    for (const button of document.querySelectorAll('[data-tab]')) {
+      const selected = button.dataset.tab === name;
+      button.classList.toggle('active', selected);
+      if (selected) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    }
+    renderBackgroundJob();
     $('workspace').scrollTop = 0;
-    enterPage(name, from);
+    placeGlider();
   }
-  renderBackgroundJob();
+  // Measure entrance positions only after the new content has settled.
+  if (name === 'home') window.vf.renderHome?.();
   pagers[name]?.render();
+  if (changed) enterPage(name, from);
   if (changed && name === 'history') refreshHistory();
   if (name === 'updates') loadEngine();
   if (name === 'download' && changed) offerClipboard();

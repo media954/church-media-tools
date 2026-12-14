@@ -283,7 +283,7 @@
     setTimeout(() => note.remove(), 1400);
   }
   let chaser = {rows: [], connected: false, valid: false, message: ''};
-  const sendChaser = (action, key = '') => window.webkit?.messageHandlers?.chaser?.postMessage({action, key});
+  const sendChaser = (action, key = '', due) => window.webkit?.messageHandlers?.chaser?.postMessage(due ? {action, key, due} : {action, key});
   let chaserKeys = new Set();
   const liveTask = row => row.source === 'Chaser' && chaserKeys.has(row.key);
   const chaserBusy = () => (chaser.message || '').endsWith('…');
@@ -328,6 +328,7 @@
     ];
     const list = chaserActions(row);
     if (row.link && slackLink(row.link)) list.push({label: 'Open in Slack', run: () => window.open(row.link, '_blank', 'noopener')});
+    if (liveTask(row)) return list;
     if (row.link) list.push({label: 'Copy link', run: () => copyText(row.link, anchor)});
     if (row.origin !== 'calendar') list.push({label: stars().includes(row.key) ? 'Remove star' : 'Star', run: () => toggleStar(row)});
     return list;
@@ -533,7 +534,7 @@
       box.disabled = saving;
       box.setAttribute('aria-label', (row.done ? 'Reopen: ' : 'Complete: ') + row.title);
       box.onchange = () => complete(row);
-    } else {
+    } else if (!liveTask(row)) {
       // No disabled checkbox: a quiet mark says this one is synced. Its detail says where to change it.
       const mark = icon(el('span', item, null, 'hubSyncMark'), ICONS.synced);
       mark.title = 'From ' + (row.source || 'another app');
@@ -544,7 +545,8 @@
     title.setAttribute('aria-haspopup', 'dialog');
     if (row.done) title.classList.add('hubDone');
     const meta = [row.project, row.readOnly && row.source, row.channel && '#' + row.channel].filter(Boolean);
-    const starred = stars().includes(row.key);
+    const starred = !liveTask(row) && stars().includes(row.key);
+    if (liveTask(row) && row.acknowledged) meta.unshift('Acknowledged');
     if (meta.length || starred) {
       const line = el('div', text, meta.join(' · '), 'hubMeta');
       if (starred) { const s = icon(el('span', line, null, 'hubStar'), ICONS.star); s.title = 'Starred'; line.prepend(s); }
@@ -557,15 +559,47 @@
     } else el('span', item, '', 'hubDue');
     if (liveTask(row)) {
       item.classList.add('chaserRow');
-      const label = row.acknowledged ? 'Acknowledged' : 'Needs acknowledgment';
-      const status = focusKey(button(item, label, e => {
-        if (!chaser.valid) return;   // refreshing: never disabled, so focus and layout stay put
-        if (opening(e.currentTarget)) menu(e.currentTarget, 'Update Chaser status', chaserActions(row));
-      }, 'ghost chaserStatus'), 'status:' + row.key);
-      status.setAttribute('aria-disabled', String(!chaser.valid));
-      status.setAttribute('aria-haspopup', 'menu');
-      status.setAttribute('aria-label', label + ' · ' + row.title);
-      status.classList.toggle('pending', !row.acknowledged);
+      const bar = el('div', item, null, 'chaserActions');
+      bar.setAttribute('role', 'group');
+      bar.setAttribute('aria-label', 'Actions for ' + row.title);
+      const action = (label, run, cls = 'ghost') => {
+        const control = focusKey(button(bar, label, e => {
+          if (chaser.valid && liveTask(row)) run(e.currentTarget);
+        }, cls), label + ':' + row.key);
+        control.setAttribute('aria-disabled', String(!chaser.valid));
+        return control;
+      };
+      if (!row.acknowledged) action('Acknowledge', () => sendChaser('acknowledge', row.key), 'primary');
+      action('Complete', () => sendChaser('complete', row.key), row.acknowledged ? 'primary' : 'ghost');
+      for (const [label, offset] of [['Today', 0], ['Tomorrow', 1], ['Friday', (5 - W.weekday(today) + 7) % 7 || 7]]) {
+        const due = W.addDays(today, offset);
+        const quick = action(label, () => sendChaser('reschedule', row.key, due));
+        quick.title = 'Set due date to ' + W.fullDate(due);
+        quick.setAttribute('aria-label', quick.title);
+      }
+      action('Pick date', anchor => {
+        if (!opening(anchor)) return;
+        const box = pop(anchor, 'taskPop', 'Change due date');
+        el('h3', box, row.title, 'hubPopTitle');
+        const form = el('form', box, null, 'hubPopDueLine');
+        const input = el('input', form);
+        input.type = 'date';
+        input.required = true;
+        input.min = '2000-01-01';
+        input.max = '2100-12-31';
+        input.value = row.due || today;
+        input.dataset.first = '';
+        input.setAttribute('aria-label', 'Due date');
+        button(form, 'Set date', null, 'primary').type = 'submit';
+        form.onsubmit = e => {
+          e.preventDefault();
+          closePops();
+          if (chaser.valid && liveTask(row)) sendChaser('reschedule', row.key, input.value);
+        };
+        place(box, anchor);
+      }).setAttribute('aria-haspopup', 'dialog');
+      if (row.link && slackLink(row.link)) button(bar, 'Open in Slack', () => window.open(row.link, '_blank', 'noopener'), 'ghost slackOpen');
+      return item;
     }
     const more = iconButton(item, ICONS.more, 'More for ' + row.title, e => {
       if (opening(e.currentTarget)) menu(e.currentTarget, 'Actions for ' + row.title, actionsFor(row, e.currentTarget));
@@ -1077,7 +1111,7 @@
     home.querySelector(`[data-focus="${key}"]`)?.focus({preventScroll: true});
   }
   function step(delta) {
-    selectedDay = delta === 0 ? today : calMode === 'month' ? W.addMonths(selectedDay, delta) : W.addDays(selectedDay, 7 * delta);
+    selectedDay = delta === 0 ? W.localKey(new Date()) : calMode === 'month' ? W.addMonths(selectedDay, delta) : W.addDays(selectedDay, 7 * delta);
     redrawFocusing(delta < 0 ? 'cal:prev' : delta > 0 ? 'cal:next' : 'cal:today');
   }
   function renderCalendar() {

@@ -655,7 +655,14 @@ summary:hover { color: var(--ink); }
 #loaderDetail { font-size: 13px; min-height: 1.4em; }
 #loaderCancel { margin-top: 8px; }
 
+/* The latest download may be wider than either panel. Let its track shrink
+   before truncating the filename, including in the single-column layout. */
+.lyric-workflow, #lyricDrop, .lyric-timing, .recent-recordings {
+  grid-template-columns: minmax(0, 1fr);
+}
 .lyric-workflow { display: grid; gap: 14px; }
+#lyricDrop { align-content: start; }
+#lyricDrop .source-line-actions, #useLatest { min-width: 0; }
 .recording-options summary { color: var(--ink); min-height: 30px; padding-block: 5px; }
 .recent-recordings { display: grid; gap: 6px; padding-top: 4px; }
 .recent-recordings .pager { justify-self: end; }
@@ -666,7 +673,7 @@ summary:hover { color: var(--ink); }
 .drop-zone.drop-ready { outline-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .source-line-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 0; }
 .source-line-actions:has(#useLatest.hidden):has(.source-note:empty) { display: none; }
-#useLatest { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#useLatest { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .source-note { color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
 .source-note.problem { color: var(--danger, #ff8a80); }
 .transcript-choice { display: grid; gap: 4px; min-width: 0; }
@@ -703,7 +710,7 @@ summary:hover { color: var(--ink); }
   background: transparent; color: var(--ink); font-size: 12.5px;
 }
 #lyricsTab #useLatest::before {
-  content: ""; flex: none; width: 13px; height: 13px; background: var(--accent);
+  content: ""; display: inline-block; vertical-align: middle; margin-right: 7px; width: 13px; height: 13px; background: var(--accent);
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v12M6 11l6 6 6-6M5 21h14'/%3E%3C/svg%3E") center / contain no-repeat;
           mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v12M6 11l6 6 6-6M5 21h14'/%3E%3C/svg%3E") center / contain no-repeat;
 }
