@@ -113,4 +113,32 @@ class UpdaterTests(unittest.TestCase):
   self.assertIsNone(updater.app_bundle(self.base/'repo'/'Media Downloader'))
  def test_build_info_missing(self):
   self.assertEqual(updater.build_info(self.base)['commit'],None)
+ def test_numbered_build_without_githubs_number_reports_a_failed_check(self):
+  # A numbered build compares numbers: with GitHub's VERSION unreadable, no update is offered.
+  root=self.tool();(root/'build-info.json').write_text(json.dumps({'commit':'b'*40,'version':'1.8.1'}))
+  def missing(url):raise OSError('404')
+  with self.assertRaisesRegex(RuntimeError,'version number'):updater.check(root,lambda url:COMMIT,fetch_text=missing)
+  # A build from before numbering still compares commits, as before.
+  (root/'build-info.json').write_text(json.dumps({'commit':'b'*40}))
+  self.assertTrue(updater.check(root,lambda url:COMMIT,fetch_text=missing)['available'])
+ def test_new_attempt_clears_stale_update_folders_but_keeps_the_backup_and_notes(self):
+  updates=self.base/'storage'/'updates'
+  for name in ('previous','old-sha-build','c'*40):(updates/name).mkdir(parents=True)
+  for name in ('swap.log','swap-failed.txt','stray.zip'):(updates/name).write_text('x')
+  updater.clean_updates(updates)
+  self.assertEqual(sorted(p.name for p in updates.iterdir()),['previous','swap-failed.txt','swap.log'])
+  updater.clean_updates(self.base/'missing')   # nothing there yet: no error
+ def test_swap_script_reopens_the_app_if_the_last_backup_cannot_be_set_aside(self):
+  script=updater.swap_script(1,PurePosixPath('/A/Media Tools.app'),PurePosixPath('/tmp/u/Media Tools.app'),PurePosixPath('/tmp/b'))
+  aside=script.index('mv -- "$backup" "$backup.old"');moved=script.index('mv -- "$old" "$backup/"')
+  block=script[aside:moved]
+  self.assertNotIn('|| exit 1',block)
+  self.assertIn('swap-failed.txt',block);self.assertIn('open -- "$old"',block);self.assertIn('exit 1',block)
+ def test_launch_swap_closes_its_log_handle(self):
+  work=self.base/'updates'/('a'*40);work.mkdir(parents=True);script=work/'swap.zsh';script.write_text('')
+  seen={}
+  def popen(args,**kw):seen['log']=kw['stdout'];return mock.Mock()
+  with mock.patch.object(updater.subprocess,'Popen',popen):updater.launch_swap(script)
+  self.assertTrue(seen['log'].closed)
+  self.assertTrue((self.base/'updates'/'swap.log').exists())
 if __name__=='__main__':unittest.main()

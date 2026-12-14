@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local single-user media downloader. No remote UI access or shell interpolation."""
-import json, os, re, secrets, signal, subprocess, sys, threading, time, uuid, webbrowser, shutil, base64, math, platform, unicodedata
+import json, os, re, secrets, signal, subprocess, sys, threading, time, uuid, webbrowser, shutil, math, platform, unicodedata
+from collections import deque
 from pathlib import Path
 import lyrics, updater, progress, engine, work_sources
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -8,19 +9,16 @@ from urllib.parse import urlparse, parse_qs
 ROOT=Path(__file__).resolve().parent
 TOKEN=secrets.token_urlsafe(32)
 JOBS={}; LOCK=threading.RLock()
-PREVIEW_SOURCES = {}
-FRAME_CACHE = {}
-FRAME_LATEST = {}
+KEEP_FINISHED=50   # finished jobs kept for /job, /folder and /open-folder; running ones are never dropped
 INSPECTION_CACHE = {}
 INSPECTION_TTL = 300
-FRAME_LOCK = threading.Lock()
-FRAME_WORKERS = threading.BoundedSemaphore(2)
 ASSET_TYPES = {
     'dashboard.js': 'text/javascript; charset=utf-8',
     'work.js': 'text/javascript; charset=utf-8',
     'dashboard.css': 'text/css; charset=utf-8',
     'interface.js': 'text/javascript; charset=utf-8',
     'tools.js': 'text/javascript; charset=utf-8',
+    'login.js': 'text/javascript; charset=utf-8',
     'interface.css': 'text/css; charset=utf-8',
     'DM-Sans.ttf': 'font/ttf',
     **dict.fromkeys(('victory-faith-white.png','link.png','play.png'), 'image/png'),
@@ -56,9 +54,27 @@ LIBRARY_NAME = 'Media Tools Outputs'
 def default_library():
     return OUTPUT/LIBRARY_NAME
 
+def write_json_atomic(path, data, **dump):
+    """Write JSON so a reader (or a crash) never sees half a file: a temporary file beside it, flushed to
+    disk, then renamed over it."""
+    path=Path(path); temp=path.with_name(path.name+'.part')
+    try:
+        with open(temp,'w',encoding='utf-8',newline='\n') as out:
+            out.write(json.dumps(data,**dump)); out.flush(); os.fsync(out.fileno())
+        os.replace(temp,path)
+    except BaseException:
+        temp.unlink(missing_ok=True); raise
+
+def damaged_aside(path):
+    """Keep a file that can't be read as expected beside it (name.damaged-<time>.json) instead of overwriting it."""
+    path=Path(path)
+    try: path.replace(path.with_name(f'{path.stem}.damaged-{time.strftime("%Y%m%d-%H%M%S")}{path.suffix}'))
+    except FileNotFoundError: pass
+
 def preferences():
-    try: return json.loads(PREFERENCES.read_text())
+    try: data=json.loads(PREFERENCES.read_text(encoding='utf-8'))
     except (OSError, ValueError): return {}
+    return data if isinstance(data,dict) else {}
 
 # Grey tone, 0 to 100. Since 1.16.0 the slider runs blue, cool, warm: the old coolest grey sits at 50
 # and the blue end is new. A value saved on the old cool-to-warm scale is moved so it looks the same.
@@ -103,7 +119,7 @@ def client_preferences():
 
 def history_records():
     try:
-        return json.loads(HISTORY.read_text())
+        return json.loads(HISTORY.read_text(encoding='utf-8'))
     except FileNotFoundError:
         return []
 
@@ -184,7 +200,7 @@ def save_preferences(req):
         data.pop('appearance',None)  # left over from the old appearance settings
         data.pop('premiere_style',None)  # the retired Premiere style reminder (1.9.0)
         data.pop('caption_words',None)  # words per caption is chosen in the Premiere panel since 1.14.0
-        temp=PREFERENCES.with_suffix('.tmp');temp.write_text(json.dumps(data));temp.replace(PREFERENCES)
+        write_json_atomic(PREFERENCES,data)
     return data
 
 def destination():
@@ -204,55 +220,6 @@ def recording_folder(root, title, video_id=None):
     folder=Path(root)/name
     (folder/'Media').mkdir(parents=True,exist_ok=True)
     return folder
-
-def preview_frame(req):
-    url=validate_url(req['url']);t=float(req.get('time',0))
-    source=PREVIEW_SOURCES.get(url)
-    if not source or time.time()-source['loaded']>3600: raise ValueError('Reload the video to refresh its preview.')
-    if not math.isfinite(t) or not 0<=t<source['duration']: raise ValueError('Preview time is outside the video.')
-    t=round(t,2);key=(url,t)
-    with FRAME_LOCK:
-        cached = FRAME_CACHE.get(key)
-    if cached is None:
-        # Only the newest position asked for a video is worth finishing: an older request
-        # that is still waiting or decoding gives up so it doesn't hold a preview slot.
-        with FRAME_LOCK:
-            mine=FRAME_LATEST[url]=FRAME_LATEST.get(url,0)+1
-        stale=lambda: FRAME_LATEST.get(url)!=mine
-        deadline=time.time()+1
-        while not FRAME_WORKERS.acquire(timeout=0.1):
-            if stale(): raise ValueError('A newer position was requested.')
-            if time.time()>deadline: raise ValueError('Preview is busy. Try another position.')
-        try:
-            if stale(): raise ValueError('A newer position was requested.')
-            f=source['format'];headers=''.join(f'{k}: {v}\r\n' for k,v in f.get('http_headers',{}).items() if '\r' not in str(v) and '\n' not in str(v))
-            args=[str(FFMPEG),'-v','error','-nostdin','-ss',str(t)]
-            if headers: args+=['-headers',headers]
-            args+=['-i',f['url'],'-an','-frames:v','1','-vf','scale=640:-2','-f','image2pipe','-vcodec','mjpeg','pipe:1']
-            image=frame_image(args,stale)
-            cached = 'data:image/jpeg;base64,'+base64.b64encode(image).decode()
-            with FRAME_LOCK:
-                if PREVIEW_SOURCES.get(url) is source:
-                    FRAME_CACHE[key] = cached
-                    while len(FRAME_CACHE) > 60: FRAME_CACHE.pop(next(iter(FRAME_CACHE)))
-        finally:
-            FRAME_WORKERS.release()
-    return {'image':cached,'time':t}
-
-def frame_image(args,stale,limit=25):
-    """Run ffmpeg for one frame; stop it early if a newer position is wanted or it takes too long."""
-    proc=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env=ENV)
-    started=time.time()
-    while True:
-        try:
-            out,_=proc.communicate(timeout=0.2); break
-        except subprocess.TimeoutExpired:
-            if stale() or time.time()-started>limit:
-                proc.kill(); proc.communicate()
-                if stale(): raise ValueError('A newer position was requested.')
-                raise ValueError('Frame preview timed out. Try another position.')
-    if proc.returncode or not out.startswith(b'\xff\xd8'): raise ValueError('Frame unavailable. Reload the video or use Open original.')
-    return out
 
 def validate_url(value):
     p=urlparse(str(value)); host=(p.hostname or '').lower()
@@ -322,14 +289,46 @@ def transfer_detail(fields):
     if speed: parts.append(size(speed)+'/s')
     return ' · '.join(parts) or None
 
-def run(job, args, env=None):
+RUN_TAIL=400   # lines of ordinary output kept for errors and callers; the log has its own limit
+
+def stop_process(proc):
+    """End a child and everything it started (its own process group), then wait for it."""
+    if proc.poll() is None:
+        try: os.killpg(proc.pid,signal.SIGTERM)
+        except (AttributeError,OSError):   # no process groups (Windows), or it just ended
+            try: proc.kill()
+            except OSError: pass
+    try: proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill(); proc.wait()
+
+def run(job, args, env=None, keep_all=False):
+    """Run a tool, following its progress lines. Returns its output: every line with keep_all (small
+    outputs such as ffprobe's pretty JSON), else the JSON lines ("{…}", which callers read) after a
+    bounded tail of the rest, so a long job's output never piles up in memory."""
     with LOCK:
         if job.get('cancel'): raise InterruptedError('Cancelled')
-        proc=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,env=env or ENV,start_new_session=True)
+        proc=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',
+                              errors='replace',env=env or ENV,start_new_session=True)
         job['proc']=proc
-    lines=[]
+    try:
+        lines,data=follow(job,proc,keep_all)
+    except BaseException:
+        stop_process(proc)
+        raise
+    finally:
+        proc.stdout.close()
+        code=proc.wait()
+        with LOCK: job.pop('proc',None)
+    if job.get('cancel'): raise InterruptedError('Cancelled')
+    if code: raise RuntimeError(''.join(lines)[-2000:] or 'Download failed. Try loading the link again.')
+    return ''.join(lines)+''.join(data)
+
+def follow(job, proc, keep_all):
+    lines=[] if keep_all else deque(maxlen=RUN_TAIL); data=[]
     for line in proc.stdout:
-        lines.append(line)
+        if keep_all or not line.startswith('{'): lines.append(line)
+        else: data.append(line)
         with LOCK:
             if line.startswith('VFSTAGE '):
                 job['stage']=line[len('VFSTAGE '):].strip()[:120]
@@ -399,11 +398,14 @@ def run(job, args, env=None):
                 if job.get('stage') != 'Processing':
                     job['stage']='Downloading'
                     job['detail']=transfer_detail(fields)
-            elif line.startswith(('out_time_us=', 'out_time_ms=')):
+            elif line.startswith('out_time'):
+                # FFmpeg's -progress block says the same position three ways (out_time_us, out_time_ms, both in
+                # microseconds, and out_time=HH:MM:SS); only the first two are read, and never by the time= rule.
                 if job.get('direct_transfer'):
                     mark_transfer(job)
-                try: progress.fraction(job,int(line.split('=')[1])/1000000/job['process_duration'])
-                except (ValueError,KeyError,ZeroDivisionError): pass
+                if line.startswith(('out_time_us=', 'out_time_ms=')):
+                    try: progress.fraction(job,int(line.split('=')[1])/1000000/job['process_duration'])
+                    except (ValueError,KeyError,ZeroDivisionError): pass
             elif 'time=' in line and job.get('process_duration'):
                 match=re.search(r'time=(\d+):(\d+):([\d.]+)',line)
                 if match:
@@ -416,12 +418,7 @@ def run(job, args, env=None):
                 step=activity(line)
                 if step: job['detail']=step
             if not line.startswith(('{', 'VFSOURCE ', 'VFRESULT ')): job['log']=(job.get('log','')+line)[-12000:]
-    proc.stdout.close()
-    code=proc.wait()
-    with LOCK: job.pop('proc',None)
-    if job.get('cancel'): raise InterruptedError('Cancelled')
-    if code: raise RuntimeError(''.join(lines)[-2000:] or 'Download failed. Try loading the link again.')
-    return ''.join(lines)
+    return lines,data
 
 # A dropped or flaky connection, as yt-dlp and FFmpeg report it.
 NETWORK=re.compile(r'(timed? ?out|Connection (?:reset|refused|aborted)|Network is unreachable|No route to host|'
@@ -508,17 +505,6 @@ def metadata(job, request):
             INSPECTION_CACHE[url] = (time.monotonic(), raw)
             while len(INSPECTION_CACHE) > 8:
                 INSPECTION_CACHE.pop(next(iter(INSPECTION_CACHE)))
-    with FRAME_LOCK:
-        PREVIEW_SOURCES.pop(url, None)
-        for key in list(FRAME_CACHE):
-            if key[0] == url: del FRAME_CACHE[key]
-    candidates=[f for f in data.get('formats',[]) if f.get('vcodec','none')!='none' and f.get('url') and f.get('height')]
-    if candidates:
-        f=min(candidates,key=lambda f:(abs(f['height']-360),f.get('protocol')!='https'))
-        f=dict(f);f.setdefault('http_headers',data.get('http_headers',{}))
-        with FRAME_LOCK:
-            PREVIEW_SOURCES[url] = {'format':f,'duration':data['duration'],'loaded':time.time()}
-            while len(PREVIEW_SOURCES)>10: PREVIEW_SOURCES.pop(next(iter(PREVIEW_SOURCES)))
     langs=subtitle_choices(data)
     job['result']={'site':data.get('extractor_key',''),'thumbnail':data.get('thumbnail'),'id':data['id'],'url':request['url'],'title':data.get('title','Video'),'duration':data['duration'], 'heights':sorted({f['height'] for f in data.get('formats',[]) if f.get('height') and f.get('vcodec','none')!='none'},reverse=True),'subtitles':langs}
 
@@ -767,7 +753,8 @@ def download(job,req):
         progress.phase(job,92,95,'Evening out the volume')
         final = level_audio(job,final,folder,kind,quality)
     progress.phase(job,95,96,'Checking the file',expected=1)
-    probe=json.loads(run(job,[str(RUNTIME/'bin'/'ffprobe'),'-v','error','-show_format','-show_streams','-of','json',str(final)]))
+    probe=json.loads(run(job,[str(RUNTIME/'bin'/'ffprobe'),'-v','error','-show_format','-show_streams','-of','json',str(final)],
+                         keep_all=True))
     if float(probe.get('format',{}).get('duration',0))<=0 or not probe.get('streams'): raise RuntimeError('The output could not be verified.')
     if kind in ('mp4','mov','mkv') and not any(x.get('codec_type')=='video' for x in probe['streams']): raise RuntimeError('The output has no video stream.')
     if (audio_only or expect_audio) and not any(x.get('codec_type')=='audio' for x in probe['streams']):
@@ -808,7 +795,6 @@ def download(job,req):
         except Exception as e:
             warnings.append(f'The recording is saved, but its subtitles couldn’t be fetched ({e}). '
                             'You can get them later from Captions.')
-    (folder/'Download details.json').write_text(json.dumps({**req,'warnings':warnings},indent=2))
     job['result']={'file':str(target),'warnings':warnings,'folder':str(home),'captions':captions}
     shutil.rmtree(folder)
     job.update(percent=100,stage='Complete')
@@ -926,14 +912,15 @@ def publish_file(job,final,output,title,with_captions=False):
 
 def add_history(record):
     """Put a saved file at the top of History. A damaged History file is kept aside, not overwritten."""
-    try:
-        records=history_records()
-        if not isinstance(records,list): raise ValueError('History is not a list')
-    except ValueError:
-        HISTORY.replace(HISTORY.with_name(f'history.damaged-{time.strftime("%Y%m%d-%H%M%S")}.json'))
-        records=[]
-    records.insert(0,record)
-    temp=HISTORY.with_suffix('.tmp'); temp.write_text(json.dumps(records[:200])); temp.replace(HISTORY)
+    with LOCK:
+        try:
+            records=history_records()
+            if not isinstance(records,list): raise ValueError('History is not a list')
+        except ValueError:
+            damaged_aside(HISTORY)
+            records=[]
+        records.insert(0,record)
+        write_json_atomic(HISTORY,records[:200])
 
 def update_history(path, fields):
     """Add details to the History row for a saved file (for example its subtitles, once fetched)."""
@@ -944,7 +931,7 @@ def update_history(path, fields):
             if isinstance(record,dict) and record.get('file')==path:
                 record.update(fields); break
         else: return
-        temp=HISTORY.with_suffix('.tmp'); temp.write_text(json.dumps(records[:200])); temp.replace(HISTORY)
+        write_json_atomic(HISTORY,records[:200])
 
 def youtube_id(url):
     p=urlparse(str(url or '')); host=(p.hostname or '').lower()
@@ -1063,7 +1050,7 @@ def youtube_tracks(url):
     else:
         try:
             done=subprocess.run(base()+['--dump-single-json','--skip-download',url],capture_output=True,text=True,
-                                timeout=90,env=ENV)
+                                encoding='utf-8',errors='replace',timeout=90,env=ENV)
         except subprocess.TimeoutExpired:
             raise ValueError('YouTube took too long to answer. Try again in a moment.') from None
         if done.returncode: raise ValueError(explain(done.stdout+done.stderr))
@@ -1078,77 +1065,6 @@ def words_for(req):
     if value is None: value=caption_groups.DEFAULT_WORDS
     return caption_groups.checked_words(value)
 
-def caption_runs(source,record):
-    """This recording's finished caption runs, newest first: [(run folder, transcript file)].
-    Runs of either naming count (transcript_export.run_files)."""
-    folder=captions_home(source,record)/'Captions'
-    runs=[]
-    if folder.is_dir():
-        for item in folder.iterdir():
-            match=transcript_export.RUN.match(item.name)
-            share=transcript_export.transcript_file(item) if match and item.is_dir() else None
-            if share: runs.append((int(match[1]),item,share))
-    return [(item,share) for _,item,share in sorted(runs,reverse=True)]
-
-def checked_share(value):
-    """A finished run's transcript: <recording>/Captions/Run NNN/ and named as a PREMIERE CAPTIONS or
-    SEND FOR SHORTS JSON, new naming or earlier."""
-    path=Path(str(value or ''))
-    if (not path.is_absolute() or transcript_export.purpose_of(path.name) not in ('premiere','share')
-            or not transcript_export.RUN.match(path.parent.name) or path.parent.parent.name!='Captions'):
-        raise ValueError('Choose captions you made earlier.')
-    if not path.is_file(): raise ValueError('Those captions have been moved or deleted.')
-    return path
-
-PREVIEW_CAPTIONS=6
-KIND_NAMES={'whisper':'Whisper','youtube-auto':'YouTube automatic subtitles','youtube-uploaded':'YouTube uploaded subtitles'}
-
-def caption_preview(req):
-    """How the chosen recording breaks into captions at a word limit, from timings already on this
-    Mac: its newest caption run, else the subtitles saved with the download. Nothing is written."""
-    source=describe_source(req.get('file')); record=record_for(source['file'])
-    words=caption_groups.checked_words(req.get('words',caption_groups.DEFAULT_WORDS))
-    lead=checked_lead(req.get('lead',0))
-    runs=caption_runs(source['file'],record)
-    found=None
-    if runs:
-        run_folder,share=runs[0]
-        doc=json.loads(share.read_text(encoding='utf-8'))
-        precision='word' if doc.get('timing_precision')=='word' else 'cue'
-        cues=[dict(start=float(c['start']),end=float(c['end']),text=c['text'],
-                   **({'words':c['words']} if precision=='word' and c.get('words') else {})) for c in doc.get('cues') or []]
-        kind=(doc.get('transcript') or {}).get('kind')
-        found={'from':f'{run_folder.name} ({KIND_NAMES.get(kind,"subtitles")})','run':str(share),'cues':cues,
-               'precision':precision,'duration':float(doc.get('duration_seconds') or 0)}
-    else:
-        saved=saved_captions(record,source['file'])
-        if saved:
-            cues,precision=caption_tracks.read_track(saved['file'])
-            duration=float((record or {}).get('duration') or 0) or max(c['end'] for c in cues)
-            section=source.get('section')
-            in_point=float(section['start']) if section and saved.get('basis')=='source' else 0
-            cues=caption_tracks.clip(cues,in_point,in_point+duration)
-            found={'from':'the subtitles saved with this download','run':None,'cues':cues,'precision':precision,
-                   'duration':duration}
-    if not found or not found['cues']:
-        return {'available':False,'words':words}
-    duration=found['duration'] or max(c['end'] for c in found['cues'])
-    planned=caption_groups.plan(found['cues'],found['precision'],words,lead,duration)
-    return {'available':True,'words':words,'from':found['from'],'run':found['run'],'precision':found['precision'],
-            'split':planned['split'],'over_limit':planned['over_limit'],'count':len(planned['captions']),
-            'captions':[{'start':round(c['start'],2),'end':round(c['end'],2),'text':c['text']}
-                        for c in planned['captions'][:PREVIEW_CAPTIONS]]}
-
-def rebuild_job(job,req):
-    """New captions from a finished run's saved timings, at a new word limit or lead. No transcribing."""
-    share=checked_share(req.get('file'))
-    lead=checked_lead(req.get('lead',0)); words=words_for(req)
-    progress.phase(job,0,99,'Making captions from the saved timings',expected=2)
-    run(job,[sys.executable,str(SCRIPTS/'prepare_lyrics.py'),'--rebuild',str(share),'--words',str(words),
-             '--lead',f'{lead:g}'],dict(os.environ,PYTHONDONTWRITEBYTECODE='1'))
-    if not job.get('result'): raise RuntimeError('Captions finished without a result. Check Details.')
-    job.update(stage='Complete',percent=100)
-
 def checked_lead(value):
     try: lead=float(value)
     except (TypeError,ValueError): raise ValueError('Show early by must be a number of seconds.') from None
@@ -1159,7 +1075,7 @@ def clean_staging(max_age=24*3600):
     """Remove leftover working folders from jobs that ended long ago (failed runs, crashes)."""
     staging=STORAGE/'staging'
     if not staging.is_dir(): return
-    running={j.get('folder') for j in JOBS.values() if j.get('state')=='running'}
+    with LOCK: running={j.get('folder') for j in JOBS.values() if j.get('state')=='running'}
     for item in staging.iterdir():
         try:
             if str(item) not in running and time.time()-item.stat().st_mtime>max_age:
@@ -1195,7 +1111,7 @@ def worker(job,fn,req):
         if job.get('folder'):
             (Path(job['folder'])/'source.info.json').unlink(missing_ok=True)
 
-JOB_KINDS={'metadata':'inspect','download':'download','download_batch':'download-batch','engine_job':'engine','lyrics_job':'lyrics','captions_job':'lyrics','rebuild_job':'lyrics','premiere_job':'lyrics','lyrics_setup_job':'lyrics-setup','update_job':'update'}
+JOB_KINDS={'metadata':'inspect','download':'download','download_batch':'download-batch','engine_job':'engine','lyrics_job':'lyrics','captions_job':'lyrics','premiere_job':'lyrics','lyrics_setup_job':'lyrics-setup','update_job':'update'}
 
 def active_job():
     """The running job, so a reloaded page can pick it up again instead of losing track of it."""
@@ -1236,8 +1152,35 @@ def start_job(fn,req):
              'request_summary':{**{k:req.get(k) for k in ('title','kind','source','mode') if isinstance(req.get(k),(str,int,float))},
                                 **({'links':len(req['urls'])} if isinstance(req.get('urls'),list) else {})}}
         JOBS[key]=job
+        prune_jobs()
     threading.Thread(target=worker,args=(job,fn,req),daemon=True).start()
     return {'job':key}
+
+def prune_jobs(keep=None):
+    """Forget all but the newest finished jobs (a running one, or one the Premiere watcher still reports on,
+    is always kept). Saved downloads stay reachable through History."""
+    keep=KEEP_FINISHED if keep is None else keep
+    with LOCK:
+        watched=set(HANDOFF_JOBS.values())
+        finished=sorted((k for k,j in JOBS.items() if j.get('state')!='running' and k not in watched),
+                        key=lambda k:JOBS[k].get('started',0),reverse=True)
+        for key in finished[keep:]: del JOBS[key]
+
+HIDDEN=('proc','totals','received','selected_source','download_started_at','swap','restart_at','after_transfer',
+        'media_duration','request_summary','scale')
+
+def job_reply(key):
+    """/job's reply as JSON text, made under LOCK. The worker thread changes the job (and its nested items) as
+    it goes, mostly without the lock; a change in the middle of a copy shows as RuntimeError, and the copy is
+    simply made again."""
+    with LOCK:
+        job=JOBS.get(key)
+        if not job: return '{}'
+        for attempt in range(20):
+            try: return json.dumps(progress.public({k:v for k,v in list(job.items()) if k not in HIDDEN}))
+            except RuntimeError:
+                if attempt==19: raise
+                time.sleep(0.001)
 
 def lyrics_paths():
     try: folder=destination()
@@ -1313,11 +1256,10 @@ HANDOFF_JOBS={}          # handoff folder -> the job transcribing it
 HANDOFF_KEEP=7*24*3600   # finished handoff folders (the exported audio) are removed after a week
 HANDOFF_POLL=2
 
+HANDOFF_ABANDONED='Media Tools closed before finishing. Start it again from the panel.'
+
 def handoff_status(folder,**fields):
-    folder=Path(folder)
-    part=folder/'status.json.part'
-    part.write_text(json.dumps({'version':1,'updated':time.time(),**fields},ensure_ascii=False),encoding='utf-8')
-    os.replace(part,folder/'status.json')
+    write_json_atomic(Path(folder)/'status.json',{'version':1,'updated':time.time(),**fields},ensure_ascii=False)
 
 def read_status(folder):
     try: data=json.loads((Path(folder)/'status.json').read_text(encoding='utf-8'))
@@ -1403,11 +1345,38 @@ def handoff_tick():
         handoff_status(folder,state='working',stage='Starting',percent=0)
         return
 
+def recover_handoffs():
+    """At start: a request still marked working belonged to a Media Tools that quit before finishing it, and
+    nothing would ever pick it up again (only waiting requests start). Tell the panel so it stops waiting."""
+    if not HANDOFF.is_dir(): return
+    with LOCK: tracked=set(HANDOFF_JOBS)
+    for folder in HANDOFF.iterdir():
+        if not folder.is_dir() or str(folder) in tracked: continue
+        status=read_status(folder)
+        if status and status.get('state')=='working':
+            try: handoff_status(folder,state='error',message=HANDOFF_ABANDONED)
+            except OSError: pass
+
+ENGINE_CHECK_EVERY=24*3600   # while the app stays open, look once a day whether the weekly engine check is due
+
+def periodic_engine_check(last,now=None):
+    """Start the weekly engine check (in its own thread: it can take minutes) at most once a day. Returns when
+    it was last started."""
+    now=time.monotonic() if now is None else now
+    if now-last<ENGINE_CHECK_EVERY: return last
+    threading.Thread(target=weekly_engine_check,daemon=True).start()
+    return now
+
 def handoff_watcher():
     HANDOFF.mkdir(parents=True,exist_ok=True)
+    try: recover_handoffs()
+    except Exception: pass
+    checked=time.monotonic()   # the launch runs the first engine check itself
     while True:
         try: handoff_tick()
         except Exception: pass   # one bad folder never stops the watcher
+        try: checked=periodic_engine_check(checked)
+        except Exception: pass
         time.sleep(HANDOFF_POLL)
 
 def lyrics_setup_job(job,req):
@@ -1458,9 +1427,25 @@ def _task_id():
 
 
 def _write_dashboard(state):
-    temp = DASHBOARD.with_suffix('.tmp')
-    temp.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
-    temp.replace(DASHBOARD)
+    write_json_atomic(DASHBOARD, state, ensure_ascii=False)
+
+
+def _read_dashboard():
+    """The stored planner. A damaged file (bad JSON, not an object, no usable revision or lists) is kept aside
+    as dashboard.damaged-<time>.json and the planner starts fresh, so the page always opens."""
+    fresh = {'revision': 0, 'tasks': [], 'services': []}
+    try:
+        state = json.loads(DASHBOARD.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return fresh
+    except ValueError:
+        state = None
+    revision = state.get('revision') if isinstance(state, dict) else None
+    if (type(revision) is not int or revision < 0
+            or not all(isinstance(state.get(k, []), list) for k in ('tasks', 'services'))):
+        damaged_aside(DASHBOARD)
+        return fresh
+    return state
 
 
 def _clean_task(item, ids):
@@ -1487,9 +1472,7 @@ def _clean_task(item, ids):
 def dashboard(change):
     """Store this Mac's planner independently of download preferences and history."""
     with DASHBOARD_LOCK:
-        state = json.loads(DASHBOARD.read_text(encoding='utf-8')) if DASHBOARD.exists() else {
-            'revision': 0, 'tasks': [], 'services': []
-        }
+        state = _read_dashboard()
         if not change:
             # Older planners get task ids and an empty due date once, without a new revision.
             tasks = state.get('tasks', [])
@@ -1551,8 +1534,17 @@ def dashboard_reply(state):
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def reply(self,status,data):
-        body=json.dumps(data).encode(); self.send_response(status); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
+        self.reply_text(status,json.dumps(data))
+    def reply_text(self,status,text):
+        body=text.encode(); self.send_response(status); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
     def do_GET(self):
+        # Every request gets an answer: an unexpected failure is a JSON error, never a dropped connection.
+        try: self.get()
+        except (BrokenPipeError,ConnectionResetError): pass
+        except Exception as e:
+            try: self.reply(500,{'error':str(e) or e.__class__.__name__})
+            except OSError: pass
+    def get(self):
         p=urlparse(self.path)
         if p.path=='/' and parse_qs(p.query).get('token')==[TOKEN]:
             try:
@@ -1563,7 +1555,7 @@ class Handler(BaseHTTPRequestHandler):
             # JSON stays inert inside the script element, including user-controlled media titles.
             saved = client_preferences()
             initial = json.dumps({'preferences':saved,'history':recent,'build':build_summary()}).replace('<','\\u003c')
-            body = (ROOT/'index.html').read_text() \
+            body = (ROOT/'index.html').read_text(encoding='utf-8') \
                 .replace('__ACCENT_HUE__',str(saved['accent_hue'])) \
                 .replace('__GREY_HUE__',str(saved['grey_hue'])) \
                 .replace('__LIGHTNESS__',str(saved['lightness'])) \
@@ -1601,10 +1593,8 @@ class Handler(BaseHTTPRequestHandler):
         elif p.path=='/active' and self.headers.get('X-Token')==TOKEN:
             self.reply(200,active_job())
         elif p.path=='/job' and self.headers.get('X-Token')==TOKEN:
-            with LOCK:
-                job=JOBS.get(parse_qs(p.query).get('id',[''])[0],{})
-                hidden=('proc','totals','received','selected_source','download_started_at','swap','restart_at','after_transfer','media_duration','request_summary','scale')
-                self.reply(200,progress.public({k:v for k,v in job.items() if k not in hidden}) if job else {})
+            # The reply is made under the lock and sent after it, so a slow reader never holds up the job.
+            self.reply_text(200,job_reply(parse_qs(p.query).get('id',[''])[0]))
         else: self.reply(403,{'error':'Open the app using its launcher.'})
     def do_POST(self):
         if self.headers.get('X-Token')!=TOKEN: return self.reply(403,{'error':'Not authorized'})
@@ -1658,15 +1648,20 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/folder':
                 try: records=history_rows()
                 except (OSError,ValueError): records=[]
-                path=req.get('file') or JOBS.get(req.get('job'),{}).get('file')
                 made=lambda j: path==j.get('file') or path in (((j.get('result') or {}).get('files') or {}).values())
-                if not path or not (any(r['file']==path for r in records) or any(made(j) for j in JOBS.values())): raise ValueError('Choose a completed download.')
+                with LOCK:
+                    path=req.get('file') or JOBS.get(req.get('job'),{}).get('file')
+                    known=bool(path) and (any(r['file']==path for r in records) or any(made(j) for j in JOBS.values()))
+                if not known: raise ValueError('Choose a completed download.')
                 if not Path(path).exists(): raise ValueError('This file has been moved or deleted.')
                 subprocess.run(['open','-R',path],check=True); result={'ok':True}
             elif self.path=='/open-folder':
                 # Only a folder a finished job produced (a lyrics result), never an arbitrary path.
                 path=req.get('folder')
-                if not path or not any(path in ((j.get('result') or {}).get('folder'),(j.get('result') or {}).get('recording_folder')) for j in JOBS.values()): raise ValueError('Choose a finished result.')
+                with LOCK:
+                    known=bool(path) and any(path in ((j.get('result') or {}).get('folder'),(j.get('result') or {}).get('recording_folder'))
+                                             for j in JOBS.values())
+                if not known: raise ValueError('Choose a finished result.')
                 if not Path(path).is_dir(): raise ValueError('This folder has been moved or deleted.')
                 subprocess.run(['open',path],check=True); result={'ok':True}
             else: raise ValueError('Unknown request')
@@ -1683,6 +1678,15 @@ def stop_app(*_):
                 except ProcessLookupError: pass
     raise SystemExit(0)
 
+def watch_parent(parent, every=5):
+    """The Mac app passes its PID. If it dies without stopping us (a crash), stop the jobs and exit too, through
+    the same SIGTERM path as a normal quit (the signal handler runs on the main thread, which serve_forever holds)."""
+    while True:
+        time.sleep(every)
+        if os.getppid()!=parent:
+            os.kill(os.getpid(),signal.SIGTERM)
+            return
+
 if __name__=='__main__':
     signal.signal(signal.SIGTERM,stop_app)
     signal.signal(signal.SIGHUP,stop_app)
@@ -1691,6 +1695,8 @@ if __name__=='__main__':
     except OSError: pass
     threading.Thread(target=weekly_engine_check,daemon=True).start()
     threading.Thread(target=handoff_watcher,daemon=True).start()
+    if os.environ.get('VF_PARENT_PID','').isdigit():
+        threading.Thread(target=watch_parent,args=(int(os.environ['VF_PARENT_PID']),),daemon=True).start()
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
     url=f'http://127.0.0.1:{server.server_port}/?token={TOKEN}'
     print(url,flush=True)

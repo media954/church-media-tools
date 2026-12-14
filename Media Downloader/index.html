@@ -70,7 +70,6 @@
             <span class="hubDueField"><input id="hubDue" type="date"><button type="button" id="hubDueClear" class="ghost">No date</button></span></div>
           <label id="hubGroup">Project<input id="hubProject" maxlength="60" list="hubSuggestions"></label>
           <datalist id="hubSuggestions"></datalist>
-          <label id="hubLinkRow" hidden>Link to your tasks in Chaser (optional)<input id="hubLink" type="url" maxlength="300" placeholder="https://" autocomplete="off" spellcheck="false"><small class="hubMuted">Saved on this Mac only. Adds a “My tasks in Chaser” shortcut.</small></label>
           <p id="hubFormError" role="alert"></p>
           <footer><button type="button" id="hubDelete">Delete</button><button type="button" id="hubCancel">Cancel</button><button class="primary hubPrimary">Save</button></footer>
         </form>
@@ -190,9 +189,9 @@
             <input id="destination" readonly value="Downloads" tabindex="-1" aria-label="Save to folder">
             <button id="chooseFolder" type="button" class="tile-cover">Change…</button></div>
           <label id="preciseOption" class="option-tile switch-tile"><span class="tile-label">Cut</span>
-            <span class="switch-row"><input type="checkbox" id="precise" checked><span>Precise cut</span></span></label>
+            <span class="switch-row"><input type="checkbox" id="precise" role="switch" checked><span>Precise cut</span></span></label>
           <label id="levelOption" class="option-tile switch-tile" title="Levels the sound to a standard loudness (−16 LUFS) so clips from different channels play at a similar volume. Only the audio is re-encoded."><span class="tile-label">Volume</span>
-            <span class="switch-row"><input type="checkbox" id="level"><span>Even out</span></span></label>
+            <span class="switch-row"><input type="checkbox" id="level" role="switch"><span>Even out</span></span></label>
         </div>
       </section>
       <footer id="jobFooter" class="job-footer card hidden">
@@ -345,9 +344,9 @@
             <button id="updateCancel" class="danger hidden">Cancel update</button>
             <button id="updateNow" class="primary hidden">Update now</button>
             <button id="updateRestart" class="primary hidden">Try restarting again</button>
-            <label id="loginRow" class="switch-tile switch-row login-switch" title="Opens Media Tools to Home when you sign in to this Mac.">Open at Login<input type="checkbox" id="loginSwitch" role="switch" aria-describedby="loginAbout loginNote loginError" disabled><span id="loginAbout" class="sr-only">Opens Media Tools to Home when you sign in to this Mac.</span></label>
           </div>
         </div>
+        <label id="loginRow" class="switch-tile switch-row login-switch" title="Opens Media Tools to Home when you sign in to this Mac."><span>Open at Login</span><input type="checkbox" id="loginSwitch" role="switch" aria-describedby="loginAbout loginNote loginError" disabled><span id="loginAbout" class="sr-only">Opens Media Tools to Home when you sign in to this Mac.</span></label>
         <div id="loginState" class="login-state"><p id="loginNote" class="muted hidden" role="status"></p><p id="loginError" class="login-error hidden" role="alert"></p><button id="loginOpenSettings" type="button" class="hidden">Open Login Items</button></div>
         <details id="updateDetails" class="job-details hidden"><summary>Details</summary><pre id="updateLog"></pre></details>
       </div>

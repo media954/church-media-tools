@@ -20,7 +20,7 @@ class OutputTests(unittest.TestCase):
   self.real_run=server.run
  def tearDown(self):
   for p in reversed(self.patches):p.stop()
- def run_local(self,job,args):
+ def run_local(self,job,args,**kw):
   if '--dump-single-json' in args:
    return json.dumps({'title':'Integration test','url':str(self.source),'ext':'mp4','vcodec':'h264','acodec':'aac','duration':4,'format_id':'fixture'})
   if '-m' in args and 'yt_dlp' in args:
@@ -29,7 +29,7 @@ class OutputTests(unittest.TestCase):
   args=list(args)
   while '-headers' in args:
    i=args.index('-headers');del args[i:i+2]
-  return self.real_run(job,args)
+  return self.real_run(job,args,**kw)
  def request(self,kind='mp4',**kw):return dict(url='https://youtube.com/watch?v=fixture',start=.7,end=2.2,duration=4,kind=kind,quality='320' if kind=='mp3' else 'best',precise=True,subtitle='',**kw)
  def download(self,req,job=None):
   job={} if job is None else job
@@ -67,15 +67,6 @@ class OutputTests(unittest.TestCase):
   # Your chosen folder is the library: the recording gets its own folder with Media/ inside.
   self.assertEqual(Path(result['file']).parent,self.dir.resolve()/'Integration test'/'Media')
   with self.assertRaises(ValueError):server.save_preferences({'destination':str(self.dir/'missing')})
- def test_silent_frame(self):
-  import time
-  url='https://youtube.com/watch?v=fixture'
-  server.PREVIEW_SOURCES[url]={'loaded':time.time(),'duration':4,'format':{'url':str(self.source)}}
-  server.FRAME_CACHE.clear()
-  result=server.preview_frame({'url':url,'time':1})
-  self.assertTrue(result['image'].startswith('data:image/jpeg;base64,/9j/'))
-  self.assertEqual(result,server.preview_frame({'url':url,'time':1}))
-  with self.assertRaises(ValueError):server.preview_frame({'url':url,'time':float('nan')})
  def test_cancel_does_not_publish(self):
   with self.assertRaises(InterruptedError):self.download(self.request(),{'cancel':True})
   self.assertEqual(list(server.OUTPUT.rglob('*.mp4')),[])

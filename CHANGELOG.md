@@ -2,6 +2,20 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.33.0: Open at Login fixed, cleaner Home and My tasks
+
+- Open at Login works: its script wasn’t being served, so the switch never turned on. It now uses a login agent that survives updates.
+- Home: one “View all” link instead of two; Chaser only appears there when something is wrong.
+- My tasks: Chaser’s refresh, links and disconnect are in one Chaser menu; the calendar line and footnote are gone.
+- Escape in the task search clears it instead of leaving My tasks.
+- Chaser keeps refreshing after one failed try, and a refresh no longer moves focus or the layout.
+- A click no longer gets lost when tasks refresh while a detail is open.
+- Projects lists synced projects too; Group by status has a sensible order.
+- Two downloads at once both stay in the job bar; Cancel works while a link is still loading.
+- A Premiere captions job no longer switches pages under you.
+- The server survives damaged planner files and odd tool output, and stops if the app crashes.
+- Old update downloads are cleaned up; a failed version check no longer offers an update.
+
 ## 1.32.1: Chaser connection and task status
 
 - Connect with a personal API key. Media Tools can infer your Slack member ID from an individual assignment. Connection errors now distinguish network, key, account and response problems.

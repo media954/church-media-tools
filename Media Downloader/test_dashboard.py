@@ -73,6 +73,14 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(self.post({**kept, **invalid})[0], 400)
             self.assertEqual(self.post({})[1], kept)
 
+    def test_every_asset_the_page_loads_is_served(self):
+        # 1.31.0 loaded /assets/login.js but never served it (403), so Open at Login could never turn on.
+        import re
+        page = (Path(server.__file__).parent / 'index.html').read_text(encoding='utf-8')
+        wanted = set(re.findall(r'(?:src|href)="/assets/([^"?#]+)"', page))
+        self.assertTrue(wanted)
+        self.assertEqual(sorted(wanted - set(server.ASSET_TYPES)), [])
+
     def test_cancel_of_a_finished_job_says_so(self):
         code, data = self.post({'job': 'no-such-job'}, '/cancel')
         self.assertEqual((code, data), (400, {'error': 'That job has already finished.'}))

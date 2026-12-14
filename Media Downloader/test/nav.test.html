@@ -124,11 +124,9 @@ test('Hovering the row below floats one icon at a time: no preview, nothing open
   await settled('History after a hover');
 });
 
-test('Full screen keeps one list of current work; the dock reaches everything else', async () => {
+test('Home keeps one list of current work; the dock reaches everything else', async () => {
   click('homeNav');
-  w.vf.setFullScreen(true);
   await sleep(30);
-  ok(d.getElementById('homeTab').classList.contains('hubFull'), 'full screen is on');
   eq(d.querySelectorAll('.hubOverview, .hubMiniMonth, .hubMiniDay').length, 0, 'no overview columns or mini calendar');
   eq(d.querySelectorAll('#hubGrid .hubMain').length, 1, 'a single primary list');
   ok(d.querySelectorAll('#hubGrid .hubRow').length >= 1, 'today’s work is there');
@@ -138,18 +136,15 @@ test('Full screen keeps one list of current work; the dock reaches everything el
   await sleep(30);
   eq(d.getElementById('hubTitle').textContent, 'Projects', 'Projects opens from the dock');
   click('homeNav');
-  w.vf.setFullScreen(false);
   await sleep(30);
-  await settled('after full screen');
+  await settled('after Projects');
 });
 
-test('Empty fullscreen Home keeps all destinations, View the week and a working Add action', async () => {
+test('Empty Home keeps all destinations, View the week and a working Add action', async () => {
   const old = {frame,w,d};
   try {
     await boot(true);
-    w.vf.setFullScreen(true);
     await sleep(30);
-    eq(d.querySelectorAll('.hubOverview').length, 0, 'no overview sections');
     eq(d.querySelectorAll('#hubNav .hubNavItem').length, 4, 'all destinations in the dock');
     ok(!d.querySelector('.hubWeekButton').hidden, 'View the week shows with no tasks');
     eq(d.querySelector('.hubUpcoming'), null, 'no Upcoming without future work');
@@ -327,7 +322,6 @@ test('Compact, regular and wide layouts keep controls inside the workspace', asy
   for (const [width,height] of [[760,620],[1200,820],[1728,1080]]) {
     frame.style.width = width+'px';
     frame.style.height = height+'px';
-    w.vf.setFullScreen(width > 1400);
     for (const id of ['homeNav','lyricsNav','historyNav','downloadNav','updatesNav']) {
       click(id);
       await sleep(70);
@@ -362,7 +356,6 @@ test('Compact, regular and wide layouts keep controls inside the workspace', asy
   }
   frame.style.width = '1200px';
   frame.style.height = '820px';
-  w.vf.setFullScreen(false);
 });
 
 test('Thirty rounds of switching, including the current page again, stay responsive', async () => {
@@ -717,7 +710,6 @@ test('Calendar fits the window: no hidden Sunday, no sideways scroll, never unde
   for (const [width, height] of [[760, 620], [1200, 820], [1728, 1080]]) {
     frame.style.width = width + 'px';
     frame.style.height = height + 'px';
-    w.vf.setFullScreen(width > 1400);
     click('homeNav');
     dock('Calendar').click();
     await sleep(80);
@@ -736,7 +728,6 @@ test('Calendar fits the window: no hidden Sunday, no sideways scroll, never unde
   }
   frame.style.width = '1200px';
   frame.style.height = '820px';
-  w.vf.setFullScreen(false);
   click('homeNav');
 });
 
@@ -817,7 +808,7 @@ test('Chaser acts on assigned tasks and leaves Calendar alone', async () => {
                 {key:'chaser:t2',source:'Chaser',title:'Check audio',due:dayKey(4),acknowledged:true}];
   const update = valid => w.vfChaserResult({rows,connected:true,valid,message:'Chaser'});
   update(true);
-  const buttons = () => [...d.querySelectorAll('.chaserStatus:not(:disabled)')];
+  const buttons = () => [...d.querySelectorAll('.chaserStatus:not([aria-disabled="true"])')];
   eq(buttons().map(b => b.textContent), ['Needs acknowledgment'], 'only today');
   buttons()[0].click();
   eq([...d.querySelectorAll('.hubMenuItem')].map(b => b.textContent), ['Acknowledge','Complete'], 'status menu');
@@ -837,6 +828,141 @@ test('Chaser acts on assigned tasks and leaves Calendar alone', async () => {
   d.querySelector('.actionToggle').click();
   dock('Calendar').click();
   ok(!d.querySelector('.chaserStatus') && !d.body.innerText.includes('Check lights'),'calendar isolated');
+});
+
+test('My tasks: one Chaser menu, Escape in a search with text stays put, Home only hears about problems', async () => {
+  // Continues from the Chaser test: connected, with the bridge stubbed.
+  click('homeNav');
+  ok(!/Disconnect|Connect Chaser/.test(d.getElementById('hubGrid').textContent), 'Home has no Chaser connect/disconnect');
+  dock('My tasks').click();
+  ok(!d.querySelector('.hubFootnote, .chaserLinks, .calConnect'), 'no footnote, link row or calendar line');
+  const menuButton = d.querySelector('.mineChaser');
+  ok(menuButton, 'a Chaser menu in the toolbar');
+  menuButton.click();
+  eq([...d.querySelectorAll('.hubMenuItem')].map(b => b.textContent), ['Refresh','Open Chaser ↗','API keys ↗','Disconnect Chaser'], 'its items');
+  key('Escape');
+  const search = d.querySelector('.mineBar input[type=search]');
+  search.focus();
+  search.value = 'lights';
+  search.dispatchEvent(new w.Event('input', {bubbles:true}));
+  key('Escape', search);
+  eq(d.getElementById('hubTitle').textContent, 'My tasks', 'Escape with text in the search does not leave My tasks');
+  w.vfChaserResult({rows:[],connected:true,valid:false,message:'Chaser couldn’t refresh.'});
+  click('homeNav');
+  ok(/Chaser couldn’t refresh/.test(d.getElementById('hubGrid').textContent), 'a failure shows on Home');
+});
+
+// Review fixes for the shell (jobs, clipboard, updates): each runs in its own frame whose pretend server
+// answers some paths from `routes` (made-up data only), and leaves the shared frame as it was.
+async function shellFrame(routes, fn) {
+  const old = {frame, w, d};
+  try {
+    await boot();
+    const base = w.fetch;
+    w.__calls = [];
+    w.fetch = async (path, options) => {
+      const key = String(path).split('?')[0];
+      w.__calls.push([String(path), options?.body ? JSON.parse(options.body) : null]);
+      if (!routes[key]) return base(path, options);
+      const body = await routes[key](String(path));
+      return body instanceof w.Response ? body
+        : new w.Response(JSON.stringify(body), {status: 200, headers: {'Content-Type': 'application/json'}});
+    };
+    await fn();
+  } finally {
+    if (frame !== old.frame) frame.remove();
+    ({frame, w, d} = old);
+  }
+}
+const later = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return {promise, resolve}; };
+const hidden = id => d.getElementById(id).classList.contains('hidden');
+
+test('A Premiere captions job picked up in the background never changes the page; the job bar shows it', async () => {
+  const routes = {};
+  await shellFrame(routes, async () => {
+    click('historyNav');
+    routes['/active'] = () => ({job: 'made-up-premiere', kind: 'lyrics', request: {mode: 'premiere'}});
+    routes['/job'] = () => ({state: 'running', stage: 'Transcribing', percent: 12});
+    await sleep(3600);
+    eq(activeTabs(), ['history'], 'still on History');
+    ok(!hidden('backgroundJob'), 'the background job bar shows');
+    eq(d.getElementById('backgroundKind').textContent, 'Captions', 'for Captions');
+    routes['/job'] = () => ({state: 'cancelled', message: 'Cancelled.'});
+    routes['/active'] = () => ({});
+    await sleep(800);
+    ok(hidden('backgroundJob'), 'gone when it ends');
+  });
+});
+
+test('Two jobs at once: when the newer ends, the one still running stays in the job bar', async () => {
+  const routes = {};
+  await shellFrame(routes, async () => {
+    click('historyNav');
+    const running = new Set(['job-a', 'job-b']);
+    routes['/job'] = path => {
+      const id = new URL(path, 'http://x').searchParams.get('id');
+      return running.has(id) ? {state: 'running', stage: 'Working', percent: 5} : {state: 'done', message: 'Done.'};
+    };
+    w.vf.track('job-a', 'lyrics', () => {}, null, 50);
+    w.vf.track('job-b', 'updates', () => {}, null, 50);
+    await sleep(120);
+    eq(d.getElementById('backgroundKind').textContent, 'Update', 'the newest shows');
+    running.delete('job-b');
+    await sleep(200);
+    ok(!hidden('backgroundJob'), 'the bar stays');
+    eq(d.getElementById('backgroundKind').textContent, 'Captions', 'with the job still running');
+    running.delete('job-a');
+    await sleep(200);
+    ok(hidden('backgroundJob'), 'and goes when both have ended');
+  });
+});
+
+test('A failed update check keeps Update now when an update was already found', async () => {
+  const routes = {};
+  await shellFrame(routes, async () => {
+    for (let i = 0; i < 40 && !d.getElementById('updatesNav').classList.contains('has-update'); i++) await sleep(250);
+    click('updatesNav');
+    await sleep(50);
+    ok(!hidden('updateNow'), 'Update now after the first check');
+    routes['/update/check'] = () => new w.Response(JSON.stringify({error: 'Made-up network failure.'}), {status: 500});
+    click('updateCheck');
+    await sleep(50);
+    eq(d.getElementById('updateHeadline').textContent, 'Could not check for updates', 'the check failed');
+    ok(!hidden('updateNow'), 'Update now is still offered');
+  });
+});
+
+test('A copied link read after leaving Download is not offered there', async () => {
+  const routes = {};
+  await shellFrame(routes, async () => {
+    click('historyNav');
+    const reply = later();
+    routes['/clipboard'] = () => reply.promise;
+    click('downloadNav');   // asks for the clipboard
+    click('historyNav');    // and leaves before it answers
+    reply.resolve({links: ['https://www.youtube.com/watch?v=madeup']});
+    await sleep(50);
+    ok(hidden('clipOffer'), 'no offer appears behind the editor’s back');
+  });
+});
+
+test('Cancel while a link is still being sent stops that job once it has an ID', async () => {
+  const routes = {};
+  await shellFrame(routes, async () => {
+    click('downloadNav');
+    const reply = later();
+    routes['/inspect'] = () => reply.promise;
+    d.getElementById('url').value = 'https://www.youtube.com/watch?v=madeup';
+    d.getElementById('linkForm').requestSubmit();
+    await sleep(20);
+    ok(!hidden('loadingStage'), 'the loader shows');
+    click('loaderCancel');
+    reply.resolve({job: 'made-up-inspect'});
+    await sleep(50);
+    ok(w.__calls.some(([path, body]) => path === '/cancel' && body?.job === 'made-up-inspect'), 'Cancel was sent for it');
+    ok(hidden('loadingStage'), 'the loader closes');
+    ok(!w.__calls.some(([path]) => path.startsWith('/job')), 'the job isn’t followed');
+  });
 });
 
 (async () => {

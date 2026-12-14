@@ -44,7 +44,6 @@ DIST = PREMIERE / 'dist'
 DOC = ROOT / 'docs' / 'premiere-styled-captions.md'
 CEP_ID = 'com.mediatools.styledcaptions.cep'
 TRAILER = 'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>'
-BINARY = ('.zip', '.ccx', '.mogrt', '.icns', '.png', '.jpg', '.wav', '.mp4', '.epr')
 
 
 def fail(message):
@@ -109,9 +108,23 @@ def build_panel(new):
             print(f'Updated the installed CEP copy: {target}')
 
 
+def staged_files():
+    """The staged (added, changed or renamed) paths, exactly as git has them: NUL-separated, so names with
+    spaces, quotes or accents are never C-quoted."""
+    out = subprocess.run(['git', 'diff', '--cached', '--name-only', '-z', '--diff-filter=AMR'], cwd=ROOT,
+                         capture_output=True)
+    if out.returncode:
+        fail('git diff --cached failed: ' + out.stderr.decode('utf-8', 'replace').strip())
+    return [name.decode('utf-8', 'surrogateescape') for name in out.stdout.split(b'\0') if name]
+
+
+def has_cr(data):
+    """A text file with a CR. A file with a NUL byte is binary (packages, images, audio) and isn't checked."""
+    return b'\0' not in data and b'\r' in data
+
+
 def check_line_endings():
-    staged = git('diff', '--cached', '--name-only', '--diff-filter=AMR', capture=True).splitlines()
-    bad = [n for n in staged if not n.lower().endswith(BINARY) and b'\r' in (ROOT / n).read_bytes()]
+    bad = [n for n in staged_files() if has_cr((ROOT / n).read_bytes())]
     if bad:
         fail('these files have Windows line endings (CR); convert them to LF first:\n  ' + '\n  '.join(bad))
 
@@ -182,9 +195,13 @@ def main():
         if subprocess.run(['git', 'push', '-q', 'origin', 'main'], cwd=ROOT).returncode:
             # Usually a new report from the Mac landed meanwhile: put this release on top of it and push again.
             print('The push was turned away; putting this release on top of what is on GitHub and pushing again.')
+            # The release commit before the rebase: what GitHub had that it didn't is what came from the Mac.
+            # (HEAD@{1} after a rebase is the rebase's own last step, so it never showed anything.)
+            before = git('rev-parse', 'HEAD', capture=True).strip()
             git('pull', '-q', '--rebase', 'origin', 'main')
             git('push', '-q', 'origin', 'main')
-            new = git('log', '--oneline', 'HEAD@{1}..HEAD', '--', 'docs/claude-prompts', capture=True).strip()
+            # HEAD^ is GitHub's newest commit, under the rebased release.
+            new = git('log', '--oneline', f'{before}..HEAD^', '--', 'docs/claude-prompts', capture=True).strip()
             if new:
                 print('New from GitHub (check with /mac-report):\n' + new)
         print('Pushed to origin main.')

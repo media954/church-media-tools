@@ -34,11 +34,15 @@ function fail(error) {
 
 const TABS = ['download', 'home', 'lyrics', 'history', 'updates'];
 let page = 'download';
-let backgroundJob = null;
+// Every job being tracked, oldest first. The bar shows the newest one that isn't on the current page,
+// so when one of two jobs ends, the other one still running comes back into the bar.
+const backgroundJobs = [];
+let backgroundJob = null;   // the one the bar shows
 const PAGE_LABELS = {download: 'Download', lyrics: 'Captions', updates: 'Update'};
 
 function renderBackgroundJob() {
-  const visible = backgroundJob && backgroundJob.owner !== page;
+  backgroundJob = backgroundJobs.findLast(active => active.owner !== page) || null;
+  const visible = !!backgroundJob;
   show('backgroundJob', visible);
   if (!visible) return;
   $('backgroundKind').textContent = PAGE_LABELS[backgroundJob.owner];
@@ -62,7 +66,7 @@ $('backgroundCancel').onclick = async () => {
   try {
     await api('/cancel', {job: active.id});
   } catch (error) {
-    if (backgroundJob === active) {
+    if (backgroundJobs.includes(active)) {
       active.message = error.message;
       renderBackgroundJob();
     }
@@ -151,7 +155,7 @@ watchHeader.observe(document.querySelector('.topbar'));
 watchHeader.observe(document.querySelector('.tabs'));
 
 const HOME_VIEW = ['#hubHead', '#hubGrid .hubGroup', '#hubGrid .hubRow', '#hubGrid .hubMore', '#hubGrid .hubSource',
-                   '#hubGrid .hubOverview', '#hubGrid .hubMain > .hubEmpty', '#hubGrid .hubAside > *', '#hubGrid > :not(.hubWork)'];
+                   '#hubGrid .hubMain > .hubEmpty', '#hubGrid .hubAside > *', '#hubGrid > :not(.hubWork)'];
 const ENTRANCE = {
   // Home: the heading, then each task row, group label and side note in turn, then the row of destinations.
   home: () => HOME_VIEW,
@@ -549,10 +553,13 @@ function loadPlayback() {
   };
   document.head.appendChild(playerScript);
 }
-$('play').onclick=()=>{if(!info)return;if(!/youtube/i.test(info.site)){fail(Error('Use Open original for playback on this website.'));return}$('playback').showModal();loadPlayback()};
+$('play').onclick=()=>{if(!info)return;if(!/youtube/i.test(info.site)){fail(Error('Use Open original for playback on this website.'));return}$('playback').showModal();watchLoop(true);loadPlayback()};
 function stopPlayback(){player?.mute?.();player?.pauseVideo?.();$('playback').close()}
-$('closePlayback').onclick=stopPlayback;$('playback').addEventListener('cancel',()=>{player?.mute?.();player?.pauseVideo?.()});$('playback').addEventListener('close',()=>{player?.mute?.();player?.pauseVideo?.()});
-$('cc').onchange=()=>{if($('cc').checked)player?.loadModule?.('captions');else player?.unloadModule?.('captions')};setInterval(()=>{if(!playReady||!$('playback').open||!section)return;if(player.getCurrentTime()>=b&&player.getPlayerState()===1){if($('loop').checked)player.seekTo(a,true);else player.pauseVideo()}},100);
+$('closePlayback').onclick=stopPlayback;$('playback').addEventListener('close',()=>{watchLoop(false);player?.mute?.();player?.pauseVideo?.()});
+$('cc').onchange=()=>{if($('cc').checked)player?.loadModule?.('captions');else player?.unloadModule?.('captions')};
+// While the playback dialog is open, stop (or loop) at the end of the section. The timer runs only then.
+let loopTimer=0;
+function watchLoop(on){clearInterval(loopTimer);loopTimer=on?setInterval(()=>{if(!playReady||!$('playback').open||!section)return;if(player.getCurrentTime()>=b&&player.getPlayerState()===1){if($('loop').checked)player.seekTo(a,true);else player.pauseVideo()}},100):0}
 // Before a video is loaded (several links at once) the usual heights are offered; each video
 // then gets the highest it has up to that height.
 const COMMON_HEIGHTS = [2160, 1440, 1080, 720, 480, 360];
@@ -570,8 +577,8 @@ function qualities() {
   if (options.includes(previous)) $('quality').value = previous;
   // "Original audio" keeps the source stream untouched, so it can't be levelled.
   show('levelOption', kind !== 'original');
-  if (info) mode(section);
-  printSummary();
+  if (info) mode(section);   // redraws, summary included
+  else printSummary();
 }
 $('level').onchange = () => {
   const level = $('level').checked;
@@ -583,8 +590,10 @@ $('kind').onchange = () => {
   configuration = configuration.then(() => api('/preferences',{kind})).catch(fail);
 };
 $('quality').onchange = printSummary;
+// The last part of a path: a file's or folder's own name. Shared with tools.js.
+const fileName = path => String(path).split(/[\\/]/).filter(Boolean).pop() || String(path);
 function setDestination(path) {
-  $('destination').value = path.split('/').filter(Boolean).pop() || path;
+  $('destination').value = fileName(path);
   $('destination').title = path;
 }
 window.folderChosen = path => {
@@ -627,7 +636,6 @@ function resetVideo() {
   show('frameImage',false);
   show('previewPlaceholder',true);
   show('frameStatus',false);
-  $('exportOptions').open = true;
   $('log').textContent = '';
   $('detailSummary').textContent = '';
   $('detailsTab').open = false;
@@ -636,7 +644,10 @@ function resetVideo() {
   showDownloadStart(true);
   printSummary();
 }
+// Disabling the focused control drops keyboard focus to the page; finishJob() brings it back.
+let lockedFocus = null;
 function lock(on) {
+  if (on && !isLocked) lockedFocus = document.activeElement;
   isLocked = on;
   window.vf.downloadLocked = on;
   window.downloadActive = on || window.vf.toolsActive === true;
@@ -651,7 +662,7 @@ function lock(on) {
 // ended (or no longer exists) ends tracking.
 async function track(id, owner, onState, onLost, every = 400) {
   const active = {id, owner, message: 'Starting…', percent: null};
-  backgroundJob = active;
+  backgroundJobs.push(active);
   renderBackgroundJob();
   let lostSince = null;
   try {
@@ -678,10 +689,9 @@ async function track(id, owner, onState, onLost, every = 400) {
       await new Promise(resolve => setTimeout(resolve, every));
     }
   } finally {
-    if (backgroundJob === active) {
-      backgroundJob = null;
-      renderBackgroundJob();
-    }
+    const at = backgroundJobs.indexOf(active);
+    if (at >= 0) backgroundJobs.splice(at, 1);
+    renderBackgroundJob();
   }
 }
 // The stage in plain text, with what is happening right now beside it in grey ("Downloading · Video track · 12 of 80 MB").
@@ -742,12 +752,33 @@ function showLoader(state) {
   if (state.state === 'running' && state.stage) $('loaderTitle').textContent = state.stage;
   $('loaderDetail').textContent = state.detail || '';
 }
-$('loaderCancel').onclick = () => $('cancel').onclick();
+// Cancel while the link is still being sent (no job yet): remembered, and sent once the job's ID arrives.
+let cancelSoon = false;
+$('loaderCancel').onclick = () => {
+  if (job) { $('cancel').onclick(); return; }
+  if (!busy) return;
+  cancelSoon = true;
+  $('loaderDetail').textContent = 'Cancelling…';
+};
+// Focus goes back where it was when the job locked the page, or to the next sensible control,
+// unless the editor has moved it somewhere else meanwhile.
+function refocusAfterJob() {
+  const was = lockedFocus;
+  lockedFocus = null;
+  if (page !== 'download' || (document.activeElement && document.activeElement !== document.body)) return;
+  const usable = element => element && element.isConnected && !element.disabled && element.getClientRects().length;
+  // A loaded video: Download is the next step. Otherwise the control that had focus, or the link form.
+  if (info && usable($('download'))) $('download').focus({preventScroll: true});
+  else if (usable(was) && was !== document.body && was !== $('url')) was.focus({preventScroll: true});
+  else if ($('linkForm').getClientRects().length) restLinkFocus();
+}
 function finishJob() {
   job = null;
   busy = false;
+  cancelSoon = false;
   lock(false);
   show('jobMetrics',false);
+  refocusAfterJob();
 }
 async function loadVideo(url, saved) {
   if (busy || pending) return;
@@ -755,6 +786,7 @@ async function loadVideo(url, saved) {
   $('url').value = url;
   metrics = {loadAt:performance.now()};
   busy = true;
+  cancelSoon = false;
   lock(true);
   $('message').textContent = 'Reading video information…';
   showDownloadStart(false);
@@ -762,6 +794,13 @@ async function loadVideo(url, saved) {
   jobMeter.reset();
   try {
     const response = await api('/inspect',{url});
+    if (cancelSoon) {
+      // Cancelled before the job had an ID: stop it now and go back to the start.
+      api('/cancel',{job: response.job}).catch(() => {});
+      loading(false);
+      showDownloadStart(true);
+      return;
+    }
     const result = await watch(response.job,'inspect');
     loading(false);
     if (!result) { showDownloadStart(true); return; }
@@ -935,10 +974,12 @@ $('linkForm').onsubmit = event => {
 // The app only ever receives supported video links from the clipboard, never other text.
 let clipOffered = [], clipSeen = '';
 async function offerClipboard() {
-  if (page !== 'download' || busy || pending || info || $('url').value.trim()) { show('clipOffer', false); return; }
+  const unwanted = () => page !== 'download' || busy || pending || info || $('url').value.trim();
+  if (unwanted()) { show('clipOffer', false); return; }
   let links = [];
   try { ({links} = await api('/clipboard')); } catch { return; }
-  if (!Array.isArray(links) || !links.length || links.join(' ') === clipSeen || $('url').value.trim()) {
+  // The editor may have started a job, typed a link or left Download while the clipboard was read.
+  if (unwanted() || !Array.isArray(links) || !links.length || links.join(' ') === clipSeen) {
     show('clipOffer', false);
     return;
   }
@@ -994,7 +1035,7 @@ $('download').onclick = async () => {
   }
 };
 $('cancel').onclick = async () => {
-  if (!job) return;
+  if (!job || $('cancel').disabled) return;
   $('cancel').disabled = true;
   try { await api('/cancel',{job}); }
   catch (error) { fail(error); }
@@ -1032,45 +1073,53 @@ function marked(node, text, query) {
   hit.textContent = text.slice(at, at + query.length);
   node.replaceChildren(text.slice(0, at), hit, text.slice(at + query.length));
 }
-function renderHistory() {
-  $('recentList').replaceChildren();
+function historyText(record, query) {
+  const label = document.createElement('span');
+  const title = document.createElement('strong');
+  const detail = document.createElement('small');
+  marked(title, record.title || 'Download', query);
+  detail.textContent = historyLabel(record);
+  label.append(title,detail);
+  return label;
+}
+const emptyHistory = className => {
+  const text = document.createElement('p');
+  text.className = className;
+  text.textContent = 'Completed downloads appear here.';
+  return text;
+};
+// Download's Recent buttons: the 20 newest, never filtered by History's search. While a download
+// runs they are made disabled, as lock() leaves them.
+function renderRecentDownloads() {
+  const buttons = historyRows.slice(0, 20).map(record => {
+    const recent = document.createElement('button');
+    recent.className = 'recent';
+    recent.disabled = isLocked;
+    const icon = document.createElement('img');
+    icon.src = '/assets/link.png';
+    icon.alt = '';
+    const recentLabel = historyText(record, '');
+    recentLabel.lastElementChild.textContent = historyLabel(record,true);
+    recent.title = 'Load again: ' + (record.title || 'Download');
+    recent.append(icon,recentLabel);
+    recent.onclick = () => reloadRecord(record);
+    return recent;
+  });
+  $('recentList').replaceChildren(...(buttons.length ? buttons : [emptyHistory('muted recent-empty')]));
+  pagers.download.render();
+}
+// History's list, filtered by its search. Typing in the search redraws only this.
+function renderHistoryList(scroll = 0) {
   $('historyList').replaceChildren();
   const query = $('historySearch').value.trim().toLowerCase();
-  if (!historyRows.length) {
-    for (const id of ['recentList','historyList']) {
-      const text = document.createElement('p');
-      text.className = id === 'recentList' ? 'muted recent-empty' : 'muted';
-      text.textContent = 'Completed downloads appear here.';
-      $(id).append(text);
-    }
-  }
-  historyRows.forEach((record,index) => {
-    const label = document.createElement('span');
-    const title = document.createElement('strong');
-    const detail = document.createElement('small');
-    marked(title, record.title || 'Download', query);
-    detail.textContent = historyLabel(record);
-    label.append(title,detail);
-    if (index < 20) {
-      const recent = document.createElement('button');
-      recent.className = 'recent';
-      const icon = document.createElement('img');
-      icon.src = '/assets/link.png';
-      icon.alt = '';
-      const recentLabel = label.cloneNode(true);
-      recentLabel.firstElementChild.textContent = record.title || 'Download';
-      recentLabel.lastElementChild.textContent = historyLabel(record,true);
-      recent.title = 'Load again: ' + (record.title || 'Download');
-      recent.append(icon,recentLabel);
-      recent.onclick = () => reloadRecord(record);
-      $('recentList').append(recent);
-    }
+  if (!historyRows.length) $('historyList').append(emptyHistory('muted'));
+  for (const record of historyRows) {
     const fields = [record.title, record.date, record.request?.kind, historyLabel(record)];
-    if (query && !fields.some(field => typeof field === 'string' && field.toLowerCase().includes(query))) return;
+    if (query && !fields.some(field => typeof field === 'string' && field.toLowerCase().includes(query))) continue;
     const row = document.createElement('div');
     row.className = 'history-item';
     const text = document.createElement('div');
-    text.append(label);
+    text.append(historyText(record, query));
     const again = document.createElement('button');
     again.textContent = 'Load again';
     again.onclick = () => reloadRecord(record);
@@ -1090,18 +1139,21 @@ function renderHistory() {
     text.append(note);
     row.append(text,again,finder);
     $('historyList').append(row);
-  });
+  }
   if (query && historyRows.length && !$('historyList').children.length) {
     const empty = document.createElement('p');
     empty.className = 'muted search-empty';
     empty.textContent = 'No downloads match your search.';
     $('historyList').append(empty);
   }
-  pagers.download.render();
-  $('historyList').scrollTop = 0;
+  $('historyList').scrollTop = scroll;
   historyPlace();
 }
-$('historySearch').addEventListener('input', renderHistory);
+function renderHistory(scroll = 0) {
+  renderRecentDownloads();
+  renderHistoryList(scroll);
+}
+$('historySearch').addEventListener('input', () => renderHistoryList());
 // Where you are in the list, beside the search: "1–9 of 40" (the rows in view), kept up while scrolling.
 let placeFrame = 0;
 function historyPlace() {
@@ -1126,12 +1178,8 @@ async function refreshHistory() {
   try {
     const rows = await api('/history');
     if (request !== historyRequest) return;
-    const list = $('historyList');
-    const scroll = list.scrollTop;
     historyRows = rows;
-    renderHistory();
-    list.scrollTop = scroll;
-    historyPlace();
+    renderHistory($('historyList').scrollTop);   // keeps the place in the list
   } catch (error) {
     if (request !== historyRequest) return;
     $('historyList').textContent = error.message || 'Could not read download history.';
@@ -1191,12 +1239,27 @@ function renderEngine(status, note = '') {
   $('engineBack').textContent = `Use previous version (${status.previous})`;
   show('engineBack', !!status.previous);
   // Only something to act on opens it: a failed update or a newer version it hasn't picked up yet.
-  if (status.error || (status.latest && newer(status.latest, status.version))) $('engineBox').open = true;
+  // Once per new state, so a box the editor closed stays closed on the next visit to Settings.
+  const attention = status.error || (status.latest && newer(status.latest, status.version)) ? [status.error, status.latest].join('|') : '';
+  if (attention && attention !== engineAttention) $('engineBox').open = true;
+  engineAttention = attention;
 }
+// Each Settings visit reads the engine's state; only the newest reply counts, and none while an
+// engine update runs (its own progress is on screen then).
+let engineAttention = '', engineTicket = 0, engineRunning = false;
 async function loadEngine() {
-  try { renderEngine(await api('/engine')); } catch (error) { $('engineDetail').textContent = error.message; }
+  if (engineRunning) return;
+  const ticket = ++engineTicket;
+  try {
+    const status = await api('/engine');
+    if (ticket === engineTicket && !engineRunning) renderEngine(status);
+  } catch (error) {
+    if (ticket === engineTicket && !engineRunning) $('engineDetail').textContent = error.message;
+  }
 }
 async function watchEngine(id) {
+  engineRunning = true;
+  engineTicket++;   // a read already on its way is out of date
   $('engineUpdate').disabled = true;
   $('engineBack').disabled = true;
   $('engineBox').open = true;
@@ -1212,6 +1275,7 @@ async function watchEngine(id) {
   } catch (error) {
     $('engineDetail').textContent = error.message;
   } finally {
+    engineRunning = false;
     $('engineUpdate').disabled = false;
     $('engineBack').disabled = false;
     show('engineMetrics', false);
@@ -1298,9 +1362,11 @@ function setupAppearance(saved) {
     current[key] = value;
     if (key === 'accent_hue') current.hex = '';
     if (Object.hasOwn(defaults,key)) custom = palette();
-    preview();
-    if (commit) persist();
+    // Dragging a slider repaints once a frame; a committed change paints at once.
+    if (commit) { cancelAnimationFrame(previewFrame); previewFrame = 0; preview(); persist(); }
+    else if (!previewFrame) previewFrame = requestAnimationFrame(() => { previewFrame = 0; preview(); });
   }
+  let previewFrame = 0;
   function slider(key, label, min, max, initial, section, unit = '%') {
     let input, reset;
     if (section) {
@@ -1412,7 +1478,7 @@ function setupAppearance(saved) {
   };
   preview();
 }
-Object.assign(window.vf, { api, show, tab, go, time, reveal, refreshHistory, Meter, pagers, track, reconnecting });
+Object.assign(window.vf, { api, show, tab, go, time, reveal, refreshHistory, Meter, pagers, track, reconnecting, fileName, MEDIA_FILE });
 const initialState = JSON.parse($('initialState').textContent);
 const saved = initialState.preferences;
 if (Array.from($('kind').options).some(option => option.value === saved.kind)) $('kind').value = saved.kind;

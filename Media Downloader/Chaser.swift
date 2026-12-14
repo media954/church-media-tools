@@ -1,8 +1,19 @@
 import Cocoa
 import Security
 
-// Keep the token in native code. Only the projection below crosses into WebKit.
-final class Chaser: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+// Chaser never follows a redirect: the key only ever goes to api.trychaser.com.
+private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+// Keep the token in native code. Only the projection below crosses into WebKit, and the key is never logged.
+// Everything runs on the main actor; the network awaits suspend it instead of blocking it.
+// The app is ad-hoc signed, so after an update macOS may ask before handing the Keychain item to the new copy.
+// If that is refused (or the item is gone), the page is told to reconnect, and Connect saves a fresh item.
+@MainActor final class Chaser {
     typealias Row = [String:Any]
     private let credential: Row = [
         kSecClass as String:kSecClassGenericPassword,
@@ -14,16 +25,14 @@ final class Chaser: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private var key = ""
     private var member = ""
     private var valid = false
-    private lazy var session = URLSession(configuration:.ephemeral,delegate:self,delegateQueue:nil)
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
+    private var message = ""
+    private let session = URLSession(configuration:.ephemeral, delegate:NoRedirect(), delegateQueue:nil)
+    nonisolated init() {}
 
     enum Failure: Error {
         case rejected(Int, String), identity, format
     }
-    static func reason(_ error: Error) -> String {
+    nonisolated static func reason(_ error: Error) -> String {
         switch error {
         case Failure.identity: return "Check your Slack member ID. It didn’t match the assignments returned by Chaser."
         case Failure.format: return "Chaser returned an unexpected task format."
@@ -37,12 +46,21 @@ final class Chaser: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         default: return "Couldn’t read the Chaser response."
         }
     }
+    // Why the saved key couldn't be read. Never includes the key.
+    nonisolated static func keychainReason(_ status: OSStatus) -> String {
+        switch status {
+        case errSecItemNotFound: return "The saved Chaser key is gone from Keychain. Choose Connect Chaser to reconnect."
+        case errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed:
+            return "Keychain didn’t allow Media Tools to read the Chaser key (macOS can ask again after an update). Choose Connect Chaser to reconnect, or Always Allow when macOS asks."
+        default: return "Keychain unavailable (error \(status)). Choose Connect Chaser to reconnect."
+        }
+    }
 
-    static func identity(_ person:Row) -> String? {
+    nonisolated static func identity(_ person:Row) -> String? {
         (person["slack_user_id"] as? String) ?? (person["user_id"] as? String) ?? (person["id"] as? String)
     }
 
-    static func project(_ task: Row, member: String) -> Row? {
+    nonisolated static func project(_ task: Row, member: String) -> Row? {
         guard let id = task["id"] as? String, !id.isEmpty,
               let title = task["summary"] as? String,
               let people = task["assignees"] as? [Row],
@@ -60,7 +78,8 @@ final class Chaser: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         return row
     }
 
-    private func request(_ method:String, _ body:Row) async throws -> Row {
+    // The key is passed in: a reconnect that fails never changes the key in use.
+    private func request(_ method:String, _ body:Row, key:String) async throws -> Row {
         var req = URLRequest(url:URL(string:"https://api.trychaser.com/v2/tasks."+method)!,timeoutInterval:15)
         if method == "list" {
             var parts = URLComponents(url:req.url!,resolvingAgainstBaseURL:false)!
@@ -83,12 +102,14 @@ final class Chaser: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         return result
     }
 
-    private func list() async throws -> [Row] {
+    // Returns the open assignments and the member they were matched to (found from a solo task if blank).
+    private func list(key:String, member start:String) async throws -> (rows:[Row], member:String) {
         var result:[Row] = [], seen = Set<String>(), cursors = Set<String>()
         var params:Row = ["assigned_to_me":true,"include_completed":false,"limit":50]
         var assigned:[Row] = []
+        var member = start
         repeat {
-            let page = try await request("list",params)
+            let page = try await request("list",params,key:key)
             guard let tasks = page["tasks"] as? [Row] else { throw Failure.format }
             assigned.append(contentsOf:tasks)
             let meta = page["response_metadata"] as? Row
@@ -101,25 +122,47 @@ final class Chaser: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
                     return ids
                 }
                 // Only infer identity from an unambiguous, individually assigned task.
-                if member.isEmpty, let solo = groups.first(where: { $0.count == 1 }) { member = solo.first! }
+                if member.isEmpty, let solo = groups.first(where: { $0.count == 1 }), let only = solo.first { member = only }
                 guard groups.allSatisfy({ $0.contains(member) }) else { throw Failure.identity }
                 for task in assigned {
                     if let row = Self.project(task,member:member), let id = row["key"] as? String, seen.insert(id).inserted {
                         result.append(row)
                     }
                 }
-                return result
+                return (result, member)
             }
             guard cursors.insert(cursor).inserted, cursors.count < 100 else { throw URLError(.badServerResponse) }
             params["cursor"] = cursor
         } while true
     }
 
-    @MainActor func handle(_ body:Row, web:DropWebView) {
-        guard !busy, let action = body["action"] as? String else { return }
-        func report(_ message:String) {
-            web.call("vfChaserResult",[["message":message,"connected":!key.isEmpty,"valid":valid,"rows":rows] as Row])
+    // Saves [key, member] for the next launch. A fresh item if updating the old one fails (an item made by an
+    // earlier ad-hoc-signed copy of the app may not be writable by this one).
+    private func save(key:String, member:String) -> Bool {
+        guard let data = try? JSONEncoder().encode([key,member]) else { return false }
+        let change = [kSecValueData as String:data]
+        var status = SecItemUpdate(credential as CFDictionary,change as CFDictionary)
+        if status != errSecSuccess && status != errSecItemNotFound {
+            _ = SecItemDelete(credential as CFDictionary)
+            status = errSecItemNotFound
         }
+        if status == errSecItemNotFound {
+            var add = credential
+            add[kSecValueData as String] = data
+            status = SecItemAdd(add as CFDictionary,nil)
+        }
+        return status == errSecSuccess
+    }
+
+    // Every message gets an answer, even one that changes nothing, so the page never waits on a dropped request.
+    func handle(_ body:Row, web:DropWebView) {
+        func report(_ text:String) {
+            message = text
+            web.call("vfChaserResult",[["message":text,"connected":!key.isEmpty,"valid":valid,"rows":rows] as Row])
+        }
+        guard let action = body["action"] as? String else { return }
+        // Already working: say so (the answer to that request follows when it finishes).
+        if busy { report(message.isEmpty ? "Refreshing Chaser…" : message); return }
         if action == "disconnect" {
             let status = SecItemDelete(credential as CFDictionary)
             guard status == errSecSuccess || status == errSecItemNotFound else { report("Couldn’t remove the key from Keychain."); return }
@@ -128,6 +171,7 @@ final class Chaser: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
             report("")
             return
         }
+        var useKey = key, useMember = member
         if action == "connect" {
             let alert = NSAlert()
             alert.messageText = "Connect your Chaser account"
@@ -140,64 +184,66 @@ final class Chaser: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
             box.addSubview(token); box.addSubview(user); alert.accessoryView = box
             alert.window.initialFirstResponder = token
             alert.addButton(withTitle:"Connect"); alert.addButton(withTitle:"Cancel")
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            guard alert.runModal() == .alertFirstButtonReturn else { report(message); return }
             let value = token.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
             let uid = user.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).uppercased()
             guard !value.isEmpty, uid.isEmpty || uid.range(of:"^[UW][A-Z0-9]+$",options:.regularExpression) != nil else {
                 report("Enter the full key and leave the Slack ID blank to auto-detect."); return
             }
-            key = value.lowercased().hasPrefix("bearer ") ? String(value.dropFirst(7)) : value; member = uid; rows = []; valid = false
+            // Tried first; only kept (in memory and Keychain) once Chaser accepts it.
+            useKey = value.lowercased().hasPrefix("bearer ") ? String(value.dropFirst(7)) : value
+            useMember = uid
         } else if action == "restore" {
-            guard UserDefaults.standard.bool(forKey:"VFChaser") else { return }
+            guard UserDefaults.standard.bool(forKey:"VFChaser") else { report(""); return }
             var query = credential, item:CFTypeRef?
             query[kSecReturnData as String] = true
-            guard SecItemCopyMatching(query as CFDictionary,&item) == errSecSuccess,
-                  let data = item as? Data, let pair = try? JSONDecoder().decode([String].self,from:data), pair.count == 2 else {
-                report("Keychain unavailable. Reconnect Chaser."); return
+            let status = SecItemCopyMatching(query as CFDictionary,&item)
+            guard status == errSecSuccess, let data = item as? Data,
+                  let pair = try? JSONDecoder().decode([String].self,from:data), pair.count == 2 else {
+                // Nothing usable in memory either: the page offers Connect Chaser.
+                key = ""; member = ""; rows = []; valid = false
+                report(Self.keychainReason(status == errSecSuccess ? errSecDecode : status)); return
             }
             key = pair[0]; member = pair[1]
+            useKey = key; useMember = member
         }
-        guard !key.isEmpty else { return }
+        guard !useKey.isEmpty else { report(message); return }
         var target:String?
         if action == "complete" || action == "acknowledge" {
             guard valid, let id = body["key"] as? String, let row = rows.first(where: { $0["key"] as? String == id }),
-                  let title = row["title"] as? String else { return }
+                  let title = row["title"] as? String else { report(message); return }
             let confirm = NSAlert()
             confirm.messageText = action == "complete" ? "Complete your assignment in Chaser?" : "Acknowledge in Chaser?"
             confirm.informativeText = title
             confirm.addButton(withTitle:action.capitalized); confirm.addButton(withTitle:"Cancel")
-            guard confirm.runModal() == .alertFirstButtonReturn else { return }
+            guard confirm.runModal() == .alertFirstButtonReturn else { report(message); return }
             target = String(id.dropFirst(7))
-        } else if !["restore","refresh","connect"].contains(action) { return }
+        } else if !["restore","refresh","connect"].contains(action) { report(message); return }
+        let wasValid = valid, tryKey = useKey, tryMember = useMember, taskID = target
         busy = true; valid = false
-        report(target == nil ? "Refreshing Chaser…" : "Updating Chaser…")
+        report(taskID == nil ? "Refreshing Chaser…" : "Updating Chaser…")
         Task { @MainActor in
             defer { busy = false }
             var accepted = false
             do {
-                if let id = target {
-                    _ = try await request(action,["task_id":id])
+                if let id = taskID {
+                    _ = try await request(action,["task_id":id],key:tryKey)
                     accepted = true
                 }
-                rows = try await list()
+                let found = try await list(key:tryKey, member:tryMember)
+                key = tryKey; member = found.member; rows = found.rows
                 valid = true
                 if action == "connect" {
-                    let data = try JSONEncoder().encode([key,member])
-                    let change = [kSecValueData as String:data]
-                    var status = SecItemUpdate(credential as CFDictionary,change as CFDictionary)
-                    if status == errSecItemNotFound {
-                        var add = credential
-                        add[kSecValueData as String] = data
-                        status = SecItemAdd(add as CFDictionary,nil)
-                    }
-                    UserDefaults.standard.set(status == errSecSuccess,forKey:"VFChaser")
-                    if status != errSecSuccess { report("Chaser connected for this session only."); return }
+                    let saved = save(key:key, member:member)
+                    UserDefaults.standard.set(saved,forKey:"VFChaser")
+                    if !saved { report("Chaser connected for this session only."); return }
                 }
                 report("Chaser · \(rows.count) open · updated "+DateFormatter.localizedString(from:Date(),dateStyle:.none,timeStyle:.short))
             } catch {
-                if action == "connect" { key = ""; member = "" }
+                // A failed reconnect keeps what was working before (the same key Keychain still holds).
+                if action == "connect" { valid = wasValid }
                 report(accepted ? "Saved in Chaser. Refresh to see changes." :
-                    target != nil ? "Update unconfirmed. Refresh before retrying." :
+                    taskID != nil ? "Update unconfirmed. Refresh before retrying." :
                     Self.reason(error))
             }
         }

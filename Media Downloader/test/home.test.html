@@ -99,14 +99,6 @@ test('Fitting: whole rows only, heading with its row, room for View all, at leas
   eq(W.fitCount([], 300, 40), 0, 'nothing to fit');
 });
 
-test('Coming up: dated work after the shown rows, by day, with counts', () => {
-  const list = W.queue(W.rows([task('a', 'A', '2030-01-10'), task('b', 'B', '2030-01-10'), task('c', 'C', '2030-01-12'),
-    task('d', 'D', ''), task('e', 'E', '2030-01-20')]), WED);
-  eq(W.comingUp(list.slice(1), WED, 5, 'en-US').map(d => [d.label, d.count]), [['Tomorrow', 1], ['Saturday', 1], ['Jan 20', 1]], 'days');
-  eq(W.comingUp(list, WED, 1, 'en-US').map(d => d.count), [2], 'limited');
-  eq(W.comingUp(W.queue(W.rows([task('d', 'D', '')]), WED), WED, 5), [], 'undated only: nothing');
-});
-
 test('Repeated titles stay separate tasks; remote repeats of one key appear once', () => {
   const rows = W.rows([task('a', 'Same', ''), task('b', 'Same', '')],
     [{key: 'k1', title: 'Same', due: ''}, {key: 'k1', title: 'Same', due: ''}, {key: 'k2', title: 'Same', due: ''}]);

@@ -77,7 +77,6 @@ const grid = () => d.getElementById('hubGrid').textContent;
 const calEnd = () => d.querySelector('.calEnd');
 const buttonNamed = (root, label) => [...(root || d).querySelectorAll('button')].find(b => b.textContent === label);
 const key = (name, target = d.activeElement) => target.dispatchEvent(new w.KeyboardEvent('keydown', {key: name, bubbles: true, cancelable: true}));
-const mineLine = () => d.querySelector('#hubGrid .calConnect');
 const CHURCH = {title: 'Sample Church', account: 'sample@gmail.invalid'};
 const OTHER = {title: 'Other Example', account: 'other@gmail.invalid'};
 const row = (k, n = 2) => ({key: 'VF-MEDIA-TASK:' + k, title: 'Synced example ' + k, due: dayKey(n), source: 'Slack', link: 'https://example.invalid/' + k});
@@ -99,17 +98,20 @@ test('Rapid switching through Calendar and My tasks starts nothing', async () =>
   eq(interactive().length, 0, 'no flow from passing through');
 });
 
-test('First visit to My tasks: one shared flow, Full Access with no saved calendar, zero deadlines explained', async () => {
-  await visit('My tasks');
-  eq(interactive().map(m => m.action), ['ensure'], 'one ensure');
-  ok(mineLine(), 'My tasks shows the connection line (renderMine must call calendarConnectLine)');
-  ok(/Connecting/.test(mineLine().textContent) && !mineLine().querySelector('button'), 'working, with nothing to click twice');
-  ok(d.querySelector('#hubGrid .hubRow'), 'local work stays usable meanwhile');
-  answer({status: 'connected', request: last().request, calendar: CHURCH, rows: []});
-  ok(/Sample Church \(sample@gmail\.invalid\), read at/.test(mineLine().textContent), 'the chosen calendar and last read show');
-  ok(/No VF deadlines/.test(mineLine().textContent), 'connected with nothing due is said plainly');
+test('My tasks never starts the calendar flow or mentions it (church deadlines live in Calendar)', async () => {
+  await visit('My tasks', 600);
+  eq(interactive().length, 0, 'no flow from My tasks');
+  ok(!d.querySelector('#hubGrid .calConnect') && !/church calendar/i.test(grid()), 'nothing calendar-related in My tasks');
+});
+
+test('First visit to Calendar: one flow, Full Access with no saved calendar, zero deadlines explained', async () => {
   await visit('Calendar');
-  eq(interactive().length, 1, 'the second view doesn’t start it again');
+  eq(interactive().map(m => m.action), ['ensure'], 'one ensure');
+  ok(/Connecting/.test(calEnd().textContent) && !buttonNamed(calEnd(), 'Connect calendar'), 'working, with nothing to click twice');
+  answer({status: 'connected', request: last().request, calendar: CHURCH, rows: []});
+  await visit('My tasks');
+  await visit('Calendar');
+  eq(interactive().length, 1, 'a later visit doesn’t start it again');
   const status = d.querySelector('.calStatus');
   ok(status && status.title.includes('Sample Church'), 'Calendar confirms the calendar too');
   status.click();
@@ -141,11 +143,11 @@ test('Explicit Disconnect clears rows and is respected after a relaunch', async 
   ok(/disconnected/.test(calEnd().textContent) && buttonNamed(calEnd(), 'Connect calendar'), 'says so, with Connect');
   await boot();
   answer({status: '', rows: [], disconnected: true});
-  await visit('Calendar');
   await visit('My tasks');
+  await visit('Calendar');
   eq(interactive().length, 0, 'no automatic flow after Disconnect');
-  ok(/disconnected/.test(mineLine()?.textContent || '') && buttonNamed(mineLine(), 'Connect calendar'), 'My tasks offers Connect');
-  buttonNamed(mineLine(), 'Connect calendar').click();
+  ok(/disconnected/.test(calEnd()?.textContent || '') && buttonNamed(calEnd(), 'Connect calendar'), 'Calendar offers Connect');
+  buttonNamed(calEnd(), 'Connect calendar').click();
   eq(last().action, 'connect', 'Connect is the user’s own request');
 });
 
@@ -210,20 +212,20 @@ test('Permission undecided: one native prompt, then the same flow continues', as
 test('Denied: explained, Open Privacy Settings, recheck on return; restricted explained', async () => {
   await boot();
   answer({status: '', rows: []});
-  await visit('My tasks');
+  await visit('Calendar');
   answer({status: 'denied', request: last().request, rows: [], message: 'Calendar access is off for Media Tools. Turn it on in System Settings → Privacy & Security → Calendars.'});
-  ok(/Calendar access is off/.test(mineLine().textContent), 'My tasks explains');
-  buttonNamed(mineLine(), 'Open Privacy Settings').click();
+  ok(/Calendar access is off/.test(calEnd().textContent), 'Calendar explains');
+  buttonNamed(calEnd(), 'Open Privacy Settings').click();
   const trip = last();
   eq(trip.action, 'settings', 'settings trip');
-  ok(!/Connecting/.test(mineLine().textContent), 'no spinner while the user is in System Settings');
+  ok(!/Connecting/.test(calEnd().textContent), 'no spinner while the user is in System Settings');
   // App.swift, on coming back: one recheck under the same request number.
   answer({status: 'choose', request: trip.request, rows: []});
-  ok(/Choose the church calendar/.test(mineLine().textContent), 'the pending connection resumes');
+  ok(/Choose the church calendar/.test(calEnd().textContent), 'the pending connection resumes');
   answer({status: 'connected', request: trip.request, calendar: CHURCH, rows: [row('e')]});
-  ok(/Sample Church/.test(mineLine().textContent), 'connected');
+  ok(d.querySelector('.calStatus')?.title.includes('Sample Church'), 'connected');
   answer({status: 'restricted', rows: [], message: 'Calendar access is restricted on this Mac.'});
-  ok(/restricted/.test(mineLine().textContent) && !/Synced example e/.test(grid()), 'restricted is not a stale read');
+  ok(/restricted/.test(calEnd().textContent) && !/Synced example e/.test(grid()), 'restricted is not a stale read');
 });
 
 test('No Google source: Internet Accounts guidance and a working Try again', async () => {

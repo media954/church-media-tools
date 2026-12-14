@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Settings: Open at Login</title>
 <!-- Run by scripts/run_tests.py (set "login") in headless Edge. The Settings row is taken from the real
-     index.html and assets/login.js runs against a pretend macOS (SMAppService) behind the loginItem bridge.
+     index.html and assets/login.js runs against a pretend macOS (the login agent) behind the loginItem bridge.
      These are mocks: they say nothing about what macOS itself does. -->
 </head>
 <body>
@@ -28,23 +28,27 @@ const ready = (async () => {
   card = doc.getElementById('loginRow').outerHTML + doc.getElementById('loginState').outerHTML;
 })();
 
-// The pretend macOS, the same rules as loginItem() in App.swift. os: {status, approval, fail, silent, bridge}.
+// The pretend macOS, the same rules as LoginAgent in App.swift: every answer echoes the action it answers.
+// os: {status, approval, fail, translocated, silent, bridge}.
 function mock(os) {
   window.__os = os;
   window.__posts = [];
   if (os.bridge === false) return;
-  const reply = r => setTimeout(() => window.vfLoginItem(r), 30);
+  window.__answers = 0;
+  const reply = r => setTimeout(() => { window.vfLoginItem(r); window.__answers++; }, 30);
   window.webkit = {messageHandlers: {loginItem: {postMessage(m) {
     __posts.push(m);
     if (os.silent) return;
     if (os.unsupported) { reply({status: 'unsupported'}); return; }
     let error = '';
-    if (m.action === 'enable' && os.status !== 'enabled' && os.status !== 'requiresApproval') {
+    if (m.action === 'enable' && os.translocated) {
+      error = 'Media Tools is running from a temporary copy, so macOS can’t open it at login. Move Media Tools to the Applications folder, open it from there and turn this on again.';
+    } else if (m.action === 'enable' && os.status !== 'enabled' && os.status !== 'requiresApproval') {
       if (os.fail) error = os.fail; else os.status = os.approval ? 'requiresApproval' : 'enabled';
     }
     if (m.action === 'disable' && (os.status === 'enabled' || os.status === 'requiresApproval')) os.status = 'notRegistered';
     if (m.action === 'openSettings') return;
-    reply(error ? {status: os.status, error} : {status: os.status});
+    reply(error ? {status: os.status, error, action: m.action} : {status: os.status, action: m.action});
   }}}};
 }
 
@@ -61,7 +65,9 @@ async function open(os, before = '') {
   const shown = id => !el(id).classList.contains('hidden') && el(id).textContent.trim() !== '';
   return {w, d, os: w.__os, posts: w.__posts, box: el('loginSwitch'), note: el('loginNote'), error: el('loginError'),
     button: el('loginOpenSettings'), shown, frame,
-    settle: () => until(() => el('loginSwitch').getAttribute('aria-busy') === 'false', 'macOS answers')};
+    // Every message but openSettings gets an answer; settled once all have come and nothing is in flight.
+    settle: () => until(() => w.__answers >= w.__posts.filter(p => p.action !== 'openSettings').length
+      && el('loginSwitch').getAttribute('aria-busy') === 'false', 'macOS answers')};
 }
 
 test('index.html has the row, the copy and the script', async () => {
@@ -77,7 +83,7 @@ test('index.html has the row, the copy and the script', async () => {
 test('Off: asks macOS on load, shows off, never turns itself on', async () => {
   const t = await open({status: 'notRegistered'});
   eq(t.posts[0], {action: 'status'}, 'first message');
-  ok(t.box.disabled && t.box.getAttribute('aria-busy') === 'true' && !t.shown('loginNote'), 'disabled and busy while asking, no extra line');
+  ok(t.box.disabled && !t.shown('loginNote'), 'disabled until macOS first answers, no extra line');
   await t.settle();
   ok(!t.box.checked && !t.box.disabled, 'off and usable');
   ok(!t.shown('loginNote') && !t.shown('loginError') && t.button.classList.contains('hidden'), 'nothing else shown');
@@ -92,21 +98,59 @@ test('On: shows what macOS reports', async () => {
   ok(!t.shown('loginError') && !t.shown('loginNote'), 'quiet');
 });
 
-test('Turning on and off: disabled while in flight, success only after macOS answers', async () => {
+const waiting = t => t.box.getAttribute('aria-disabled') === 'true' && t.box.getAttribute('aria-busy') === 'true';
+
+test('Turning on and off: busy while in flight, success only after macOS answers', async () => {
+  const t = await open({status: 'notRegistered'});
+  await t.settle();
+  t.box.focus();
+  t.box.click();
+  eq(t.posts.at(-1), {action: 'enable'}, 'asks to register');
+  ok(!t.box.checked && waiting(t), 'still off and marked busy until macOS answers');
+  ok(!t.box.disabled && t.d.activeElement === t.box, 'never disabled, so focus stays on the switch');
+  t.box.click();
+  t.box.click();
+  eq(t.posts.filter(p => p.action !== 'status').length, 1, 'two more clicks (off, then on again) send nothing yet');
+  await t.settle();
+  await sleep(60);
+  ok(t.box.checked && !waiting(t) && t.os.status === 'enabled', 'on');
+  eq(t.posts.filter(p => p.action !== 'status').length, 1, 'and nothing after: they cancelled out');
+  t.box.click();
+  eq(t.posts.at(-1), {action: 'disable'}, 'asks to unregister');
+  ok(t.box.checked && waiting(t), 'still on until macOS answers');
+  await t.settle();
+  ok(!t.box.checked && t.os.status === 'notRegistered', 'off');
+});
+
+test('A click while a change is in flight is sent after the answer', async () => {
   const t = await open({status: 'notRegistered'});
   await t.settle();
   t.box.click();
-  eq(t.posts.at(-1), {action: 'enable'}, 'asks to register');
-  ok(!t.box.checked && t.box.disabled, 'still off and disabled until macOS answers');
-  t.box.click();
-  eq(t.posts.filter(p => p.action !== 'status').length, 1, 'a second click while waiting sends nothing');
+  t.box.click();   // changed their mind while macOS was still turning it on
+  eq(t.posts.filter(p => p.action !== 'status').map(p => p.action), ['enable'], 'one change at a time');
+  await until(() => t.posts.some(p => p.action === 'disable'), 'the remembered click is sent');
   await t.settle();
-  ok(t.box.checked && !t.box.disabled && t.os.status === 'enabled', 'on');
-  t.box.click();
-  eq(t.posts.at(-1), {action: 'disable'}, 'asks to unregister');
-  ok(t.box.checked && t.box.disabled, 'still on until macOS answers');
+  ok(!t.box.checked && t.os.status === 'notRegistered', 'ends off, as last clicked');
+});
+
+test('A stale status answer during a change is ignored', async () => {
+  const t = await open({status: 'notRegistered'});
   await t.settle();
-  ok(!t.box.checked && t.os.status === 'notRegistered', 'off');
+  t.box.click();
+  t.w.vfLoginItem({status: 'notRegistered', action: 'status'});   // a recheck that was already on its way
+  t.w.vfLoginItem({status: 'notRegistered'});                      // or an answer with no action
+  ok(waiting(t) && !t.box.checked, 'still waiting for the enable answer');
+  await t.settle();
+  ok(t.box.checked && !waiting(t), 'the enable answer decides');
+});
+
+test('Running from a temporary copy (App Translocation): says to move the app, switch stays usable', async () => {
+  const t = await open({status: 'notRegistered', translocated: true});
+  await t.settle();
+  t.box.click();
+  await t.settle();
+  ok(!t.box.checked && !t.box.disabled && !waiting(t), 'off and usable');
+  ok(t.shown('loginError') && /Applications folder/.test(t.error.textContent), 'says to move it to Applications');
 });
 
 test('Waiting for approval: says so and opens Login Items', async () => {
@@ -120,7 +164,7 @@ test('Waiting for approval: says so and opens Login Items', async () => {
   t.button.click();
   eq(t.posts.at(-1), {action: 'openSettings'}, 'opens System Settings');
   t.box.click();
-  eq(t.posts.at(-1), {action: 'disable'}, 'can still be turned off while pending');
+  eq(t.posts.at(-1), {action: 'disable'}, 'can still be turned off while waiting for approval');
   await t.settle();
   ok(!t.box.checked && t.button.classList.contains('hidden'), 'off again');
 });
@@ -162,7 +206,7 @@ test('macOS can’t find the app, or answers nonsense: shown, never success', as
   const t = await open({status: 'notFound'});
   await t.settle();
   ok(!t.box.checked && t.shown('loginNote') && !t.button.classList.contains('hidden'), 'guidance and button');
-  t.w.vfLoginItem({status: 'maybe'});
+  t.w.vfLoginItem({status: 'maybe', action: 'status'});
   ok(!t.box.checked && t.shown('loginError'), 'unexpected answer is an error');
 });
 
@@ -174,11 +218,30 @@ test('A saved preference is never treated as the answer', async () => {
   ok(!t.box.checked, 'macOS says off: off');
 });
 
-test('No answer from macOS: stops waiting and says so', async () => {
-  const t = await open({status: 'enabled', silent: true});
+test('Turned off in System Settings (the login agent): off, says where, opens Login Items', async () => {
+  const t = await open({status: 'disabledInSettings'});
+  await t.settle();
+  ok(!t.box.checked && !t.box.disabled, 'off, and can be tried again');
+  ok(/Allow in the Background/.test(t.note.textContent) && !t.button.classList.contains('hidden'), 'says where, with Open Login Items');
+});
+test('A click as the window comes forward still counts', async () => {
+  const t = await open({status: 'notRegistered'});
+  await t.settle();
+  t.w.dispatchEvent(new Event('focus'));   // the click that brings the window forward also rechecks
+  ok(!t.box.disabled && !waiting(t), 'a recheck never disables the switch');
+  t.box.click();
+  await t.settle();
+  ok(t.posts.some(p => p.action === 'enable') && t.box.checked, 'turned on');
+});
+test('No first answer from macOS: says so, and the switch still works', async () => {
+  const t = await open({status: 'notRegistered', silent: true});
   await until(() => t.shown('loginError'), 'gives up', 15000);
-  ok(!t.box.checked && t.box.disabled, 'unknown: not shown as on, and nothing to toggle');
-  ok(!t.shown('loginNote'), 'no longer says it is checking');
+  ok(!t.box.checked && !t.box.disabled, 'shown off, and usable');
+  ok(/didn’t answer/.test(t.error.textContent) && !t.shown('loginNote'), 'says macOS didn’t answer');
+  t.os.silent = false;
+  t.box.click();
+  await until(() => t.box.checked, 'turned on once macOS answers');
+  ok(!t.shown('loginError'), 'the line goes');
 });
 
 test('Rechecks when the window comes back: removal in System Settings shows', async () => {
@@ -189,10 +252,12 @@ test('Rechecks when the window comes back: removal in System Settings shows', as
   const before = t.posts.length;
   t.w.dispatchEvent(new Event('focus'));
   eq(t.posts.slice(before), [{action: 'status'}], 'asks again on focus');
+  t.d.dispatchEvent(new Event('visibilitychange'));
+  eq(t.posts.length, before + 1, 'once: App.swift pushes a status when the app becomes active');
   await t.settle();
   ok(!t.box.checked, 'now off');
   t.os.status = 'enabled';
-  t.w.vfLoginItem({status: 'enabled'});   // App.swift pushes the status when the app becomes active
+  t.w.vfLoginItem({status: 'enabled', action: 'status'});   // App.swift pushes the status when the app becomes active
   ok(t.box.checked, 'a pushed status shows too');
 });
 

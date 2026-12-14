@@ -81,15 +81,5 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(records[0], {'n': 'new'})
 
 
-class FrameTests(unittest.TestCase):
-    def test_older_frame_request_stops_early(self):
-        import sys, time
-        slow = [sys.executable, '-c', 'import time; time.sleep(20)']
-        started = time.time()
-        with self.assertRaisesRegex(ValueError, 'newer position'):
-            server.frame_image(slow, stale=lambda: time.time() - started > 0.3)
-        self.assertLess(time.time() - started, 5)
-
-
 if __name__ == '__main__':
     unittest.main()

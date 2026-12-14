@@ -99,18 +99,6 @@
     return entries.length;
   }
 
-  // Dated work after the rows shown, by day: [{due, label, count}], at most `days` days.
-  function comingUp(rest, today, days, locale) {
-    const out = [];
-    for (const row of rest) {
-      if (!row.due) continue;
-      const last = out[out.length - 1];
-      if (last && last.due === row.due) last.count++;
-      else if (out.length < days) out.push({due: row.due, label: dueLabel(row.due, today, locale), count: 1});
-    }
-    return out;
-  }
-
   /* Upcoming on Home: the next `days` dates after today that have open work, from the whole queue (never just
      what didn't fit): [{due, label, count, first}]. label is short: "Tue 15" within two weeks, else "Feb 12". */
   function upcoming(queueRows, today, days, locale) {
@@ -202,7 +190,7 @@
   }
   const isDefault = f => Object.keys(FILTER).every(k => f[k] === FILTER[k]);
 
-  root.VFWork = {dayNumber, localKey, dueKey, bucket, rows, queue, completed, dueLabel, fullDate, fitCount, comingUp, upcoming,
+  root.VFWork = {dayNumber, localKey, dueKey, bucket, rows, queue, completed, dueLabel, fullDate, fitCount, upcoming,
     addDays, addMonths, weekday, weekStart, weekDays, monthWeeks, sameMonth, calendarItems, byDay, cellFit,
     FILTER, filterRows, isDefault, WEEK_START};
 })(typeof window !== 'undefined' ? window : globalThis);

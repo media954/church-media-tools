@@ -3,7 +3,7 @@
   const vf = window.vf;
   const $ = id => document.getElementById(id);
   const show = vf.show;
-  const MEDIA = /\.(mp4|mov|mkv|mp3|m4a|wav|aac|flac|ogg|opus|webm)$/i;
+  const MEDIA = vf.MEDIA_FILE;
   const initial = JSON.parse($('initialState').textContent);
 
   // ---------- Shared job runner for these two pages ----------
@@ -42,7 +42,7 @@
     details: 'lyricDetails', log: 'lyricLog'};
   let lyricState = null, lyricSource = '', sourceInfo = null, lyricJob = null, lastOutcome = null, lastResult = null;
   let tracks = [], tracksFor = '', tracksState = '', currentTab = 'download', pickedTrack = '';
-  const fileName = path => String(path).split(/[\\/]/).filter(Boolean).pop() || String(path);
+  const fileName = vf.fileName;
   const languageName = code => {
     if (!code) return '';
     try { return new Intl.DisplayNames([navigator.language || 'en'], {type: 'language'}).of(code.replace(/-orig$/, '')) || code; }
@@ -184,7 +184,6 @@
     renderTranscriptNote();
     renderLyricButton();
     renderHeadline();
-    renderWordHint();
   });
 
   async function lookupTracks() {
@@ -350,14 +349,20 @@
     vf.pagers.lyrics.render();
   }
 
+  // Only the newest status reply counts: an older one arriving late is dropped.
+  let lyricsTicket = 0;
   async function refreshLyrics() {
     if (lyricJob) return;
+    const ticket = ++lyricsTicket;
     try {
-      lyricState = await vf.api('/lyrics/status');
+      const state = await vf.api('/lyrics/status');
+      if (ticket !== lyricsTicket) return;
+      lyricState = state;
       renderRecent(lyricState.recent);
       renderLatest();
       renderHeadline();
     } catch (error) {
+      if (ticket !== lyricsTicket) return;
       $('lyricHeadline').textContent = 'Could not check the captions setup';
       $('lyricMessage').textContent = error.message;
     }
@@ -561,7 +566,8 @@
   // ---------- Updates ----------
   const updateUI = {owner: 'updates', message: 'updateMessage', metrics: 'updateMetrics', meter: new vf.Meter('update'),
     details: 'updateDetails', log: 'updateLog'};
-  let updateJob = null, readyJob = null, checking = false, updateFailure = '';
+  // updateKnown: the last check that worked found an update, so a failed check still offers Update now.
+  let updateJob = null, readyJob = null, checking = false, updateFailure = '', updateKnown = false;
   const build = initial.build || {};
 
   function versionText() {
@@ -627,10 +633,12 @@
         $('updateHeadline').textContent = 'Media Tools is up to date';
         $('updateDetail').textContent = `${named(latest)}: ${summary(latest)}`;
       }
-      markUpdate(r.can_update && r.available, latest);
+      updateKnown = !!(r.can_update && r.available);
+      markUpdate(updateKnown, latest);
     } catch (error) {
       $('updateHeadline').textContent = 'Could not check for updates';
       $('updateDetail').textContent = error.message;
+      show('updateNow', updateKnown);
       if (updateFailure) {
         $('updateMessage').textContent = updateFailure;
         show('updateDetails', true);
@@ -695,9 +703,11 @@
     }
   }
   $('updateCancel').onclick = async () => {
-    if (!updateJob) return;
+    if (!updateJob || $('updateCancel').disabled) return;
+    $('updateCancel').disabled = true;
     try { await vf.api('/cancel', {job: updateJob}); }
     catch (error) { $('updateMessage').textContent = error.message; }
+    finally { $('updateCancel').disabled = false; }
   };
   // A finished update restarts the app by itself: the swap script waits for the app to quit, puts the
   // new version in place and opens it once. While a download or captions job runs it waits and says
@@ -754,17 +764,20 @@
     if (name === 'updates' && Date.now() - lastChecked > 15 * 60 * 1000) checkUpdates();
   };
   // A lyrics, setup or update job was running when the page reloaded: follow it again.
-  vf.onActive = active => {
-    if (active.kind === 'update') { vf.tab('updates'); lastChecked = Date.now(); runUpdate(active.job); }
+  // At page load the job's page opens; a job picked up later (below) is followed without moving the
+  // editor: off the Captions page, the background job bar shows it.
+  function resume(active, {open = true} = {}) {
+    if (active.kind === 'update') { if (open) vf.tab('updates'); lastChecked = Date.now(); runUpdate(active.job); }
     else if (active.kind === 'lyrics' || active.kind === 'lyrics-setup') {
-      vf.tab('lyrics');
+      if (open) vf.tab('lyrics');
       if (active.request?.source) chooseSource(active.request.source, true);
       runLyrics(active.job, active.kind === 'lyrics-setup');
     }
-  };
+  }
+  vf.onActive = active => resume(active);
   /* Transcribe timeline audio in the Premiere panel starts a captions job here by itself while the app is open
-     (server.py, handoff_watcher). Follow it on the Captions tab like one started on this page; when it's done,
-     the panel loads the captions on its own. */
+     (server.py, handoff_watcher). Follow it like one started on the Captions page, without leaving the page the
+     editor is on; when it's done, the panel loads the captions on its own. */
   let followedPremiere = null;
   setInterval(async () => {
     if (lyricJob || document.hidden) return;
@@ -772,7 +785,7 @@
     try { active = await vf.api('/active'); } catch { return; }
     if (active?.job && active.kind === 'lyrics' && active.request?.mode === 'premiere' && active.job !== followedPremiere) {
       followedPremiere = active.job;
-      vf.onActive(active);
+      resume(active, {open: false});
     }
   }, 3000);
 })();

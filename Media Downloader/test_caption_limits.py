@@ -247,50 +247,6 @@ class ServerLimitTests(Temp):
         server.PREFERENCES.unlink()
         self.assertEqual(server.words_for({}), 4)
 
-    def test_preview_from_saved_subtitles_then_from_the_newest_run(self):
-        home, media = self.recording()
-        raw = shutil.copy(SENTENCES, home / 'Media' / 'Sunday Sermon.youtube-uploaded.en.srt')
-        self.recording(raw)
-        preview = server.caption_preview({'file': str(media), 'words': 4, 'lead': 0})
-        self.assertEqual((preview['from'], preview['split'], preview['over_limit']),
-                         ('the subtitles saved with this download', False, 1))
-        # After a Whisper run, the preview uses its word timings and splits to the limit.
-        done, result = run_prepare(media, '--transcript', WORDS, '--lead', 0, '--words', 4, '--duration', 20,
-                                   '--captions-dir', home / 'Captions', '--title', 'Sunday Sermon')
-        self.assertEqual(done.returncode, 0, done.stderr)
-        preview = server.caption_preview({'file': str(media), 'words': 2, 'lead': 0})
-        self.assertEqual((preview['from'], preview['split'], preview['over_limit']), ('Run 001 (Whisper)', True, 0))
-        self.assertEqual(preview['run'], result['files']['premiere'])
-        self.assertEqual(preview['captions'][0]['text'], 'Good morning,')
-        self.assertLessEqual(len(preview['captions']), server.PREVIEW_CAPTIONS)
-
-    def test_preview_without_timings_says_so(self):
-        home, media = self.recording()
-        self.assertEqual(server.caption_preview({'file': str(media), 'words': 4}), {'available': False, 'words': 4})
-
-    def test_rebuild_job_makes_the_next_run(self):
-        home, media = self.recording()
-        done, result = run_prepare(media, '--transcript', WORDS, '--lead', 0, '--words', 4, '--duration', 20,
-                                   '--captions-dir', home / 'Captions', '--title', 'Sunday Sermon')
-        job = {}
-        with patch.object(server, 'run', side_effect=lambda job_, args, env=None, **_: self.real(job_, args)):
-            server.rebuild_job(job, {'file': result['files']['share'], 'words': 1, 'lead': 0})
-        self.assertEqual(Path(job['result']['folder']).name, 'Run 002')
-        self.assertEqual(job['result']['words'], 1)
-
-    def real(self, job, args):
-        done = run_prepare(*args[2:])[1]
-        job['result'] = done
-        return ''
-
-    def test_rebuild_only_accepts_finished_runs(self):
-        home, media = self.recording()
-        for bad in (str(media), str(home / 'Captions' / 'Run 001' / 'x.json'), 'relative - SEND FOR SHORTS.json',
-                    str(home / 'Captions' / 'Run 001' / '02 - CAPTIONS SRT - Sunday Sermon.srt'),
-                    str(home / 'Captions' / 'Run 001' / 'Source and Review' / 'grouped-timings.json')):
-            with self.subTest(bad=bad), self.assertRaises(ValueError):
-                server.checked_share(bad)
-
     def legacy_run(self, home):
         """A run as Media Tools wrote it before 1.13.0: the old names, no Premiere file."""
         done, result = run_prepare(home / 'Media' / 'Sunday Sermon.mp3', '--transcript', WORDS, '--lead', 0,
@@ -303,41 +259,12 @@ class ServerLimitTests(Temp):
         Path(result['files']['srt']).rename(run / 'Sunday Sermon - Captions.srt')
         return run
 
-    def test_earlier_runs_with_the_old_names_still_preview_and_rebuild(self):
+    def test_earlier_runs_with_the_old_names_are_still_found(self):
         home, media = self.recording()
         run = self.legacy_run(home)
         legacy = run / 'Sunday Sermon - SEND FOR SHORTS.json'
         self.assertEqual(transcript_export.run_files(run),
                          {'share': legacy, 'srt': run / 'Sunday Sermon - Captions.srt'})
-        preview = server.caption_preview({'file': str(media), 'words': 2, 'lead': 0})
-        self.assertEqual((preview['from'], preview['run']), ('Run 001 (Whisper)', str(legacy)))
-        self.assertEqual(server.checked_share(str(legacy)), legacy)
-        job = {}
-        with patch.object(server, 'run', side_effect=lambda job_, args, env=None, **_: self.real(job_, args)):
-            server.rebuild_job(job, {'file': str(legacy), 'words': 2, 'lead': 0})
-        files = {k: Path(v).name for k, v in job['result']['files'].items()}
-        self.assertEqual(files, {'premiere': '01 - PREMIERE CAPTIONS - Sunday Sermon.json',
-                                 'srt': '02 - CAPTIONS SRT - Sunday Sermon.srt',
-                                 'share': '03 - SEND FOR SHORTS - Sunday Sermon.json'})
-        self.assertEqual(Path(job['result']['folder']).name, 'Run 002')
-        # The newest run is the new-named one, and the preview now reads its Premiere file.
-        preview = server.caption_preview({'file': str(media), 'words': 2, 'lead': 0})
-        self.assertEqual(Path(preview['run']).name, '01 - PREMIERE CAPTIONS - Sunday Sermon.json')
-        # The earlier run is untouched.
-        self.assertTrue(legacy.is_file())
-
-    def test_a_rebuilt_run_can_be_rebuilt_from_either_json(self):
-        home, media = self.recording()
-        done, first = run_prepare(media, '--transcript', WORDS, '--lead', 0, '--words', 4, '--duration', 20,
-                                  '--captions-dir', home / 'Captions', '--title', 'Sunday Sermon')
-        self.assertEqual(done.returncode, 0, done.stderr)
-        for n, key in enumerate(('premiere', 'share'), 2):
-            job = {}
-            with patch.object(server, 'run', side_effect=lambda job_, args, env=None, **_: self.real(job_, args)):
-                server.rebuild_job(job, {'file': first['files'][key], 'words': 3, 'lead': 0})
-            self.assertEqual(Path(job['result']['folder']).name, f'Run {n:03}')
-            self.assertEqual(job['result']['precision'], 'word')
-            self.assertEqual(Path(job['result']['files']['premiere']).name, '01 - PREMIERE CAPTIONS - Sunday Sermon.json')
 
     def test_names_are_recognised_by_purpose(self):
         names = transcript_export.file_names('Baptism Sunday')

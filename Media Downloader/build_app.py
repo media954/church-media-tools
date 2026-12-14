@@ -106,8 +106,11 @@ info = {
 cache = app.parent/'.build-cache'
 cache.mkdir(exist_ok=True)
 env = dict(os.environ, CLANG_MODULE_CACHE_PATH=str(cache))
-subprocess.run(['swiftc','-target',platform.machine()+'-apple-macos13.0','-module-cache-path',str(cache),str(source/'App.swift'),str(source/'Chaser.swift'),'-o',str(executables/'MediaDownloader'),
-                '-framework','Cocoa','-framework','WebKit','-framework','EventKit'],check=True,env=env)
+# App.swift has @main, so its files are parsed as a library (no top-level code).
+subprocess.run(['swiftc','-parse-as-library','-target',platform.machine()+'-apple-macos13.0','-module-cache-path',str(cache),
+                str(source/'App.swift'),str(source/'Chaser.swift'),'-o',str(executables/'MediaDownloader'),
+                '-framework','Cocoa','-framework','WebKit','-framework','EventKit','-framework','ServiceManagement',
+                '-framework','Security'],check=True,env=env)
 subprocess.run(['codesign','--force','--deep','--sign','-',str(app)],check=True)
 subprocess.run(['codesign','--verify','--deep','--strict',str(app)],check=True)
 print(app)

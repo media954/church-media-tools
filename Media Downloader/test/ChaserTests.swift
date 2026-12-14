@@ -1,6 +1,7 @@
 // Compile with Chaser.swift in place of the app entry point.
 class DropWebView { func call(_ name:String,_ args:[Any]) {} }
 import Foundation
+import Security
 
 @main struct ChaserTests {
     static func main() {
@@ -27,6 +28,8 @@ import Foundation
         precondition(Chaser.reason(Chaser.Failure.rejected(401,"slack_auth_required")).contains("Slack"))
         precondition(Chaser.reason(Chaser.Failure.identity).contains("member ID"))
         precondition(!Chaser.reason(Chaser.Failure.rejected(400,"private")).contains("private"))
+        precondition(Chaser.keychainReason(errSecItemNotFound).contains("Connect Chaser"))
+        precondition(Chaser.keychainReason(errSecUserCanceled).contains("update"))
         print("Chaser projection checks passed")
     }
 }

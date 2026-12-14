@@ -7,7 +7,6 @@
 
 :root {
   color-scheme: dark;
-  --warmth: 50%;
   --lightness: 0;
   --bg: #171719;
   --panel: #1c1c1f;
@@ -619,6 +618,8 @@ summary:hover { color: var(--ink); }
 }
 .switch-tile input:checked { background: var(--accent); }
 .switch-tile input:checked::after { transform: translateX(12px); background: var(--primary-ink); }
+/* A ring outside the track, so a focused switch shows focus whether it is on or off. */
+.switch-tile input:is(:focus-visible, :checked:focus-visible) { outline: none; box-shadow: 0 0 0 2px var(--accent); }
 
 /* Reading a link: the ring takes the middle of the page. */
 #downloadTab.is-loading { justify-content: center; }
@@ -681,8 +682,6 @@ summary:hover { color: var(--ink); }
 .grouping-note { margin: 0; font-size: 12.5px; }
 .word-hint { display: grid; gap: 6px; justify-items: start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
 .word-hint p { margin: 0; font-size: 12.5px; }
-.preview-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.preview-actions:has(> .hidden + .hidden) { display: none; }
 .premiere-guide summary { color: var(--ink); min-height: 30px; padding-block: 5px; cursor: pointer; }
 .premiere-guide ol { margin: 4px 0 8px; padding-left: 20px; display: grid; gap: 5px; font-size: 13px; }
 .premiere-guide p { margin: 4px 0; font-size: 12.5px; }
@@ -760,10 +759,8 @@ summary:hover { color: var(--ink); }
 .lyrics-grid .stepper { justify-self: start; }
 .settings-grid select, .settings-grid input:not([type=checkbox]), .settings-grid button { min-height: 32px; padding-block: 4px; }
 .settings-grid select { width: 100%; min-width: 0; }
-.settings-grid .checks { grid-column: 5; grid-row: 1 / span 2; display: grid; gap: 8px; padding-left: 8px; }
 label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; white-space: nowrap; }
 .stage-detail { color: var(--muted); font-variant-numeric: tabular-nums; }
-.with-note { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .note-dot {
   flex: none; width: 18px; height: 18px; border-radius: 50%;
   display: grid; place-items: center; cursor: help;
@@ -833,7 +830,6 @@ dialog .row { display: flex; align-items: center; justify-content: space-between
 @media (max-width: 660px) {
   .brand strong { display: none; }
   .settings-grid { grid-template-columns: auto minmax(0, 1fr); }
-  .settings-grid .checks { grid-column: 1 / -1; grid-row: auto; justify-self: start; padding: 0; }
   .background-inner { flex-wrap: wrap; }
   .background-inner progress { flex: 1; }
   #updatesNav span { display: none; }
@@ -881,8 +877,8 @@ button.primary:not(:disabled) { box-shadow: var(--glow-own); }
 .topbar-end .tabs button.active .tab-icon, .topbar-end button.icon-button.active svg { color: var(--accent); filter: none; }
 .topbar-end button.icon-button:hover:not(:disabled) { color: var(--ink); }
 button.primary:hover:not(:disabled) { box-shadow: 0 8px 20px -10px #ffffff80; }
-#warmth::-webkit-slider-thumb, #lightness::-webkit-slider-thumb { box-shadow: 0 2px 6px #0009, var(--glow); }
-#warmth::-moz-range-thumb, #lightness::-moz-range-thumb { box-shadow: var(--glow); }
+#lightness::-webkit-slider-thumb { box-shadow: 0 2px 6px #0009, var(--glow); }
+#lightness::-moz-range-thumb { box-shadow: var(--glow); }
 .loader-progress { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 12%, transparent)); }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1059,8 +1055,10 @@ body.tools-running #lyricsNav .tab-icon { color: var(--accent); animation: jobPu
 #recentList .recent-empty { padding-block: 12px; }
 #downloadRecent { grid-template-columns: minmax(0,1fr); gap: 6px; margin-top: 16px; }
 
-/* Settings: Open at Login (assets/login.js). One line beside Check for updates; notes only when there's a state. */
-.login-switch { font-weight: 500; font-size: 13px; cursor: pointer; white-space: nowrap; }
+/* Settings: Open at Login (assets/login.js). The Updates card's last line: name left, switch right, a hairline
+   above; notes only when there's a state. */
+.login-switch { justify-content: space-between; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line);
+  font-weight: 500; font-size: 13px; cursor: pointer; white-space: nowrap; }
 .login-state { display: grid; gap: 4px; justify-items: start; }
 .login-state p { margin: 0; font-size: 12px; line-height: 1.35; }
 .login-error { color: var(--danger); }

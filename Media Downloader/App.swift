@@ -42,6 +42,27 @@ class DropWebView: WKWebView {
   if let sender=sender,droppedPaths(sender) == nil{super.concludeDragOperation(sender)}
  }
 }
+// The church calendar's tagged VF deadlines. Runs on a background queue, so it only uses the store it is
+// given (captured on the main thread), nothing of the app delegate's.
+func churchDeadlines(store:EKEventStore, id:String) -> [[String:String]]? {
+ guard let cal = store.calendar(withIdentifier:id) else { return nil }
+ let now = Date(), gregorian = Calendar(identifier:.gregorian)
+ let query = store.predicateForEvents(withStart:gregorian.date(byAdding:.year,value:-2,to:now)!,
+  end:gregorian.date(byAdding:.year,value:1,to:now)!,calendars:[cal])
+ let date = DateFormatter()
+ date.locale = Locale(identifier:"en_US_POSIX")
+ date.dateFormat = "yyyy-MM-dd"
+ return store.events(matching:query).compactMap { event in
+  guard event.isAllDay, let title = event.title, title.hasPrefix("VF • "),
+   let notes = event.notes else { return nil }
+  let lines = notes.components(separatedBy:.newlines).filter { !$0.isEmpty }
+  guard lines.count >= 2, lines[0].hasPrefix("VF-MEDIA-TASK:"),
+   let url = URL(string:lines[1]), url.scheme == "https", let host = url.host,
+   host == "slack.com" || host.hasSuffix(".slack.com") else { return nil }
+  return ["key":lines[0],"title":String(title.dropFirst(5)),"due":date.string(from:event.startDate),
+   "source":"Slack","link":url.absoluteString]
+ }
+}
 class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScriptMessageHandler {
  private let chaser = Chaser()
  private var appPort:Int?
@@ -172,7 +193,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
     DispatchQueue.main.async {
      self.flowOpen = false
      let latest = self.flowRequest
-     if ok { self.ensureCalendar(latest, choose:choose, manual:manual) } else { self.accessProblem(latest) }
+     if ok {
+      self.store = EKEventStore()
+      self.generation += 1
+      self.ensureCalendar(latest, choose:choose, manual:manual)
+     } else { self.accessProblem(latest) }
     }
    }
    if #available(macOS 14, *) { store.requestFullAccessToEvents(completion:reply) }
@@ -310,11 +335,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
   }
  }
  private func readCalendar(_ cal:EKCalendar, _ request:Int?, extra:[String:Any] = [:]) {
-  let id = cal.calendarIdentifier, gen = generation
+  let id = cal.calendarIdentifier, gen = generation, store = self.store
   let info = ["title":cal.title,"account":cal.source.title]
   if request == nil { reading = true }
   DispatchQueue.global(qos:.utility).async {
-   let rows = self.deadlines(id)
+   let rows = churchDeadlines(store:store, id:id)
    DispatchQueue.main.async {
     if request == nil { self.reading = false }
     // Disconnected or changed meanwhile: that newer request answers instead.
@@ -336,70 +361,26 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
    self.churchCalendar(["action":"connect","request":request] as [String:Any])
   }
  }
- private func deadlines(_ id:String) -> [[String:String]]? {
-  guard let cal = store.calendar(withIdentifier:id) else { return nil }
-  let now = Date(), gregorian = Calendar(identifier:.gregorian)
-  let query = store.predicateForEvents(withStart:gregorian.date(byAdding:.year,value:-2,to:now)!,
-   end:gregorian.date(byAdding:.year,value:1,to:now)!,calendars:[cal])
-  let date = DateFormatter()
-  date.locale = Locale(identifier:"en_US_POSIX")
-  date.dateFormat = "yyyy-MM-dd"
-  return store.events(matching:query).compactMap { event in
-   guard event.isAllDay, let title = event.title, title.hasPrefix("VF • "),
-    let notes = event.notes else { return nil }
-   let lines = notes.components(separatedBy:.newlines).filter { !$0.isEmpty }
-   guard lines.count >= 2, lines[0].hasPrefix("VF-MEDIA-TASK:"),
-    let url = URL(string:lines[1]), url.scheme == "https", let host = url.host,
-    host == "slack.com" || host.hasSuffix(".slack.com") else { return nil }
-   return ["key":lines[0],"title":String(title.dropFirst(5)),"due":date.string(from:event.startDate),
-    "source":"Slack","link":url.absoluteString]
-  }
- }
  var window:NSWindow!; var web:WKWebView!; var process:Process?; var pipe:Pipe?; var initialPageLoaded=false
- // Settings › Open at Login (assets/login.js). The page always gets what macOS reports, never a saved
- // preference, and nothing is registered until the user turns the switch on.
- private func loginResult(_ status:String, _ error:String = "") {
-  var body:[String:String] = ["status":status]
+ // Settings › Open at Login (assets/login.js). The page always gets what macOS reports, never a saved preference,
+ // and nothing is registered until the user turns the switch on. The work is a per-user LaunchAgent (LoginAgent,
+ // below), done on its own queue; every answer carries the action it answers so the page can drop stale ones.
+ private func loginResult(_ status:String, _ error:String, action:String) {
+  var body:[String:String] = ["status":status, "action":action]
   if !error.isEmpty { body["error"] = error }
   (web as? DropWebView)?.call("vfLoginItem", [body])
  }
  private func loginItem(_ action:String) {
-  guard #available(macOS 13.0, *) else { loginResult("unsupported"); return }
-  let service = SMAppService.mainApp
-  var problem = ""
-  switch action {
-  case "enable":
-   // Already on (or waiting for approval): registering again would add nothing.
-   if service.status != .enabled && service.status != .requiresApproval {
-    do { try service.register() } catch { problem = error.localizedDescription }
-   }
-  case "disable":
-   if service.status == .enabled || service.status == .requiresApproval {
-    do { try service.unregister() } catch { problem = error.localizedDescription }
-   }
-  case "openSettings":
-   SMAppService.openSystemSettingsLoginItems()
+  if action == "openSettings" {
+   if #available(macOS 13.0, *) { SMAppService.openSystemSettingsLoginItems() }
    return
-  default:
-   break
   }
-  let status:String
-  switch service.status {
-  case .enabled: status = "enabled"
-  case .requiresApproval: status = "requiresApproval"
-  case .notFound: status = "notFound"
-  case .notRegistered: status = "notRegistered"
-  @unknown default: status = "notRegistered"
+  guard action == "status" || action == "enable" || action == "disable" else { return }
+  let path = Bundle.main.bundlePath, bundleID = Bundle.main.bundleIdentifier
+  LoginAgent.queue.async {
+   let answer = LoginAgent.perform(action, path:path, bundleID:bundleID)
+   DispatchQueue.main.async { self.loginResult(answer.status, answer.error, action:action) }
   }
-  // Waiting for approval is explained by the page itself; an error then only repeats it.
-  if status == "requiresApproval" { problem = "" }
-  if problem.isEmpty && action == "enable" && status != "enabled" && status != "requiresApproval" {
-   problem = "macOS didn’t turn on Open at Login."
-  }
-  if problem.isEmpty && action == "disable" && (status == "enabled" || status == "requiresApproval") {
-   problem = "macOS didn’t turn off Open at Login."
-  }
-  loginResult(status, problem)
  }
  private func watchLoginItem() {
   // Login Items can be changed in System Settings while the app is open: recheck whenever it comes back.
@@ -426,13 +407,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
   web=DropWebView(frame:.zero,configuration:config); web.navigationDelegate=self; web.underPageBackgroundColor=NSColor(white:0.13,alpha:1)
   window=NSWindow(contentRect:NSRect(x:0,y:0,width:1200,height:820),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
   window.appearance=NSAppearance(named:.darkAqua);window.title="Media Tools";window.minSize=NSSize(width:760,height:620);window.collectionBehavior.insert(.fullScreenPrimary);window.contentView=web;window.center();window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
-  // Home shows every panel in full screen: tell the page when the window goes in and out.
-  NotificationCenter.default.addObserver(forName:NSWindow.didEnterFullScreenNotification,object:window,queue:.main){ [weak self] _ in self?.tellFullScreen(true) }
-  NotificationCenter.default.addObserver(forName:NSWindow.didExitFullScreenNotification,object:window,queue:.main){ [weak self] _ in self?.tellFullScreen(false) }
   watchLoginItem()
+  // An agent left pointing at another copy of the app now opens this one (see LoginAgent).
+  let bundlePath = Bundle.main.bundlePath, bundleID = Bundle.main.bundleIdentifier
+  LoginAgent.queue.async { LoginAgent.repair(path:bundlePath, bundleID:bundleID) }
   guard let root=Bundle.main.resourceURL else{return}
   let p=Process();process=p;p.executableURL=root.appendingPathComponent("python/bin/python3");p.arguments=[root.appendingPathComponent("tool/server.py").path,"--no-browser"]
-  var env=ProcessInfo.processInfo.environment;env["PYTHONHOME"]=root.appendingPathComponent("python").path;env["PYTHONDONTWRITEBYTECODE"]="1";p.environment=env
+  var env=ProcessInfo.processInfo.environment;env["PYTHONHOME"]=root.appendingPathComponent("python").path;env["PYTHONDONTWRITEBYTECODE"]="1";env["VF_PARENT_PID"]=String(getpid());p.environment=env
   let out=Pipe();pipe=out;p.standardOutput=out
   let logDirectory = env["VF_STORAGE"].map { URL(fileURLWithPath:$0,isDirectory:true) }
     ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs",isDirectory:true)
@@ -478,22 +459,28 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
  }
  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
   initialPageLoaded = true
-  tellFullScreen(window.styleMask.contains(.fullScreen))
- }
- func tellFullScreen(_ on: Bool) {
-  web.evaluateJavaScript("window.vf && window.vf.setFullScreen && window.vf.setFullScreen(\(on))", completionHandler: nil)
  }
  func webView(_ webView:WKWebView,decidePolicyFor navigationAction:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void){
   if navigationAction.targetFrame == nil,let url=navigationAction.request.url{NSWorkspace.shared.open(url);decisionHandler(.cancel);return}
-  if navigationAction.targetFrame?.isMainFrame == true,let url=navigationAction.request.url,url.host != "127.0.0.1"{NSWorkspace.shared.open(url);decisionHandler(.cancel);return}
+  if navigationAction.targetFrame?.isMainFrame == true,let url=navigationAction.request.url,!isAppPage(url){
+   // Another page on this Mac (a different port) never replaces the app; links elsewhere open in the browser.
+   if url.host != "127.0.0.1" { NSWorkspace.shared.open(url) }
+   decisionHandler(.cancel);return
+  }
   decisionHandler(.allow)
  }
+ // appPort is set from the helper's address before the first load, so nothing loads before it is known.
+ private func isAppPage(_ url:URL) -> Bool {
+  guard let port = appPort else { return false }
+  return url.scheme == "http" && url.host == "127.0.0.1" && url.port == port
+ }
  func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage) {
-  guard message.frameInfo.isMainFrame,message.frameInfo.request.url?.host == "127.0.0.1" else{return}
+  // Every handler: only the app's own page (main frame, http://127.0.0.1 on the helper's port).
+  let origin = message.frameInfo.securityOrigin
+  guard message.frameInfo.isMainFrame, let port = appPort, origin.`protocol` == "http", origin.host == "127.0.0.1",
+        origin.port == port else { return }
   switch message.name {
   case "chaser":
-   guard let port = appPort, message.frameInfo.securityOrigin.port == port,
-         message.frameInfo.securityOrigin.host == "127.0.0.1" else { return }
    if let body = message.body as? [String:Any], let view = web as? DropWebView { chaser.handle(body,web:view) }
   case "chooseFolder":
    let panel=NSOpenPanel();panel.canChooseDirectories=true;panel.canChooseFiles=false;panel.allowsMultipleSelection=false;panel.canCreateDirectories=true;panel.prompt="Choose folder"
@@ -531,6 +518,117 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
    if value as? Bool == true {let a=NSAlert();a.messageText="Cancel the current operation and quit?";a.informativeText="Unfinished downloads will not appear as completed files.";a.addButton(withTitle:"Keep open");a.addButton(withTitle:"Quit");NSApp.reply(toApplicationShouldTerminate:a.runModal() == .alertSecondButtonReturn)}else{NSApp.reply(toApplicationShouldTerminate:true)}
   };return .terminateLater
  }
- func applicationWillTerminate(_ notification:Notification){if process?.isRunning == true { process?.terminate() }}
+ func applicationWillTerminate(_ notification:Notification){
+  guard let helper = process, helper.isRunning else { return }
+  // SIGTERM: server.py stops its FFmpeg / yt-dlp process groups and exits. If it hangs, SIGKILL so it can't linger.
+  helper.terminate()
+  let end = Date().addingTimeInterval(3)
+  while helper.isRunning && Date() < end { usleep(50_000) }
+  if helper.isRunning { kill(helper.processIdentifier, SIGKILL) }
+ }
+}
+// Open at Login as a per-user LaunchAgent that runs "/usr/bin/open <this app>" at login ("open" on an app that's
+// already running only brings it forward: never a second window or server). Not SMAppService: it knows an app by
+// its code signature, and this app is ad-hoc signed, so every update is a new app to it while the updater swaps
+// the bundle in place. SMAppService is only used to take back a 1.31/1.32 registration, so nothing is listed twice.
+// Everything here runs on LoginAgent.queue, never the main thread.
+enum LoginAgent {
+ static let label = "ca.victoryfaith.media-tools.open-at-login"
+ static let queue = DispatchQueue(label:"ca.victoryfaith.media-tools.login-item", qos:.userInitiated)
+ struct Answer: Sendable { var status:String; var error:String }
+ static var plistURL:URL {
+  FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/\(label).plist")
+ }
+ static var service:String { "gui/\(getuid())/\(label)" }
+ static func describe(_ error:Error) -> String {
+  let e = error as NSError
+  return "\(e.localizedDescription) (\(e.domain) \(e.code))"
+ }
+ // A copy macOS runs from a temporary place (App Translocation), or the updater's backup: never the one to open.
+ static func temporary(_ path:String) -> Bool {
+  path.contains("/AppTranslocation/") || path.contains("/updates/previous/")
+ }
+ @discardableResult static func launchctl(_ arguments:[String]) -> (code:Int32, output:String) {
+  let run = Process(), out = Pipe()
+  run.executableURL = URL(fileURLWithPath:"/bin/launchctl")
+  run.arguments = arguments
+  run.standardOutput = out
+  run.standardError = FileHandle.nullDevice
+  do { try run.run() } catch { return (-1, "") }
+  let data = out.fileHandleForReading.readDataToEndOfFile()
+  run.waitUntilExit()
+  return (run.terminationStatus, String(decoding:data, as:UTF8.self))
+ }
+ // The app the installed agent opens, or nil when there's no (readable) agent.
+ static func installedPath() -> String? {
+  guard let data = try? Data(contentsOf:plistURL),
+        let plist = try? PropertyListSerialization.propertyList(from:data, options:[], format:nil) as? [String:Any],
+        let arguments = plist["ProgramArguments"] as? [String], arguments.count >= 2 else { return nil }
+  return arguments[arguments.count - 1]
+ }
+ // Turned off under System Settings › General › Login Items › Allow in the Background.
+ static func disabled() -> Bool {
+  let text = launchctl(["print-disabled", "gui/\(getuid())"]).output
+  return text.split(separator:"\n").contains { line in
+   line.contains("\"\(label)\"") && (line.contains("=> disabled") || line.contains("=> true"))
+  }
+ }
+ static func write(path:String, bundleID:String?) throws {
+  var plist:[String:Any] = ["Label":label, "ProgramArguments":["/usr/bin/open", path],
+                            "RunAtLoad":true, "LimitLoadToSessionType":"Aqua"]
+  if let bundleID = bundleID { plist["AssociatedBundleIdentifiers"] = [bundleID] }
+  try FileManager.default.createDirectory(at:plistURL.deletingLastPathComponent(), withIntermediateDirectories:true)
+  try PropertyListSerialization.data(fromPropertyList:plist, format:.xml, options:0).write(to:plistURL, options:.atomic)
+ }
+ // Takes back an SMAppService registration from 1.31/1.32. Returns true if one was on (or waiting for approval).
+ @discardableResult static func dropOldService() -> Bool {
+  guard #available(macOS 13.0, *) else { return false }
+  let old = SMAppService.mainApp
+  let was = old.status == .enabled || old.status == .requiresApproval
+  if old.status != .notRegistered { try? old.unregister() }
+  return was
+ }
+ static func status(path:String) -> String {
+  guard installedPath() == path else { return "notRegistered" }
+  return disabled() ? "disabledInSettings" : "enabled"
+ }
+ // On launch: an agent left pointing at another copy (or an old SMAppService registration that was on) now opens
+ // this one. Nothing is added if Open at Login wasn't on.
+ static func repair(path:String, bundleID:String?) {
+  let wasOn = dropOldService()
+  guard !temporary(path) else { return }
+  let installed = installedPath()
+  let exists = FileManager.default.fileExists(atPath:plistURL.path)
+  if (exists && installed != path) || (wasOn && !exists) { try? write(path:path, bundleID:bundleID) }
+ }
+ static func perform(_ action:String, path:String, bundleID:String?) -> Answer {
+  var problem = ""
+  switch action {
+  case "enable":
+   if temporary(path) {
+    return Answer(status:status(path:path), error:"Media Tools is running from a temporary copy, so macOS can’t open it at login. Move Media Tools to the Applications folder, open it from there and turn this on again.")
+   }
+   dropOldService()
+   do {
+    try write(path:path, bundleID:bundleID)
+    // Clears an earlier "off" from Login Items. Not loaded now: RunAtLoad would open the app again right away.
+    launchctl(["enable", service])
+   } catch {
+    problem = "Couldn’t save the login item: \(describe(error))"
+   }
+  case "disable":
+   launchctl(["bootout", service])   // usually not loaded: an error here means nothing
+   dropOldService()
+   if FileManager.default.fileExists(atPath:plistURL.path) {
+    do { try FileManager.default.removeItem(at:plistURL) } catch { problem = "Couldn’t remove the login item: \(describe(error))" }
+   }
+  default:
+   break
+  }
+  let now = status(path:path)
+  if problem.isEmpty && action == "enable" && now == "notRegistered" { problem = "macOS didn’t turn on Open at Login." }
+  if problem.isEmpty && action == "disable" && now != "notRegistered" { problem = "macOS didn’t turn off Open at Login." }
+  return Answer(status:now, error:problem)
+ }
 }
 @main struct MediaMain { @MainActor static func main() { let app=NSApplication.shared;let delegate=AppDelegate();app.delegate=delegate;app.setActivationPolicy(.regular);withExtendedLifetime(delegate) { app.run() } } }

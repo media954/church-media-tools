@@ -90,17 +90,14 @@ button.hubProjectRow:hover:not(:disabled) { background: var(--control); transfor
 
 .hubAside { display: grid; gap: 18px; padding-top: 4px; min-width: 0; }
 .hubLabel { display: block; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
-.hubService, .hubComingDay {
+.hubService {
   display: grid; justify-items: start; gap: 1px; width: 100%; min-height: 0; padding: 8px 10px; text-align: left;
   background: transparent; border-color: transparent; white-space: normal;
 }
-.hubComing { display: grid; gap: 0; }
-.hubComing .hubComingDay { display: flex; justify-content: space-between; border-width: 0 0 1px; border-radius: 0; padding-inline: 4px; }
-.hubService:hover:not(:disabled), .hubComingDay:hover:not(:disabled) { background: var(--control); transform: none; }
+.hubService:hover:not(:disabled) { background: var(--control); transform: none; }
 .hubMuted { color: var(--muted); font-size: 12.5px; }
 .hubSource { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--muted); font-size: 12.5px; }
 .hubSource.failed { color: var(--danger); }
-.hubFootnote { margin-top: 18px; }
 .hubLoading { padding: 12px 4px; }
 
 .hubEmpty { display: grid; justify-items: start; gap: 6px; padding: 18px 4px; max-width: 520px; }
@@ -138,13 +135,12 @@ button.hubProjectRow:hover:not(:disabled) { background: var(--control); transfor
   .hubGroup { padding-top: 10px; }
 }
 
-#hubContent:has(.hubWork:not(.withAside), .hub-all-tasks, .hub-projects, .hub-home > .hubEmpty) #hubHead {
+#hubContent:has(.hubWork:not(.withAside), .hub-my-tasks, .hub-projects, .hub-home > .hubEmpty) #hubHead {
   max-width: 860px; margin-inline:auto;
 }
 #hubGrid { grid-template-columns: minmax(0,1fr); }
 #hubGrid .hubService { border:0; padding-inline:4px; }
 .hubService strong { overflow-wrap:anywhere; }
-#hubGrid .hubComingDay { border-color: var(--line); }
 .hubEmpty { justify-self:center; text-align:center; justify-items:center; padding-top:clamp(24px,12vh,160px); }
 .hubEmpty p { max-width:38ch; }
 #homeTab .hubEmpty strong { font-size:21px; }
@@ -199,15 +195,7 @@ button.hubProjectRow:hover:not(:disabled) { background: var(--control); transfor
   #hubNav .hubNavItem:is(:hover,:focus-visible) .hubFace { transform:none; }
 }
 
-/* Full screen: the same single list as a window, with room to breathe; no extra columns. */
-#homeTab.hubFull .hubWork { max-width: 1100px; margin-inline: auto; }
-
 #hubTitle { overflow-wrap: anywhere; max-width: 100%; }
-
-.hubWork.overview .hubEmpty {
-  justify-self: start; justify-items: start; text-align: left; padding: 4px 0 16px;
-}
-.hubWork.overview .hubEmpty p { max-width: 32ch; }
 
 .quietMotion #hubNav .hubFace svg { transform:none; }
 
@@ -236,7 +224,6 @@ button.hubRowMore { width:28px; min-height:28px; padding:0; color:var(--muted); 
 .hubCount { margin-left:8px; font-weight:500; color:var(--muted); letter-spacing:0; }
 .hubFooter { display:flex; flex-wrap:wrap; gap:4px 8px; margin-top:10px; }
 .hubFooter .hubMore { margin-top:0; }
-.hubTodayLink { font-weight:600; }
 #homeTab .hubIconButton { width:34px; padding:0; }
 .hubWeekButton { color:var(--accent); }
 
@@ -264,7 +251,6 @@ button.hubMenuItem:hover:not(:disabled) { transform:none; }
 .filterPop input { accent-color:var(--accent); }
 .calStatusPop { width:min(340px, calc(100vw - 16px)); padding:14px; gap:8px; font-size:13px; }
 .hubToast { position:fixed; z-index:50; padding:4px 10px; border-radius:8px; background:var(--ink); color:var(--bg); font-size:12.5px; pointer-events:none; }
-#hubLinkRow small { font-size:12px; }
 
 /* My tasks: search, Filter, group and Reset in one bar; active filters as removable chips. */
 .mineBar { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:8px; }
@@ -363,7 +349,7 @@ button.calDayHead:hover:not(:disabled) { background:var(--control); transform:no
 }
 .quietMotion .hubDockMark, .quietMotion .hubPop, .quietMotion #hubNav #hubReturn { transition:none; animation:none; }
 /* Wide rows and calendar entries don't shrink when pressed: the press often redraws them mid-bounce. */
-#hubGrid button:is(.hubRow,.hubService,.hubComingDay,.hubOverviewRow,.calItem,.calDayHead,.calNum,.calMore,.hubOverviewHead,.hubTitle):active:not(:disabled) { transform:none; }
+#hubGrid button:is(.hubRow,.hubService,.calItem,.calDayHead,.calNum,.calMore,.hubTitle):active:not(:disabled) { transform:none; }
 #hubNav .hubFace svg { transition:transform 80ms ease-out, scale var(--hover-time,.18s) cubic-bezier(.2,.8,.3,1.12); }
 @media (prefers-reduced-motion:reduce) { #hubNav .hubNavItem:is(:hover,:focus-visible,:active) .hubFace svg { scale:none; } }
 .quietMotion #hubNav .hubFace svg { scale:none !important; }
@@ -372,7 +358,6 @@ button.calDayHead:hover:not(:disabled) { background:var(--control); transform:no
 .calCell.selected, .calDay.selected { box-shadow:inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent); }
 /* Very short windows: the weeks scroll inside the grid rather than the last one being cut off. */
 .calWeeks { overflow-y:auto; }
-.hubPopDue { display:grid; gap:4px; }
 .hubPopDueLine { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
 .hubPopDueLine input { flex:1 1 140px; min-width:0; }
 .hubPopProblem { color:var(--danger); font-size:12px; }
@@ -389,9 +374,9 @@ button.hubUpcomingDay:hover:not(:disabled) { background: var(--control); transfo
 .hubUpcomingTitle { margin-left: 8px; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-weight: 400; }
 @media (max-width: 640px) { .hubUpcomingTitle { display: none; } }
 
-.chaserLine, .chaserLinks { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
-.chaserLinks { margin:2px 0 8px; }
-.chaserLine button.ghost, .chaserLinks button.ghost { font-size:12px; min-height:24px; padding:2px 7px; }
+.chaserLine { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.chaserLine button.ghost { font-size:12px; min-height:24px; padding:2px 7px; }
+button.mineChaser.failed { color:var(--danger); border-color:var(--danger); }
 .hubRow.chaserRow { grid-template-columns:20px minmax(0,1fr) auto auto 28px; gap:9px; }
 button.chaserStatus.ghost { display:inline-flex; align-items:center; gap:9px; border:1px solid var(--line); border-radius:16px; padding:4px 10px; min-height:28px; font-size:12px; color:var(--muted); }
 button.chaserStatus.pending { color:var(--accent); }
