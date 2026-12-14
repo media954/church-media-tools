@@ -332,7 +332,8 @@ test('Compact, regular and wide layouts keep controls inside the workspace', asy
           eq(bounds(),baseline,'stable at rest at '+width);
           const body = d.getElementById(section+'Details');
           ok(body.clientHeight > 100 && body.scrollWidth <= body.clientWidth+1,section+' fits at '+width);
-          body.scrollTop = body.scrollHeight;
+          ok(body.scrollHeight <= body.clientHeight+1,section+' needs scrolling at '+width+' ('+body.scrollHeight+'/'+body.clientHeight+')');
+          ok(workspace.scrollHeight <= workspace.clientHeight+1,'Settings needs scrolling at '+width+' ('+workspace.scrollHeight+'/'+workspace.clientHeight+')');
           ok(body.lastElementChild.getBoundingClientRect().bottom <= body.getBoundingClientRect().bottom+1,section+' last control reachable');
           ok([...d.querySelectorAll('.lookBody[inert]')].every(el => !el.clientHeight),'inactive sections collapsed');
         }
@@ -386,6 +387,43 @@ test('One highlight: the centre pill only for Download, Home and Captions; Histo
   click('historyNav');
   await sleep(30);
   eq(w.getComputedStyle(d.getElementById('historyNav')).textShadow, 'none', 'History has no glow');
+});
+
+test('Every dock item toggles Home, and the return arrow never displaces the dock', async () => {
+  click('homeNav');
+  const arrow = d.getElementById('hubReturn');
+  for (const name of ['All tasks','Projects','Services','Calendar']) {
+    const item = dock(name);
+    const top = item.getBoundingClientRect().top;
+    ok(arrow.hidden,'arrow hidden on Home');
+    item.click();
+    eq(d.getElementById('hubTitle').textContent,name,'opens '+name);
+    ok(!arrow.hidden && item.title.includes('Home'),'return cue visible');
+    eq(item.getBoundingClientRect().top,top,'no jump');
+    item.click();
+    eq(d.getElementById('hubTitle').textContent,'My work','repeat returns Home');
+    item.click();
+    arrow.click();
+    eq(d.getElementById('hubTitle').textContent,'My work','arrow returns Home');
+    ok(d.activeElement === item,'focus restored');
+  }
+});
+
+test('Recent downloads page by four without carrying over the History filter', async () => {
+  click('historyNav');
+  await sleep(50);
+  const input = d.getElementById('historySearch');
+  input.value = 'download';
+  input.dispatchEvent(new w.Event('input'));
+  click('downloadNav');
+  const visible = () => [...d.querySelectorAll('#recentList .recent:not(.hidden)')];
+  eq(visible().length,4,'four compact rows');
+  eq(d.querySelectorAll('#recentList mark').length,0,'no search highlights');
+  d.querySelector('#downloadPager [data-step="1"]').click();
+  ok(visible()[0].textContent.includes('download 5'),'next page');
+  d.querySelector('#downloadPager [data-step="-1"]').click();
+  input.value = '';
+  input.dispatchEvent(new w.Event('input'));
 });
 
 test('The house marks the workspace; only the opened bottom destination is selected', async () => {

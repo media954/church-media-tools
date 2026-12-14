@@ -8,8 +8,17 @@
   #updatesNav span { display: none; }
 }
 #homeTab [hidden] { display: none !important; }
-.tabs #homeNav { min-width: 54px; padding-inline: 12px; }
-#homeNav .tab-icon { width: 20px; height: 20px; }
+/* A curved lower edge marks the centre without changing the glider's target. */
+.topbar .homeCurve {
+  position: absolute; left: 50%; bottom: -15px; width: 108px; height: 16px;
+  transform: translateX(-50%); pointer-events: none; z-index: 1;
+  fill: var(--panel); stroke: var(--line); stroke-width: 1px;
+}
+.topbar .homeCurve path { fill: var(--panel); }
+.tabs #homeNav { min-width: 60px; padding-inline: 12px; }
+#homeNav .tab-icon { width: 24px; height: 24px; stroke-width: 1.8; }
+#homeNav .tab-label { position: relative; top: 2px; }
+.topbar:has(#homeNav.active) .tab-glider::before { border-radius: 14px; inset-block: 9px 5px; }
 
 /* A single scrolling canvas and a stable bottom row, above the app's job bar. */
 #homeTab {
@@ -149,7 +158,17 @@ button.hubProjectRow:hover:not(:disabled) { background: var(--control); transfor
 @media (min-width:1150px) { #hubGrid.hub-services { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 #hubNav {
   align-self:end; justify-self:center; display:flex; align-items:end; justify-content:center;
-  max-width:100%; position:relative; z-index:2;
+  max-width:100%; position:relative; z-index:2; padding-top:24px;
+}
+#hubNav #hubReturn {
+  position:absolute; left:50%; top:0; margin-left:-20px; width:40px; height:24px;
+  min-height:0; padding:0; border:0; border-radius:12px; background:transparent;
+  transform:none; color:var(--muted);
+}
+#hubNav #hubReturn:hover { color:var(--ink); background:var(--control); }
+#hubNav #hubReturn svg { width:19px; height:19px; stroke-width:2; }
+#hubNav .hubNavItem:hover:not(:disabled), #hubNav .hubNavItem:active:not(:disabled) {
+  background:transparent; transform:none; box-shadow:none;
 }
 #hubNav .hubNavItem {
   background:transparent; border:0; color:var(--muted); padding:0;
@@ -161,8 +180,11 @@ button.hubProjectRow:hover:not(:disabled) { background: var(--control); transfor
   transition:transform var(--hover-time,.19s) cubic-bezier(.2,.8,.3,1.12), color .16s;
 }
 /* One icon floats at a time: the one under the pointer (or with keyboard focus) lifts and grows a little. */
-#hubNav .hubNavItem:is(:hover,:focus-visible) .hubFace { transform:translateY(var(--rise,-5px)) translateX(calc(var(--drift,0) * var(--drift-range,3px))) scale(var(--lift,1.14)); }
-#hubNav .hubFace svg { width:24px; height:24px; stroke-width:1.6; }
+#hubNav .hubNavItem:is(:hover,:focus-visible) .hubFace { transform:translateY(var(--rise,-5px)) scale(var(--lift,1.14)); }
+#hubNav .hubFace svg {
+  transform:translateX(calc(var(--drift,0) * var(--drift-range,3px)));
+  transition:transform 80ms ease-out;
+  width:24px; height:24px; stroke-width:1.6; }
 #hubNav .hubNavItem:is(:hover,:focus-visible) { color:var(--ink); }
 #hubNav .hubNavItem[aria-current=page] { color:var(--accent); }
 .hubFace::after { content:''; height:4px; width:4px; border-radius:50%; background:transparent; }
@@ -187,7 +209,7 @@ button.hubProjectRow:hover:not(:disabled) { background: var(--control); transfor
   gap:2px; border-radius:0; border-bottom:1px solid var(--line); padding:10px 0; }
 @media(max-height:700px) {
   #homeTab { padding-block:12px 2px; gap:6px; }
-  #hubNav .hubNavItem { height:64px; }
+  #hubNav .hubNavItem { height:58px; }
   #hubNav .hubFace svg { width:20px; height:20px; }
   .monthDays button { height:34px; }
   .monthBox header { margin-bottom:4px; }
@@ -250,3 +272,5 @@ button.hubMiniDay:hover:not(:disabled) { background: var(--control); transform: 
   justify-self: start; justify-items: start; text-align: left; padding: 4px 0 16px;
 }
 .hubWork.overview .hubEmpty p { max-width: 32ch; }
+
+.quietMotion #hubNav .hubFace svg { transform:none; }

@@ -24,6 +24,10 @@
 </svg>
 <div id="appShell">
   <header class="topbar">
+    <svg class="homeCurve" viewBox="0 0 108 16" aria-hidden="true">
+      <rect width="108" height="1.5" stroke="none"/>
+      <path d="M0 1 C25 1 30 14 54 14 S83 1 108 1"/>
+    </svg>
     <span class="tab-glider" aria-hidden="true"><span></span></span>
     <button class="brand" id="brandHome" aria-controls="homeTab" title="Home"><img src="/assets/victory-faith-white.png" alt=""><strong>VF Media</strong></button>
     <nav class="tabs" aria-label="Media Tools">
@@ -55,7 +59,11 @@
         <p id="hubError" role="alert"></p>
         <div id="hubGrid"></div>
       </div>
-      <nav id="hubNav" aria-label="Workspace"></nav>
+      <nav id="hubNav" aria-label="Workspace">
+        <button type="button" id="hubReturn" aria-label="Back to Home" title="Back to Home (Esc)" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+        </button>
+      </nav>
       <dialog id="hubDialog">
         <form id="hubForm">
           <h2 id="hubPrompt"></h2>
@@ -73,11 +81,11 @@
     <section id="downloadTab" class="page" aria-label="Download">
       <div id="emptyState" class="empty-state">
         <h1 id="downloadHeading"><svg class="page-icon" aria-hidden="true" focusable="false"><use href="#icon-download"/></svg>Download a video</h1>
-        <p class="muted">YouTube, TikTok, Instagram and Facebook. Save the whole video or just a section.</p>
+        <p class="muted">Paste a link from YouTube, TikTok, Instagram or Facebook.</p>
       </div>
       <form id="linkForm" class="link-form">
         <img src="/assets/link.png" alt="">
-        <input id="url" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Video link" placeholder="Paste a video link" required>
+        <input id="url" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Video link" placeholder="Video link" required>
         <button id="newDownload" type="button" class="ghost">Clear</button>
         <button id="load" type="submit">Load video</button>
       </form>
@@ -107,7 +115,7 @@
         </div>
         <ol id="batchList" class="batch-list"></ol>
       </section>
-      <section id="downloadRecent" class="card recent-section" aria-labelledby="downloadRecentHeading">
+      <section id="downloadRecent" class="recent-section" aria-labelledby="downloadRecentHeading">
         <div class="section-head">
           <h2 id="downloadRecentHeading">Recent downloads</h2>
           <div class="inline-actions">
@@ -348,7 +356,7 @@
         <div class="setting-row">
           <div class="update-text">
             <h2><label for="cookies">Sign in with your browser</label></h2>
-            <p id="cookiesAbout" class="muted">For private, age-restricted or members-only videos. Uses that browser’s sign-in while downloading; passwords are never read.</p>
+            <p id="cookiesAbout" class="muted">Use your browser’s sign-in for private or members-only videos.</p>
             <p id="cookiesNote" class="muted"></p>
           </div>
           <select id="cookies">
@@ -419,13 +427,13 @@
               <small id="hexError" hidden>Enter six hex digits, like #AFBCF7.</small>
             </div>
           </div>
-          <p class="muted">The accent slider replaces the base colour. Dark accents are lightened for readability.</p>
+          <p class="muted">Dark accents are lightened for readability.</p>
         </div>
         <button id="motionToggle" type="button" class="lookToggle" aria-controls="motionDetails"
                 aria-expanded="false" aria-disabled="false">Motion</button>
         <div class="lookBody" id="motionDetails" role="region" aria-labelledby="motionToggle" inert>
           <label class="motionChoice"><input type="checkbox" id="lessMotion">Reduce motion</label>
-          <p class="muted">Your Mac’s Reduce Motion setting always takes priority.</p>
+          <p class="muted">Also follows Reduce Motion on your Mac.</p>
         </div>
         <p id="appearanceStatus" role="status"></p>
       </div>

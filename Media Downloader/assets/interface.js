@@ -150,7 +150,7 @@ const HOME_VIEW = ['#hubHead', '#hubGrid .hubGroup', '#hubGrid .hubRow', '#hubGr
                    '#hubGrid .hubOverview', '#hubGrid .hubMain > .hubEmpty', '#hubGrid .hubAside > *', '#hubGrid > :not(.hubWork)'];
 const ENTRANCE = {
   // Home: the heading, then each task row, group label and side note in turn, then the row of destinations.
-  home: () => [...HOME_VIEW, '#hubNav'],
+  home: () => HOME_VIEW,
   download: () => $('mediaWorkspace').classList.contains('hidden')
     ? ['#emptyState h1', '#emptyState p', '#linkForm', '#clipOffer', '#batchPanel', '#downloadRecent .section-head',
        '#recentList', '#exportOptions', '#jobFooter']
@@ -363,7 +363,7 @@ class Pager {
   render() {
     if (!this.list.clientWidth) return;
     const items = Array.from(this.list.querySelectorAll('.recent'));
-    const per = Math.max(1, Math.floor((this.list.clientWidth + 8) / 195));
+    const per = this.list.id === 'recentList' ? 4 : Math.max(1, Math.floor((this.list.clientWidth + 8) / 195));
     const pages = Math.max(1, Math.ceil(items.length / per));
     this.page = Math.min(Math.max(0, this.page), pages - 1);
     this.list.style.setProperty('--per', per);
@@ -1028,7 +1028,9 @@ function renderHistory() {
       icon.src = '/assets/link.png';
       icon.alt = '';
       const recentLabel = label.cloneNode(true);
+      recentLabel.firstElementChild.textContent = record.title || 'Download';
       recentLabel.lastElementChild.textContent = historyLabel(record,true);
+      recent.title = 'Load again: ' + (record.title || 'Download');
       recent.append(icon,recentLabel);
       recent.onclick = () => reloadRecord(record);
       $('recentList').append(recent);

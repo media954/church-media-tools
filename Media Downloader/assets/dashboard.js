@@ -136,12 +136,17 @@
   const canvas = $('hubContent');
   const destinations = ['All tasks', 'Projects', 'Services', 'Calendar'];
   const dock = destinations.map(name => {
-    const control = button(nav, '', () => open(name), 'hubNavItem');
+    const control = button(nav, '', () => open(view === name ? 'Home' : name), 'hubNavItem');
     control.dataset.view = name;
     const face = el('span', control, name, 'hubFace');
     icon(face, ICONS[name]);
     return control;
   });
+  $('hubReturn').onclick = () => {
+    const previous = dock.find(item => item.dataset.view === view);
+    open('Home');
+    previous?.focus({preventScroll: true});
+  };
   const tools = $('hubTools');
   // On the Mac a folder picker opens at the download folder and Finder opens the folder you choose.
   const pickFolder = window.webkit?.messageHandlers?.openFolder;
@@ -154,17 +159,34 @@
   const profileButton = button(tools, '', () => { if (state) edit('displayName'); }, 'ghost hubProfile');
   icon(profileButton, ICONS.profile);
 
-  // Only the face moves. Keep the button rectangle stationary during hover.
+  // Keep the anchor stationary. Sample once per frame and move only the icon,
+  // without restarting the label's hover transition on every mouse event.
+  let hoverFrame = 0, hovered = null, pointerX = 0;
+  function clearHover() {
+    cancelAnimationFrame(hoverFrame);
+    hoverFrame = 0;
+    hovered?.style.removeProperty('--drift');
+    hovered = null;
+  }
   for (const item of dock) {
-    const face = item.querySelector('.hubFace');
     item.addEventListener('pointermove', event => {
       if (still() || event.pointerType === 'touch') return;
-      const rect = item.getBoundingClientRect();
-      const offset = ((event.clientX - rect.left) / rect.width - .5) * 2;
-      face.style.setProperty('--drift', String(offset));
+      if (item !== hovered) clearHover();
+      hovered = item;
+      pointerX = event.clientX;
+      if (!hoverFrame) hoverFrame = requestAnimationFrame(() => {
+        hoverFrame = 0;
+        const rect = item.getBoundingClientRect();
+        if (!rect.width) return;
+        const offset = 2 * (pointerX - rect.left) / rect.width - 1;
+        item.style.setProperty('--drift', String(Math.max(-1, Math.min(1, offset))));
+      });
     });
-    item.addEventListener('pointerleave', () => face.style.removeProperty('--drift'));
+    item.addEventListener('pointerleave', clearHover);
+    item.addEventListener('pointercancel', clearHover);
   }
+  window.addEventListener('blur', clearHover);
+  window.vf.leaveHome = clearHover;
   let month = new Date(), selectedDay = '';
   const ORDER = ['Home', ...destinations];
   function open(name, target) {
@@ -289,8 +311,11 @@
     profileButton.title = state?.displayName || 'Set your name';
     profileButton.setAttribute('aria-label', 'Profile: ' + profileButton.title);
     profileButton.disabled = !state || saving;
-    for (const node of nav.querySelectorAll('.hubNavItem')) {
-      const current = !isHome && node.textContent === view;
+    $('hubReturn').hidden = isHome;
+    for (const node of dock) {
+      const current = !isHome && node.dataset.view === view;
+      node.title = current ? 'Click again to return Home' : node.dataset.view;
+      node.setAttribute('aria-label', current ? view + ', click again to return Home' : node.dataset.view);
       if (current) node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
     }
     const service = view === 'Services' || view === 'Calendar';

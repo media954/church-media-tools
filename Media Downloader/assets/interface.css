@@ -294,7 +294,7 @@ button.icon-button.active, button.icon-button.active:hover:not(:disabled) { back
 
 
 /* Download: an empty page centres the link box; a loaded video fills the space. */
-#downloadTab:has(#emptyState:not(.hidden)) { justify-content: center; padding-bottom: 7vh; }
+#downloadTab:has(#emptyState:not(.hidden)) { justify-content: safe center; padding-bottom: 5vh; max-width: 840px; }
 .empty-state { text-align: center; display: grid; gap: 8px; margin-bottom: 10px; }
 .empty-state h1 { font-size: 26px; }
 .link-form {
@@ -503,7 +503,7 @@ summary:hover { color: var(--ink); }
   display: grid; grid-template-columns: minmax(90px, 115px) minmax(0, 1fr); align-items: center; gap: 12px;
 }
 .appearance-row > label, .appearance-row > h2 { font-size: 14px; font-weight: 600; }
-.tone-control { max-width: 300px; }
+.tone-control { min-width: 0; }
 /* The hue sliders' tracks show every colour they can pick, at the brightness they'll be used at; the knob
    takes the picked colour, grows a little while held and springs back. */
 #accentHue, #greyHue, #lightness {
@@ -905,7 +905,6 @@ button.primary:hover:not(:disabled) { box-shadow: 0 8px 20px -10px #ffffff80; }
 #historyList { padding-inline: var(--panel-pad); }
 #historyList > .muted:only-child { text-align: center; padding-block: 32px; }
 @media (min-width: 1200px) {
-  #downloadTab:has(#emptyState:not(.hidden)) { max-width: 1140px; }
   #downloadTab:has(#emptyState:not(.hidden)) #linkForm { padding: 8px 8px 8px 18px; }
   .history-item { padding-block: 16px; gap: 14px; }
   .screen { max-height: 54vh; }
@@ -919,24 +918,40 @@ button.primary:hover:not(:disabled) { box-shadow: 0 8px 20px -10px #ffffff80; }
     border-top: 0; padding: 0 0 0 var(--panel-pad); border-left: 1px solid var(--line);
   }
   .settings-grid.lyrics-grid { grid-template-columns: auto minmax(0,1fr); }
-  #updatesTab {
-    display: grid; align-content: start; grid-template-columns: repeat(2,minmax(0,1fr));
-    grid-template-areas: "title title" "updates updates" "update update"
-                         "engine looks" "download appearance" "about about" "info info";
-  }
-  #updatesTab > .page-head { grid-area: title; }
-  #updatesTab > .section-label:nth-of-type(1) { grid-area: updates; }
-  #updatesTab > .section-label:nth-of-type(2) { grid-area: engine; }
-  #updatesTab > .section-label:nth-of-type(3) { grid-area: looks; }
-  #updatesTab > .section-label:nth-of-type(4) { grid-area: about; }
-  #updatesTab > .update-card { grid-area: update; }
-  #updatesTab > .download-settings { grid-area: download; }
-  #updatesTab > .appearance-card { grid-area: appearance; }
-  #updatesTab > .about-card { grid-area: info; }
-  #updatesTab > .card { min-width: 0; }
-  .update-card { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; }
-  .update-card .job-controls { justify-content: end; }
-  .update-card .job-details { grid-column: 1 / -1; }
+}
+
+/* Give Appearance its own column. The three utility cards keep their natural heights. */
+#updatesTab {
+  display: grid; align-content: start; align-items: start; max-width: 1220px;
+  grid-template-columns: minmax(0, .83fr) minmax(0, 1.17fr);
+  grid-template-rows: auto auto auto auto auto auto auto;
+  grid-template-areas: "title title" "updates looks" "update appearance"
+                       "engine appearance" "download appearance" "about appearance" "info appearance";
+  gap: 10px clamp(16px,2vw,28px);
+}
+#updatesTab > .page-head { grid-area: title; }
+#updatesTab > .section-label { margin: 2px 0 0; }
+#updatesTab > .section-label:nth-of-type(1) { grid-area: updates; }
+#updatesTab > .section-label:nth-of-type(2) { grid-area: engine; }
+#updatesTab > .section-label:nth-of-type(3) { grid-area: looks; }
+#updatesTab > .section-label:nth-of-type(4) { grid-area: about; }
+#updatesTab > .update-card { grid-area: update; gap: 8px; }
+#updatesTab > .download-settings { grid-area: download; }
+#updatesTab > .appearance-card { grid-area: appearance; }
+#updatesTab > .about-card { grid-area: info; gap: 4px 10px; }
+#updatesTab > .card { min-width: 0; padding: 12px 16px; }
+#updatesTab .setting-row .update-text { min-width: min(165px,100%); }
+#updatesTab .job-status:has(#updateMessage:empty + #updateMetrics.hidden) { display: none; }
+#updatesTab .job-controls { gap: 6px; }
+#updatesTab .update-text { min-width: 0; overflow-wrap: anywhere; }
+#updatesTab .engine-box summary { flex-wrap: wrap; gap: 2px 8px; }
+@media (max-height: 740px), (max-width: 960px) {
+  #updatesTab { gap: 6px 14px; padding: 16px; }
+  #updatesTab > .card { padding: 9px 12px; }
+  #updatesTab .job-actions button, #updatesTab select { font-size: 12px; min-height: 30px; padding: 4px 8px; }
+  #updatesTab .update-text p, #updatesTab .engine-box small { font-size: 12px; line-height: 1.35; }
+  #updatesTab .setting-row { gap: 6px 10px; }
+  #updatesTab #cookies { min-width: 100px; }
 }
 @media (min-width: 1440px) and (min-height: 840px) {
   :root { --top: 62px; }
@@ -970,14 +985,13 @@ body.tools-running #lyricsNav .tab-icon { color: var(--accent); animation: jobPu
 #historyList .history-item button:hover:not(:disabled) { border-color: var(--line-strong); background: var(--control-hover); }
 
 
-/* One fixed budget for the three headers and the active controls. Only the
-   inner scroller changes height, keeping About and the other column still. */
+/* Share a fixed height across the three sections. Fade controls before the closing edge reaches them. */
 .appearance-card {
-  display: flex; flex-direction: column; height: clamp(368px, 48vh, 428px);
+  display: flex; flex-direction: column; height: clamp(408px, 54vh, 466px);
   min-width: 0; overflow: hidden; overflow-anchor: none;
 }
 .appearance-card .lookToggle {
-  flex: 0 0 40px; width: 100%; justify-content: space-between; padding: 0 4px;
+  flex: 0 0 34px; width: 100%; justify-content: space-between; padding: 0 4px;
   border: 0; border-radius: 0; background: transparent; transform: none;
   font-size: 14px; font-weight: 600; color: var(--muted);
 }
@@ -993,20 +1007,20 @@ body.tools-running #lyricsNav .tab-icon { color: var(--accent); animation: jobPu
 }
 .lookToggle[aria-expanded=true]::after { color: var(--accent); transform: rotate(45deg); }
 .lookBody {
-  flex: 1 1 0px; min-height: 0; overflow: hidden auto; overscroll-behavior: contain;
-  transition: flex-grow var(--hover-time,.19s) cubic-bezier(.22,.75,.25,1), opacity .14s ease;
+  flex: 1 1 0px; min-height: 0; overflow: hidden;
+  transition: flex-grow 210ms cubic-bezier(.32,0,.18,1), opacity .11s ease .105s;
 }
-.lookBody[inert] { flex-grow: 0; opacity: 0; overflow: hidden; }
-.lookBody > * { margin: 0 8px 10px 4px; }
+.lookBody[inert] { flex-grow: 0; opacity: 0; transition-delay: 0s; transition-duration: 210ms, 65ms; }
+.lookBody > * { margin: 0 6px clamp(4px, .8vh, 9px) 4px; }
 .lookBody > :first-child { margin-top: 6px; }
-.lookBody > :last-child { margin-bottom: 14px; }
+.lookBody > :last-child { margin-bottom: 4px; }
 .lookBody > .muted { font-size: 12px; line-height: 1.4; }
 #paletteDetails > * { margin-bottom: 15px; }
 #appearanceStatus { flex: none; }
 /* Keep slider widths fixed when Reset appears or a value gains a digit. */
-.appearance-card .appearance-row { grid-template-columns: 126px minmax(0,1fr); }
+.appearance-card .appearance-row { grid-template-columns: clamp(104px,10vw,126px) minmax(0,1fr); gap: 8px; }
 .appearance-card :is(.hue-control,.lightness-control) {
-  display: grid; grid-template-columns: minmax(0,300px) 54px 62px; gap: 8px; align-items: center;
+  display: grid; grid-template-columns: minmax(0,1fr) 48px 54px; gap: 6px; align-items: center;
 }
 .appearance-card .lightness-control { align-items: start; }
 .appearance-card output { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; text-align: right; line-height: 26px; }
@@ -1021,3 +1035,26 @@ body.tools-running #lyricsNav .tab-icon { color: var(--accent); animation: jobPu
   transition: none !important; animation: none !important; scroll-behavior: auto !important;
 }
 .quietMotion .topbar :is(.tab-label,.gear-icon,.tab-icon), .quietMotion #hubNav .hubFace { transform: none !important; }
+
+@media (max-width: 960px) {
+  .appearance-card .appearance-row > label { font-size: 13px; }
+  .appearance-card .paletteTools { gap: 6px; }
+  .paletteTools select { min-width: 94px; }
+  #resetLook { font-size: 12px; padding: 4px 6px; }
+  .appearance-card output { font-size: 12px; }
+  #hexError { font-size: 11px; }
+}
+/* Recent downloads use compact rows. Keep the Captions picker independent. */
+#recentList { grid-template-columns: minmax(0,1fr); gap: 0; border-top: 1px solid var(--line); }
+#recentList .recent {
+  padding: 0 8px; height: 42px; border: 0; border-bottom: 1px solid var(--line);
+  border-radius: 0; background: transparent; transform: none; box-shadow: none;
+}
+#recentList .recent:hover:not(:disabled) { background: var(--card); transform: none; }
+#recentList .recent img { align-self: center; margin: 0; opacity: .65; }
+#recentList .recent span { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 16px; }
+#recentList .recent small { max-width: 210px; }
+#recentList .recent::after { content: '↗'; color: var(--muted); }
+#recentList .recent:hover::after { color: var(--accent); }
+#recentList .recent-empty { padding-block: 12px; }
+#downloadRecent { grid-template-columns: minmax(0,1fr); gap: 6px; margin-top: 16px; }

@@ -2,6 +2,12 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.28.2: Easier returns to Home and more compact controls
+
+- Click the selected bottom button again or use the up arrow above it to go Home. The dock stays anchored while you switch views. The house is larger and sits over a curved toolbar edge.
+- Settings gives Appearance its own column. Palette, Fine-tune colours and Motion fit without an inner scroll bar. Downloading uses only the space it needs.
+- Recent downloads appear in groups of four with a title and details on each row. History search no longer highlights text on Download.
+
 ## 1.28.1: Appearance stays the same size
 
 - Palette opens by default. Choose Fine-tune colours or Motion to switch sections without moving the rest of Settings. Longer sections scroll inside the panel.
