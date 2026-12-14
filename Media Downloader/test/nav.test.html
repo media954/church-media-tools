@@ -58,6 +58,10 @@ function harness(cap, empty) {
       const change = JSON.parse(options.body);
       if (change && change.revision === planner.revision) planner = {...change, revision: planner.revision + 1, remote: [], sources: []};
     }
+    if (key === '/dashboard/chaser') {
+      const data = window.__chaser?.(JSON.parse(options.body)) || {connected:false, rows:[]};
+      return new Response(JSON.stringify(data));
+    }
     const body = replies[key] ? replies[key]() : {};
     return new Response(JSON.stringify(body), {status: 200, headers: {'Content-Type': 'application/json'}});
   };
@@ -807,6 +811,63 @@ test('The dock: one mark slides to the open destination; Home hides it', async (
   ok(w.getComputedStyle(mark).transitionProperty.includes('transform'),'it slides between destinations');
   dock('Calendar').click();
   ok(!mark.classList.contains('on'),'back on Today it fades');
+});
+
+test('Chaser assignments, source tabs, date shortcuts and verified writes', async () => {
+  frame.remove();
+  await boot();
+  const task = (id, n) => ({key: 'chaser:U1:' + id, source: 'Chaser', title: 'Assignment ' + id,
+    due: n == null ? '' : dayKey(n), actions: ['complete'], acknowledged: true});
+  const rows = [task('today', 0), task('soon', 2), task('later', 60), task('undated', null)];
+  rows[0].acknowledged = false;
+  rows[0].actions.unshift('acknowledge');
+  let fail = false;
+  const calls = [];
+  w.__chaser = req => {
+    if (req.action) {
+      calls.push(req);
+      if (fail) throw Error('offline');
+      if (req.action === 'acknowledge') rows[0].acknowledged = true;
+      if (req.action === 'complete') rows[0].done = true;
+    }
+    return {connected:true, rows};
+  };
+  const refresh = async () => { w.dispatchEvent(new w.Event('focus')); await sleep(30); };
+  await refresh();
+  const scope = name => d.querySelector('[data-focus="scope:' + name + '"]');
+  const titles = () => [...d.querySelectorAll('.hubRow .hubTitle')].map(b => b.textContent);
+  const actions = () => [...d.querySelectorAll('.chaserActions button')].map(b => b.textContent);
+  eq(titles(), ['Assignment today'], 'Chaser leads Home');
+  eq(actions(), ['Acknowledge', 'Complete'], 'only supported actions');
+  ok(!d.querySelector('.hubWeekButton').hidden, 'week still visible');
+  scope('local').click();
+  eq(titles().length, 2, 'local only');
+  scope('any').click();
+  eq(titles().length, 3, 'combined');
+  scope('Chaser').click();
+  eq(d.querySelectorAll('.hubUpcomingDay').length, 2, 'both future dates');
+  d.querySelector('.hubUpcomingDay').click();
+  eq(titles(), ['Assignment soon'], 'date shortcut');
+  click('homeNav');
+  dock('My tasks').click();
+  eq(titles().length, 7, 'all assignments including +60 and undated, plus all local tasks');
+  click('homeNav');
+  d.querySelector('.chaserActions button').click();
+  await sleep(30);
+  eq(actions(), ['Complete'], 'acknowledgement does not complete');
+  fail = true;
+  d.querySelector('.chaserActions button').click();
+  await sleep(30);
+  eq(titles(), ['Assignment today'], 'failed write leaves task');
+  ok(/unconfirmed/.test(d.querySelector('.chaserBar').textContent), 'visible failure');
+  eq(actions(), [], 'refresh needed');
+  fail = false;
+  await refresh();
+  d.querySelector('.chaserActions button').click();
+  await sleep(30);
+  eq(titles(), [], 'confirmed completion');
+  eq(calls.map(c => c.action), ['acknowledge','complete','complete'], 'no automatic write retry');
+  ok(calls.every(c => c.key === rows[0].key), 'stable assignment');
 });
 
 (async () => {

@@ -1,10 +1,7 @@
 """Where Home's "My work" list gets work from outside this Mac: the boundary for Chaser and Slack.
 
-No live source is connected yet. Chaser documents an MCP service (https://api.trychaser.com/mcp), but a
-connector authorised inside Claude doesn't authorise this app, and the client access, scopes, identity,
-assignment filters, due-date meaning and per-person completion it would use haven't been confirmed. Until a
-source is built here, `status()` says so plainly and `remote_items()` returns nothing: Home never shows an
-invented account, a "synced" state or sample rows.
+Chaser uses the personal v2 API (https://www.trychaser.com/api). It refreshes independently
+of planner reads and saves, so an unavailable provider never blocks local work.
 
 What a source adapter hands over, and what this module does with it:
 
@@ -20,6 +17,11 @@ What a source adapter hands over, and what this module does with it:
 """
 import datetime
 import re
+import http.client
+import json
+import subprocess
+import sys
+import threading
 
 DATE = re.compile(r'\d{4}-\d{2}-\d{2}')
 SOURCES = ('Chaser', 'Slack')
@@ -97,11 +99,112 @@ def merge(items):
 
 
 def status():
-    """Each outside source's state for Home. None is connected in this version; nothing pretends otherwise."""
+    """Initial state before the separate personal sync."""
     return [{'name': name, 'state': 'not-connected',
              'detail': f'{name} isn’t connected to Media Tools yet.'} for name in SOURCES]
 
 
 def remote_items():
-    """This person's work from connected sources. Empty until a source adapter is built and authorised."""
+    """Local planner responses never contain a copy of Chaser work."""
     return []
+
+
+# One Keychain password item holds both the Slack member ID and its personal API
+# key. Never put the key in arguments, child environments, app state or errors.
+def _credentials():
+    if sys.platform != 'darwin':
+        return None
+    result = subprocess.run(['/usr/bin/security', 'find-generic-password', '-s', 'VF Media Chaser',
+                             '-a', 'Media Tools', '-w'], capture_output=True, timeout=30)
+    if result.returncode == 44:  # errSecItemNotFound
+        return None
+    member, _, key = result.stdout.decode().strip().partition(':')
+    if result.returncode or not re.fullmatch('[UW][A-Z0-9]+', member) or not re.fullmatch(r'[!-~]+', key):
+        raise ValueError('Check the VF Media Chaser Keychain entry.')
+    return member, key
+
+
+def _request(key, method, **params):
+    # A fixed HTTPS origin, no redirects and no automatic retries of writes.
+    conn = http.client.HTTPSConnection('api.trychaser.com', timeout=15)
+    try:
+        conn.request('POST', '/v2/tasks.' + method, json.dumps(params),
+                     {'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError('Chaser unavailable')
+        data = json.load(response)
+        if data.get('ok') is not True:
+            raise ValueError('Chaser rejected request')
+        return data
+    finally:
+        conn.close()
+
+
+def _assignment(task, member):
+    assignee = next((a for a in task['assignees'] if a['id'] == member), None)
+    if not assignee:
+        raise ValueError('Check the Slack member ID for this key.')
+    done = bool(task['completed_at'] or assignee['completed_at'])
+    row = normalize(dict(id=task['id'], workspace=member, title=task['summary'],
+                         due=task.get('due_date'), link=task.get('link'), assignees=[member],
+                         done_by=[member] if done else []), 'Chaser', member)
+    if not row:
+        raise ValueError('Invalid task')
+    ack = assignee.get('has_acknowledged')
+    row['acknowledged'] = ack if isinstance(ack, bool) else None
+    row['actions'] = []
+    if not done and task.get('is_pending_volunteer') is not True:
+        if ack is False:
+            row['actions'].append('acknowledge')
+        row['actions'].append('complete')
+    return row
+
+
+def _assignments(member, key):
+    rows, seen, cursor = {}, set(), ''
+    while True:
+        params = dict(assigned_to_me=True, include_open=True, include_completed=True, limit=50)
+        if cursor:
+            params['cursor'] = cursor
+        data = _request(key, 'list', **params)
+        for task in data['tasks']:
+            rows[task['id']] = _assignment(task, member)
+        cursor = data['response_metadata']['next_cursor']
+        if cursor == '':
+            return rows
+        if not isinstance(cursor, str) or cursor in seen:
+            raise ValueError('Incomplete Chaser list')
+        seen.add(cursor)
+
+
+_chaser_lock = threading.Lock()
+
+
+def chaser(request):
+    """Return an authoritative snapshot. Never patch an assignment based on a click."""
+    with _chaser_lock:
+        try:
+            credentials = _credentials()
+            if not credentials and request == {}:
+                return {'connected': False, 'rows': []}
+            member, key = credentials
+            rows = _assignments(member, key)
+            if request != {}:
+                action = request['action']
+                task_id, row = next((i, r) for i, r in rows.items() if r['key'] == request['key'])
+                if action not in row['actions']:
+                    raise ValueError('Action unavailable')
+                changed = _request(key, action, task_id=task_id)['task']
+                if changed['id'] != task_id:
+                    raise ValueError('Wrong task')
+                rows = _assignments(member, key)
+                confirmed = rows[task_id]['done' if action == 'complete' else 'acknowledged']
+                if confirmed is not True:
+                    raise ValueError('Unconfirmed')
+            return {'connected': True, 'rows': list(rows.values())}
+        except Exception:
+            # Provider bodies, HTTP exceptions and Keychain output are private.
+            if request != {}:
+                raise ValueError('Chaser change unconfirmed. Refresh before trying again.') from None
+            raise ValueError('Chaser unavailable. Check Keychain, member ID and connection.') from None

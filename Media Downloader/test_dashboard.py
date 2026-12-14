@@ -215,6 +215,87 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('/assets/work.js', (server.ROOT / 'index.html').read_text(encoding='utf-8'))
 
 
+    @patch.object(work_sources, '_credentials', return_value=None)
+    def test_chaser_requires_app_token_and_keychain(self, credentials):
+        path = '/dashboard/chaser'
+        self.assertEqual(self.post({}, path, 'bad')[0], 403)
+        credentials.assert_not_called()
+        self.assertEqual(self.post({}, path), (200, {'connected': False, 'rows': []}))
+        self.assertEqual(self.post({'action': 'complete', 'key': 'x'}, path)[0], 400)
+
+
+class ChaserTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(work_sources, '_credentials', return_value=('U1', 'private-test-key')))
+        self.conn = self.enterContext(patch('work_sources.http.client.HTTPSConnection')).return_value
+        self.task = dict(id='t', summary='Same', completed_at=None, due_date='2031-12-13', assignees=[
+            dict(id='U2', has_acknowledged=True, completed_at='2030-01-01T00:00:00Z'),
+            dict(id='U1', has_acknowledged=False, completed_at=None)])
+        self.action = {'key': 'chaser:U1:t', 'action': 'complete'}
+
+    def reply(self, *messages):
+        replies = []
+        for message in messages:
+            obj = io.BytesIO(json.dumps(message).encode())
+            obj.status = 200
+            replies.append(obj)
+        self.conn.getresponse.side_effect = replies
+
+    def page(self, *tasks, cursor=''):
+        return dict(ok=True, tasks=tasks or [self.task], response_metadata={'next_cursor': cursor})
+
+    def test_every_page_only_my_assignment_and_no_secrets(self):
+        self.reply(self.page(cursor='abc'), self.page(self.task, dict(self.task, id='b', due_date=None)))
+        result = work_sources.chaser({})
+        self.assertNotIn('private-test-key', str(result))
+        self.assertNotIn('U2', str(result))
+        self.assertEqual([r['due'] for r in result['rows']], ['2031-12-13', ''])
+        self.assertEqual(result['rows'][0]['actions'], ['acknowledge', 'complete'])
+        calls = self.conn.request.call_args_list
+        self.assertEqual(calls[0].args[:2], ('POST', '/v2/tasks.list'))
+        self.assertTrue(json.loads(calls[0].args[2])['assigned_to_me'])
+        self.assertEqual(json.loads(calls[1].args[2])['cursor'], 'abc')
+
+    def test_acknowledge_then_complete_for_self_only(self):
+        for action, remaining in [('acknowledge', ['complete']), ('complete', [])]:
+            before = self.page()
+            mine = dict(self.task['assignees'][1], has_acknowledged=True)
+            if action == 'complete':
+                mine['completed_at'] = '2030-02-01T00:00:00Z'
+            self.task = dict(self.task, assignees=[self.task['assignees'][0], mine])
+            self.reply(before, dict(ok=True, task=self.task), self.page())
+            row = work_sources.chaser(dict(self.action, action=action))['rows'][0]
+            self.assertEqual(row['done'], action == 'complete')
+            self.assertEqual(row['actions'], remaining)
+            write = self.conn.request.call_args_list[-2].args
+            self.assertEqual(write[:2], ('POST', '/v2/tasks.' + action))
+            self.assertEqual(json.loads(write[2]), {'task_id': 't'})
+
+    def test_reject_unavailable_actions_before_write(self):
+        for task, action in [(self.task, 'approve'), (self.task, 'completeForAll'),
+                             (dict(self.task, assignees=self.task['assignees'][:1]), 'complete'),
+                             (dict(self.task, is_pending_volunteer=True), 'complete'),
+                             (dict(self.task, completed_at='2030-01-01T00:00:00Z'), 'complete'),
+                             (dict(self.task, assignees=[dict(id='U1', completed_at=None)]), 'acknowledge')]:
+            self.reply(self.page(task))
+            with self.assertRaises(ValueError):
+                work_sources.chaser(dict(self.action, action=action))
+        self.assertTrue(all(c.args[1] == '/v2/tasks.list' for c in self.conn.request.call_args_list))
+
+    def test_no_success_on_error_wrong_id_or_unchanged_readback(self):
+        for response in [dict(ok=False, error='private-test-key'), dict(ok=True, task=dict(id='other')),
+                         dict(ok=True, task=self.task)]:
+            self.reply(self.page(), response, self.page())
+            with self.assertRaisesRegex(ValueError, 'unconfirmed') as error:
+                work_sources.chaser(self.action)
+            self.assertNotIn('private-test-key', str(error.exception))
+
+    def test_cursor_loop_never_returns_partial_list(self):
+        self.reply(self.page(cursor='abc'), self.page(cursor='abc'))
+        with self.assertRaises(ValueError):
+            work_sources.chaser({})
+
+
 class WorkSourceTests(unittest.TestCase):
     """The fictional acceptance fixture from the brief: only this person's work, once each."""
     ME = 'U-me'

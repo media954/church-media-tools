@@ -1615,6 +1615,8 @@ class Handler(BaseHTTPRequestHandler):
             req=json.loads(self.rfile.read(size))
             if self.path == '/dashboard':
                 result = dashboard_reply(dashboard(req))
+            elif self.path == '/dashboard/chaser':
+                result = work_sources.chaser(req)
             elif self.path == '/dashboard/destination':
                 folder = destination()
                 if not folder.is_dir():
