@@ -2,6 +2,10 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.28.1: Appearance stays the same size
+
+- Palette opens by default. Choose Fine-tune colours or Motion to switch sections without moving the rest of Settings. Longer sections scroll inside the panel.
+
 ## 1.28.0: Smoother tabs and more control over appearance
 
 - The tab highlight stretches as it travels and follows quick changes of direction. Headings stay intact as they slide into place.

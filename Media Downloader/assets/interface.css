@@ -498,7 +498,7 @@ summary:hover { color: var(--ink); }
 }
 #engineDetail:empty, #cookiesNote:empty { display: none; }
 #cookies { min-width: 140px; }
-.appearance-card { display: grid; gap: 14px; }
+
 .appearance-row {
   display: grid; grid-template-columns: minmax(90px, 115px) minmax(0, 1fr); align-items: center; gap: 12px;
 }
@@ -931,7 +931,7 @@ button.primary:hover:not(:disabled) { box-shadow: 0 8px 20px -10px #ffffff80; }
   #updatesTab > .section-label:nth-of-type(4) { grid-area: about; }
   #updatesTab > .update-card { grid-area: update; }
   #updatesTab > .download-settings { grid-area: download; }
-  #updatesTab > .appearance-card { grid-area: appearance; align-content: start; gap: 22px; }
+  #updatesTab > .appearance-card { grid-area: appearance; }
   #updatesTab > .about-card { grid-area: info; }
   #updatesTab > .card { min-width: 0; }
   .update-card { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; }
@@ -970,10 +970,40 @@ body.tools-running #lyricsNav .tab-icon { color: var(--accent); animation: jobPu
 #historyList .history-item button:hover:not(:disabled) { border-color: var(--line-strong); background: var(--control-hover); }
 
 
+/* One fixed budget for the three headers and the active controls. Only the
+   inner scroller changes height, keeping About and the other column still. */
+.appearance-card {
+  display: flex; flex-direction: column; height: clamp(368px, 48vh, 428px);
+  min-width: 0; overflow: hidden; overflow-anchor: none;
+}
+.appearance-card .lookToggle {
+  flex: 0 0 40px; width: 100%; justify-content: space-between; padding: 0 4px;
+  border: 0; border-radius: 0; background: transparent; transform: none;
+  font-size: 14px; font-weight: 600; color: var(--muted);
+}
+.appearance-card .lookToggle + .lookBody + .lookToggle { border-top: 1px solid var(--line); }
+.appearance-card .lookToggle:is(:hover,:active,:focus-visible,[aria-expanded=true]) {
+  color: var(--ink); background: transparent; transform: none;
+}
+.lookToggle:focus-visible { outline-offset: -2px; }
+.lookToggle::after {
+  content: ""; width: 7px; height: 7px; margin-right: 5px;
+  border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor;
+  transform: rotate(-45deg); transition: transform var(--hover-time,.19s) ease;
+}
+.lookToggle[aria-expanded=true]::after { color: var(--accent); transform: rotate(45deg); }
+.lookBody {
+  flex: 1 1 0px; min-height: 0; overflow: hidden auto; overscroll-behavior: contain;
+  transition: flex-grow var(--hover-time,.19s) cubic-bezier(.22,.75,.25,1), opacity .14s ease;
+}
+.lookBody[inert] { flex-grow: 0; opacity: 0; overflow: hidden; }
+.lookBody > * { margin: 0 8px 10px 4px; }
+.lookBody > :first-child { margin-top: 6px; }
+.lookBody > :last-child { margin-bottom: 14px; }
+.lookBody > .muted { font-size: 12px; line-height: 1.4; }
+#paletteDetails > * { margin-bottom: 15px; }
+#appearanceStatus { flex: none; }
 /* Keep slider widths fixed when Reset appears or a value gains a digit. */
-.appearance-card details { border-top: 1px solid var(--line); padding-top: 12px; min-width: 0; }
-.appearance-card summary { cursor: pointer; font-size: 14px; font-weight: 600; }
-.appearance-card details > :not(summary) { margin: 12px 0 0; }
 .appearance-card .appearance-row { grid-template-columns: 126px minmax(0,1fr); }
 .appearance-card :is(.hue-control,.lightness-control) {
   display: grid; grid-template-columns: minmax(0,300px) 54px 62px; gap: 8px; align-items: center;

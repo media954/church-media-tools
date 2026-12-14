@@ -1237,6 +1237,22 @@ function setupAppearance(saved) {
     grey_hue:saved.grey_hue ?? 286, lightness:saved.lightness ?? 0};
   let custom = saved.custom_palette || null;
   const palette = () => Object.fromEntries(Object.keys(defaults).map(k => [k,current[k]]));
+  // The three sections share one fixed area. Inactive controls leave the
+  // focus order immediately, even while the closing animation is visible.
+  const sections = document.querySelectorAll('.appearance-card .lookToggle');
+  for (const button of sections) {
+    button.addEventListener('click', () => {
+      if (button.getAttribute('aria-expanded') === 'true') return;
+      for (const header of sections) {
+        const active = header === button;
+        const panel = $(header.getAttribute('aria-controls'));
+        header.setAttribute('aria-expanded', String(active));
+        header.setAttribute('aria-disabled', String(active));
+        panel.inert = !active;
+        if (active) panel.scrollTop = 0;
+      }
+    });
+  }
   const picker = $('palette');
   function persist() {
     const {accent_hue,grey_hue,lightness,...visual} = current;

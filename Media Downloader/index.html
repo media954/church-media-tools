@@ -373,39 +373,44 @@
       </div>
       <h3 class="section-label">Appearance</h3>
       <div class="card appearance-card">
-        <div class="appearance-row">
-          <label for="palette">Palette</label>
-          <div class="paletteTools">
-            <select id="palette"><option>Original</option><option>Graphite</option><option>Midnight</option><option>Frost</option><option value="Custom">Custom</option></select>
-            <button class="ghost" id="resetLook" type="button">Reset appearance</button>
-          </div>
-        </div>
-        <div class="appearance-row">
-          <label for="accentHue">Accent colour</label>
-          <div class="hue-control">
-            <div class="tone-control"><input id="accentHue" type="range" min="0" max="359" step="1" value="__ACCENT_HUE__"></div>
-            <button type="button" id="accentReset" class="ghost">Reset</button>
-          </div>
-        </div>
-        <div class="appearance-row">
-          <label for="greyHue">Grey tone</label>
-          <div class="hue-control">
-            <div class="tone-control"><input id="greyHue" type="range" min="0" max="359" step="1" value="__GREY_HUE__"></div>
-            <button type="button" id="greyReset" class="ghost">Reset</button>
-          </div>
-        </div>
-        <div class="appearance-row">
-          <label for="lightness">Lightness</label>
-          <div class="lightness-control">
-            <div class="tone-control">
-              <input id="lightness" type="range" min="-100" max="100" step="5" value="__LIGHTNESS__" aria-describedby="lightnessEnds">
-              <div class="tone-ends" id="lightnessEnds"><span>Darker</span><span>Lighter</span></div>
+        <button id="paletteToggle" type="button" class="lookToggle" aria-controls="paletteDetails"
+                aria-expanded="true" aria-disabled="true">Palette</button>
+        <div class="lookBody" id="paletteDetails" role="region" aria-labelledby="paletteToggle">
+          <div class="appearance-row">
+            <label for="palette">Preset</label>
+            <div class="paletteTools">
+              <select id="palette"><option>Original</option><option>Graphite</option><option>Midnight</option><option>Frost</option><option value="Custom">Custom</option></select>
+              <button class="ghost" id="resetLook" type="button">Reset appearance</button>
             </div>
-            <button type="button" id="lightnessReset" class="ghost">Reset</button>
+          </div>
+          <div class="appearance-row">
+            <label for="accentHue">Accent colour</label>
+            <div class="hue-control">
+              <div class="tone-control"><input id="accentHue" type="range" min="0" max="359" step="1" value="__ACCENT_HUE__"></div>
+              <button type="button" id="accentReset" class="ghost">Reset</button>
+            </div>
+          </div>
+          <div class="appearance-row">
+            <label for="greyHue">Grey tone</label>
+            <div class="hue-control">
+              <div class="tone-control"><input id="greyHue" type="range" min="0" max="359" step="1" value="__GREY_HUE__"></div>
+              <button type="button" id="greyReset" class="ghost">Reset</button>
+            </div>
+          </div>
+          <div class="appearance-row">
+            <label for="lightness">Lightness</label>
+            <div class="lightness-control">
+              <div class="tone-control">
+                <input id="lightness" type="range" min="-100" max="100" step="5" value="__LIGHTNESS__" aria-describedby="lightnessEnds">
+                <div class="tone-ends" id="lightnessEnds"><span>Darker</span><span>Lighter</span></div>
+              </div>
+              <button type="button" id="lightnessReset" class="ghost">Reset</button>
+            </div>
           </div>
         </div>
-        <details id="colourDetails">
-          <summary>Fine-tune colours</summary>
+        <button id="colourToggle" type="button" class="lookToggle" aria-controls="colourDetails"
+                aria-expanded="false" aria-disabled="false">Fine-tune colours</button>
+        <div class="lookBody" id="colourDetails" role="region" aria-labelledby="colourToggle" inert>
           <div class="appearance-row">
             <label for="accentHex">Base colour</label>
             <div class="paletteTools">
@@ -415,12 +420,13 @@
             </div>
           </div>
           <p class="muted">The accent slider replaces the base colour. Dark accents are lightened for readability.</p>
-        </details>
-        <details id="motionDetails">
-          <summary>Motion</summary>
+        </div>
+        <button id="motionToggle" type="button" class="lookToggle" aria-controls="motionDetails"
+                aria-expanded="false" aria-disabled="false">Motion</button>
+        <div class="lookBody" id="motionDetails" role="region" aria-labelledby="motionToggle" inert>
           <label class="motionChoice"><input type="checkbox" id="lessMotion">Reduce motion</label>
           <p class="muted">Your Mac’s Reduce Motion setting always takes priority.</p>
-        </details>
+        </div>
         <p id="appearanceStatus" role="status"></p>
       </div>
       <h3 class="section-label">About</h3>

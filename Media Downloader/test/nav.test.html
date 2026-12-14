@@ -265,6 +265,20 @@ test('Interrupted stretches resume from the visible rectangle', async () => {
   ok(glider().getAnimations()[0] === second,'same tab keeps its animation');
 });
 
+test('Appearance starts on Palette and keeps exactly one expanded section', async () => {
+  click('updatesNav');
+  const headers = [...d.querySelectorAll('.lookToggle')];
+  function check(name) {
+    eq(headers.filter(h => h.getAttribute('aria-expanded') === 'true').map(h => h.id), [name+'Toggle'], 'expanded header');
+    eq([...d.querySelectorAll('.lookBody:not([inert])')].map(n => n.id), [name+'Details'], 'interactive controls');
+  }
+  check('palette');
+  for (const name of ['colour','motion','motion','palette']) {
+    click(name+'Toggle');
+    check(name);
+  }
+});
+
 test('Custom colour survives presets, motion is optional and reset restores defaults', async () => {
   click('updatesNav');
   const change = (id, value) => {
@@ -272,17 +286,21 @@ test('Custom colour survives presets, motion is optional and reset restores defa
     el.value = value;
     el.dispatchEvent(new w.Event('change'));
   };
+  click('colourToggle');
   change('accentHex','bad');
   eq(d.getElementById('accentHex').getAttribute('aria-invalid'),'true','reject invalid colour');
   change('accentHex','#99AABB');
+  click('paletteToggle');
   change('palette','Midnight');
   change('palette','Custom');
   eq(d.getElementById('accentHex').value,'#99AABB','custom palette restored');
+  click('motionToggle');
   click('lessMotion');
   click('homeNav');
   click('downloadNav');
   eq(glider().getAnimations().length,0,'motion off');
   click('updatesNav');
+  click('paletteToggle');
   click('resetLook');
   eq(d.getElementById('palette').value,'Original','palette reset');
   eq(d.getElementById('lessMotion').checked,false,'motion reset');
@@ -295,10 +313,6 @@ test('Compact, regular and wide layouts keep controls inside the workspace', asy
     w.vf.setFullScreen(width > 1400);
     for (const id of ['homeNav','lyricsNav','historyNav','downloadNav','updatesNav']) {
       click(id);
-      if (id === 'updatesNav') {
-        d.getElementById('colourDetails').open = true;
-        d.getElementById('motionDetails').open = true;
-      }
       await sleep(70);
       d.getAnimations().forEach(a => { if (a.effect.getTiming().iterations !== Infinity) a.finish(); });
       const workspace = d.getElementById('workspace');
@@ -307,6 +321,21 @@ test('Compact, regular and wide layouts keep controls inside the workspace', asy
       ok(active.left >= 0 && active.right <= width, id+' reachable at '+width);
       if (id === 'updatesNav') {
         const card = d.querySelector('.appearance-card');
+        const about = d.querySelector('.about-card');
+        const bounds = () => [card.offsetWidth,card.offsetHeight,about.offsetTop];
+        const baseline = bounds();
+        for (const section of ['colour','motion','palette']) {
+          click(section+'Toggle');
+          await sleep(60);
+          eq(bounds(),baseline,'stable during switch at '+width);
+          await sleep(200);
+          eq(bounds(),baseline,'stable at rest at '+width);
+          const body = d.getElementById(section+'Details');
+          ok(body.clientHeight > 100 && body.scrollWidth <= body.clientWidth+1,section+' fits at '+width);
+          body.scrollTop = body.scrollHeight;
+          ok(body.lastElementChild.getBoundingClientRect().bottom <= body.getBoundingClientRect().bottom+1,section+' last control reachable');
+          ok([...d.querySelectorAll('.lookBody[inert]')].every(el => !el.clientHeight),'inactive sections collapsed');
+        }
         ok(card.scrollWidth <= card.clientWidth+1, 'appearance overflow at '+width);
       }
     }
