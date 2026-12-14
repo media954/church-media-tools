@@ -95,6 +95,17 @@ def preview_planner(n=12, done=False):
 
 
 PLANNER = preview_planner()
+
+
+def preview_remote():
+    """Made-up synced deadlines, as the church calendar would give them (example.invalid links only)."""
+    import datetime
+    today = datetime.date.today()
+    names = [(-5, 'Confirm baptism slides'), (0, 'Send the livestream rundown'), (0, 'Approve youth night graphic'),
+             (3, 'Record the announcement video'), (3, 'Check the offering slide'), (3, 'Upload the podcast'),
+             (3, 'Proof the bulletin'), (12, 'Plan the Easter series bumper')]
+    return [{'key': f'VF-MEDIA-TASK:preview-{i}', 'title': t, 'due': (today + datetime.timedelta(days=d)).isoformat(),
+             'source': 'Slack', 'link': f'https://example.invalid/archives/preview-{i}'} for i, (d, t) in enumerate(names)]
 LOCK = threading.Lock()
 lyrics_ready = False
 ENGINE = {'version': '2026.10.26', 'source': 'bundled', 'bundled': '2026.10.26', 'checked': time.time() - 3 * 86400,
@@ -310,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
                                                                        'caption_words', 'lightness')})
             return self.reply(PREFERENCES)
         if path == '/dashboard':
-            reply = lambda state: {**state, 'remote': [], 'sources': work_sources.status()}
+            reply = lambda state: {**state, 'remote': preview_remote(), 'sources': work_sources.status()}
             if not req:
                 return self.reply(reply(PLANNER))
             if req.get('revision') != PLANNER['revision']:
@@ -324,6 +335,8 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, KeyError) as e:
                 return self.reply({'error': str(e)}, 400)
             PLANNER.update(displayName=req.get('displayName', ''), tasks=tasks, services=req.get('services', []),
+                           stars=[str(k) for k in req.get('stars', PLANNER.get('stars', []))][:1000],
+                           chaserLink=str(req.get('chaserLink', PLANNER.get('chaserLink', '')))[:300],
                            revision=PLANNER['revision'] + 1)
             return self.reply(reply(PLANNER))
         if path == '/dashboard/destination':

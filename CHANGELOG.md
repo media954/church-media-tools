@@ -2,6 +2,18 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.30.0: Month calendar and clearer task controls
+
+- Calendar opens to the month, Sunday first, with names inside the dates. "+N more" opens the whole day.
+- View the week, from Home or Calendar, and Back to month keep the date you were on.
+- One calendar toolbar: back, Today, next, View the week, and + for a task or service on the selected day.
+- Church calendar details, Read again, Change calendar and Disconnect share one menu. A failed read keeps the last deadlines, marked not current.
+- All tasks is now My tasks, with search, a Filter menu, grouping and Reset.
+- Click any task for its details. Synced deadlines say where to change them, with Copy link, Open in Slack and a star saved on this Mac.
+- Home counts each group and links to today's tasks when overdue work fills the list.
+- The dock's dot slides between destinations, and page motion is shorter.
+- "‹ All projects" goes back again.
+
 ## 1.29.0: Today and weekly deadlines
 
 - Home shows overdue tasks first, followed by work due today. All tasks still includes future and undated work.

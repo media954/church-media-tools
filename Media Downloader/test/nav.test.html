@@ -49,9 +49,14 @@ function harness(cap, empty) {
       latest: {version: '9.9.9', message: '9.9.9: Made-up release', date: '2030-01-01T00:00:00Z'}}),
   };
   window.__requests = 0;
-  window.fetch = async path => {
+  window.fetch = async (path, options) => {
     window.__requests++;
     const key = String(path).split('?')[0];
+    // A save to the planner is kept, as the real server does (stars included), with the next revision.
+    if (key === '/dashboard' && options?.body) {
+      const change = JSON.parse(options.body);
+      if (change && change.revision === planner.revision) planner = {...change, revision: planner.revision + 1, remote: [], sources: []};
+    }
     const body = replies[key] ? replies[key]() : {};
     return new Response(JSON.stringify(body), {status: 200, headers: {'Content-Type': 'application/json'}});
   };
@@ -89,6 +94,10 @@ const click = id => d.getElementById(id).click();
 const activeTabs = () => [...d.querySelectorAll('.topbar [data-tab].active')].map(b => b.dataset.tab);
 const glider = () => d.querySelector('.tab-glider');
 const dock = name => [...d.querySelectorAll('#hubNav .hubNavItem')].find(b => b.dataset.view === name);
+// A local date key n days from today, the way the app makes them.
+const dayKey = n => { const x = new Date(); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+const key = (name, target = d.activeElement) => target.dispatchEvent(new w.KeyboardEvent('keydown', {key: name, bubbles: true, cancelable: true}));
+const focused = () => d.activeElement?.dataset?.focus || d.activeElement?.id || '';
 
 test('Leaving Home for each page leaves the page responsive', async () => {
   for (const id of ['historyNav', 'homeNav', 'downloadNav', 'homeNav', 'lyricsNav', 'homeNav', 'updatesNav', 'homeNav']) {
@@ -128,7 +137,7 @@ test('Full screen shows Today, Projects, Services and Calendar together, and lea
   click('homeNav');
   const day = d.querySelectorAll('.hubMiniDay')[5];
   day.click();
-  eq(d.querySelector('.dayButton[aria-pressed=true]').textContent,'6','mini month opens the chosen date');
+  eq(d.querySelector('.calCell.selected .calNum').textContent,'6','mini month opens the chosen date in Month');
   click('homeNav');
   w.vf.setFullScreen(false);
   await sleep(30);
@@ -215,7 +224,7 @@ test('Every page and every Home view animates in, and Home moves its rows, not o
   const rows = d.getAnimations().filter(a => a.effect?.target?.classList?.contains('hubRow'));
   ok(rows.length >= 2, 'Home’s task rows animate in (' + rows.length + ')');
   ok(!d.getAnimations().some(a => a.effect?.target?.id === 'hubContent'), 'no whole-Home zoom on top');
-  for (const view of ['Projects', 'Calendar', 'All tasks']) {
+  for (const view of ['Projects', 'Calendar', 'My tasks']) {
     dock(view).click();
     const moving = d.getAnimations().filter(a => d.getElementById('hubContent').contains(a.effect?.target));
     ok(moving.length > 1, view + ': the view cascades in');
@@ -329,6 +338,8 @@ test('Compact, regular and wide layouts keep controls inside the workspace', asy
           await sleep(60);
           eq(bounds(),baseline,'stable during switch at '+width);
           await sleep(200);
+          // Headless runs use virtual time, so the 210 ms transition is finished rather than waited out.
+          d.getAnimations().forEach(a => { if (a.effect.getTiming().iterations !== Infinity) a.finish(); });
           eq(bounds(),baseline,'stable at rest at '+width);
           const body = d.getElementById(section+'Details');
           ok(body.clientHeight > 100 && body.scrollWidth <= body.clientWidth+1,section+' fits at '+width);
@@ -392,7 +403,7 @@ test('One highlight: the centre pill only for Download, Home and Captions; Histo
 test('Every dock item toggles Home, and the return arrow never displaces the dock', async () => {
   click('homeNav');
   const arrow = d.getElementById('hubReturn');
-  for (const name of ['All tasks','Projects','Services','Calendar']) {
+  for (const name of ['My tasks','Projects','Services','Calendar']) {
     const item = dock(name);
     const top = item.getBoundingClientRect().top;
     ok(arrow.hidden,'arrow hidden on Home');
@@ -439,24 +450,221 @@ test('The house marks the workspace; only the opened bottom destination is selec
   await settled('Escape back to Today');
 });
 
-test('Today filters deadlines and Week navigates across dates', async () => {
+test('Today shows only overdue and due today, with a direct View the week', async () => {
   click('homeNav');
-  const next = new Date();
-  next.setDate(next.getDate()+7);
-  next.setMinutes(next.getMinutes()-next.getTimezoneOffset());
-  const row = {key:'sample',title:'Future example',due:next.toISOString().slice(0,10),source:'Slack'};
+  const row = {key:'sample',title:'Future example',due:dayKey(7),source:'Slack'};
   w.vfCalendarResult({status:'connected',rows:[row,row]});
   eq(d.querySelectorAll('#hubGrid .hubRow').length,2,'only overdue and today');
+  eq([...d.querySelectorAll('#hubGrid .hubGroup')].map(h => h.textContent),['Overdue1','Today1'],'short headings with counts');
+  const week = d.querySelector('.hubWeekButton');
+  ok(week && !week.hidden && week.textContent === 'View the week','View the week on Home');
+  w.vfCalendarResult({status:'',rows:[]});
+});
+
+test('Calendar opens to this month: Sunday first, complete weeks, titles inside the dates', async () => {
+  click('homeNav');
   dock('Calendar').click();
-  eq(d.querySelectorAll('.weekDay').length,7,'full week');
-  click('weekStep1');
-  eq(d.querySelectorAll('.weekDay .agendaItem').length,1,'one synced deadline');
-  click('weekStep-1');
-  eq(d.querySelectorAll('.weekDay [aria-current=date]').length,1,'back to this week');
-  d.querySelectorAll('.calBar button')[1].click();
-  ok(d.querySelector('.dayButton[aria-pressed=true]'),'month still available');
+  await sleep(30);
+  ok(d.querySelector('.calMonth') && !d.querySelector('.calWeekView'),'Month is the default');
+  eq([...d.querySelectorAll('.calWeekdays span')].map(s => s.title)[0],'Sunday','Sunday first');
+  const cells = d.querySelectorAll('.calCell');
+  ok(cells.length % 7 === 0 && cells.length >= 28 && cells.length <= 42,'complete weeks: ' + cells.length);
+  const todayCell = d.querySelector('.calCell.today');
+  ok(todayCell?.classList.contains('selected'),'today is selected');
+  ok(todayCell.querySelector('.calNum').getAttribute('aria-current') === 'date','today is marked');
+  ok(todayCell.querySelector('.calItem')?.textContent.includes('Made-up task for today'),'its title sits inside the date');
+  ok(!d.querySelector('.hasEvents'),'no dots');
+  eq(w.getComputedStyle(d.getElementById('hubHead')).display,'none','no second Calendar title or today’s date');
+  ok(/\d{4}/.test(d.querySelector('.calPeriod').textContent),'the period leads');
+  const outside = d.querySelector('.calCell.outside');
+  if (outside) {
+    const day = outside.dataset.day;
+    outside.click();
+    const now = d.querySelector('.calCell.selected');
+    ok(now.dataset.day === day && !now.classList.contains('outside'),'an adjacent date opens its month, selected');
+    ok(!d.querySelector('dialog[open]') && !d.querySelector('.hubPop'),'clicking empty space creates nothing');
+    d.querySelector('[data-focus="cal:today"]').click();
+    eq(d.querySelector('.calCell.selected').dataset.day,dayKey(0),'Today comes back');
+  }
+});
+
+test('A packed day: arrows move the date, "+N more" counts exactly, the list has every item, Escape steps back', async () => {
+  const day = dayKey(1);
+  const rows = Array.from({length: 12}, (_, i) => ({key: 'packed-' + i, title: 'Packed example with a long name ' + i, due: day, source: 'Slack', link: 'https://example.invalid/' + i}));
+  w.vfCalendarResult({status: 'connected', rows});
+  click('homeNav');
+  dock('Calendar').click();
+  const num = d.querySelector('.calCell.selected .calNum');
+  num.focus();
+  key('ArrowRight');
+  const cell = d.querySelector(`.calCell[data-day="${day}"]`);
+  ok(cell.classList.contains('selected'),'the arrow moved the selection');
+  eq(focused(),'day:' + day,'focus followed it');
+  const shown = cell.querySelectorAll('.calItem').length, more = cell.querySelector('.calMore');
+  ok(more,'the overflow shows');
+  eq(+more.textContent.match(/\d+/)[0],12 - shown,'it counts exactly the hidden ones (' + shown + ' shown)');
+  ok(cell.scrollHeight <= cell.clientHeight + 1,'no cell scroll bar');
+  more.click();
+  const list = d.querySelector('.dayPop');
+  eq(list.querySelectorAll('.calItem').length,12,'every item is in the day list');
+  const r = list.getBoundingClientRect();
+  ok(r.left >= 0 && r.right <= w.innerWidth && r.top >= 0 && r.bottom <= w.innerHeight,'the list stays inside the window');
+  list.querySelector('.calItem').click();
+  ok(d.querySelector('.taskPop'),'an item opens its detail on top');
+  key('Escape');
+  ok(!d.querySelector('.taskPop') && d.querySelector('.dayPop'),'Escape closes the innermost first');
+  key('Escape');
+  ok(!d.querySelector('.dayPop'),'then the day list');
+  eq(focused(),'more-day:' + day,'focus returns to what opened it');
+  eq(d.getElementById('hubTitle').textContent,'Calendar','still in Calendar');
+  key('Enter', d.querySelector(`[data-focus="day:${day}"]`));
   w.vfCalendarResult({status:'',rows:[]});
   click('homeNav');
+});
+
+test('Home → View the week → Back to month keeps the place, across weeks', async () => {
+  click('homeNav');
+  d.querySelector('.hubWeekButton').click();
+  eq(d.querySelectorAll('.calDay').length,7,'seven days');
+  ok(d.querySelector('.calDay.today'),'it opens this week');
+  eq(new Date(d.querySelector('.calDay').dataset.day + 'T12:00').getDay(),0,'the week starts on Sunday');
+  ok([...d.querySelectorAll('.calDay')].every(c => Math.abs(c.offsetWidth - d.querySelector('.calDay').offsetWidth) <= 1),'seven equal columns');
+  eq(d.querySelectorAll('.calDay .hubEmpty, .calDay button.ghost').length,0,'no repeated empty notes or plus buttons');
+  d.querySelector('[data-focus="cal:next"]').click();
+  ok(!d.querySelector('.calDay.today'),'next week');
+  eq(focused(),'cal:next','focus stays on Next');
+  d.querySelector('[data-focus="cal:mode"]').click();
+  ok(d.querySelector('.calMonth'),'Back to month');
+  eq(d.querySelector('.calCell.selected').dataset.day,dayKey(7),'the same date stays selected');
+  dock('Calendar').click();
+  eq(d.getElementById('hubTitle').textContent,'Today','the active destination returns Home');
+  dock('Calendar').click();
+  eq(d.querySelector('.calCell.selected').dataset.day,dayKey(0),'a fresh visit opens this month at today');
+  d.querySelector('[data-focus="cal:mode"]').click();
+  eq(d.querySelector('.calDay.selected').dataset.day,dayKey(0),'the selected day’s week');
+});
+
+test('Synced deadlines: one row per source item, no disabled checkbox, a detail that says where it changes', async () => {
+  const rows = [{key:'k1',title:'Same title',due:dayKey(0),source:'Slack',link:'https://example.invalid/1'},
+                {key:'k1',title:'Same title',due:dayKey(0),source:'Slack',link:'https://example.invalid/1'},
+                {key:'k2',title:'Same title',due:dayKey(0),source:'Slack',link:'https://example.invalid/2',acknowledged:true}];
+  w.vfCalendarResult({status:'connected',rows});
+  click('homeNav');
+  await sleep(20);
+  const synced = [...d.querySelectorAll('#hubGrid .hubRow.synced')];
+  eq(synced.length,2,'repeats of one key appear once; equal titles stay two');
+  ok(!d.querySelector('#hubGrid input[type=checkbox]:disabled'),'no disabled checkboxes');
+  ok(!/read only/.test(d.getElementById('hubGrid').textContent),'no repeated “read only”');
+  synced[1].querySelector('.hubTitle').click();
+  const pop = d.querySelector('.taskPop');
+  ok(/Media Tools only reads it/.test(pop.textContent),'ownership is explained in the detail');
+  ok(/Open · Acknowledged/.test(pop.textContent),'acknowledged is not completed');
+  ok(![...pop.querySelectorAll('button')].some(b => /Complete/.test(b.textContent)),'no fake completion');
+  ok(!/Open in Slack/.test(pop.textContent),'not a Slack address: no Open in Slack');
+  ok(/Copy link/.test(pop.textContent) && /Star/.test(pop.textContent),'copy link and star');
+  key('Escape');
+  eq(focused(),'task:k2','focus returns to the row');
+  w.vfCalendarResult({status:'Calendar unavailable. Choose your church calendar again.',rows:[]});
+  eq(d.querySelectorAll('#hubGrid .hubRow.synced').length,2,'a failed read keeps the last good deadlines');
+  ok(/couldn’t be read just now/.test(d.getElementById('hubGrid').textContent),'and says they are not current');
+  dock('Calendar').click();
+  eq(d.querySelector('.calStatus').textContent,'Not current','the calendar says so too');
+  w.vfCalendarResult({status:'',rows:[]});
+  click('homeNav');
+  eq(d.querySelectorAll('#hubGrid .hubRow.synced').length,0,'disconnecting clears them');
+});
+
+test('Refreshes while editing never close the editor or lose the draft', async () => {
+  click('homeNav');
+  click('hubNew');
+  d.getElementById('hubName').value = 'Draft in progress';
+  for (let i = 0; i < 5; i++) w.vfCalendarResult({status:'connected',rows:[{key:'r'+i,title:'Refresh '+i,due:dayKey(i + 2),source:'Slack'}]});
+  ok(d.getElementById('hubDialog').open,'the editor stays open');
+  eq(d.getElementById('hubName').value,'Draft in progress','the draft stays');
+  click('hubCancel');
+  dock('My tasks').click();
+  const text = d.getElementById('hubGrid').textContent;
+  ok(text.includes('Refresh 4') && !text.includes('Refresh 0'),'the latest read shows once it closes');
+  const search = d.querySelector('[data-focus="mine:search"]');
+  search.focus();
+  search.value = 'Refr';
+  search.dispatchEvent(new Event('input'));
+  w.vfCalendarResult({status:'connected',rows:[{key:'r9',title:'Refresh 9',due:dayKey(3),source:'Slack'}]});
+  eq(focused(),'mine:search','typing keeps focus through a refresh');
+  eq(d.querySelector('[data-focus="mine:search"]').value,'Refr','and the search');
+  w.vfCalendarResult({status:'',rows:[]});
+  click('homeNav');
+});
+
+test('My tasks: filters show, survive a detail, come off and reset; View all keeps Home’s scope; stars stay local', async () => {
+  w.vfCalendarResult({status:'connected',rows:[{key:'s1',title:'Synced overdue example',due:dayKey(-3),source:'Slack',link:'https://example.invalid/s1'}]});
+  dock('My tasks').click();
+  eq(d.getElementById('hubTitle').textContent,'My tasks','consistent name');
+  const count = () => d.querySelectorAll('.mineResults .hubRow').length;
+  const all = count();
+  d.querySelector('[data-focus="mine:filter"]').click();
+  [...d.querySelectorAll('.filterPop label')].find(l => l.textContent === 'Overdue').querySelector('input').click();
+  key('Escape');
+  eq([...d.querySelectorAll('.mineChip')].map(c => c.textContent),['Overdue ×'],'the active filter shows');
+  ok(count() === 2 && [...d.querySelectorAll('.mineResults .hubDue')].every(x => x.classList.contains('overdue')),'only overdue');
+  d.querySelector('.mineResults .hubTitle').click();
+  key('Escape');
+  eq(d.querySelectorAll('.mineChip').length,1,'still filtered after a detail');
+  d.querySelector('[data-focus="more:s1"]').click();
+  [...d.querySelectorAll('.hubMenuItem')].find(b => b.textContent === 'Star').click();
+  for (let i = 0; i < 20 && !d.querySelector('.hubStar'); i++) await sleep(20);
+  ok(d.querySelector('.hubRow.synced .hubStar'),'starred, on this Mac');
+  eq(d.querySelector('.hubRow.synced .hubDue').textContent,'3 days overdue','a star never changes the deadline');
+  d.querySelector('[data-focus="mine:reset"]').click();
+  eq(d.querySelectorAll('.mineChip').length,0,'Reset clears the filters');
+  eq(count(),all,'everything open is back');
+  click('homeNav');
+  dock('My tasks').click();
+  eq(d.querySelectorAll('.mineChip').length,0,'a fresh visit starts with Open');
+  w.vfCalendarResult({status:'',rows:[]});
+  click('homeNav');
+});
+
+test('Calendar fits the window: no hidden Sunday, no sideways scroll, never under the dock', async () => {
+  for (const [width, height] of [[760, 620], [1200, 820], [1728, 1080]]) {
+    frame.style.width = width + 'px';
+    frame.style.height = height + 'px';
+    w.vf.setFullScreen(width > 1400);
+    click('homeNav');
+    dock('Calendar').click();
+    await sleep(80);
+    d.getAnimations().forEach(a => { if (a.effect.getTiming().iterations !== Infinity) a.finish(); });
+    for (const mode of ['month', 'week']) {
+      const ws = d.getElementById('workspace'), content = d.getElementById('hubContent');
+      ok(ws.scrollWidth <= ws.clientWidth + 1 && content.scrollWidth <= content.clientWidth + 1, mode + ' sideways at ' + width);
+      const body = d.querySelector(mode === 'month' ? '.calMonth' : '.calWeekView');
+      ok(body.getBoundingClientRect().bottom <= d.getElementById('hubNav').getBoundingClientRect().top + 1, mode + ' clears the dock at ' + width);
+      const cols = [...d.querySelectorAll(mode === 'month' ? '.calWeek:first-child .calCell' : '.calDay')].map(c => c.getBoundingClientRect());
+      ok(cols.length === 7 && cols.every(c => Math.abs(c.width - cols[0].width) <= 1.5) && cols[0].left >= 0, mode + ': seven equal days, Sunday whole at ' + width);
+      const bar = d.querySelector('.calBar').getBoundingClientRect();
+      ok(bar.right <= content.getBoundingClientRect().right + 1, mode + ' toolbar inside at ' + width);
+      if (mode === 'month') d.querySelector('[data-focus="cal:mode"]').click();
+    }
+  }
+  frame.style.width = '1200px';
+  frame.style.height = '820px';
+  w.vf.setFullScreen(false);
+  click('homeNav');
+});
+
+test('The dock: one mark slides to the open destination; Home hides it', async () => {
+  click('homeNav');
+  const mark = d.querySelector('.hubDockMark');
+  ok(!mark.classList.contains('on'),'no mark on Today');
+  dock('Projects').click();
+  ok(mark.classList.contains('on'),'shown under Projects');
+  const at = new w.DOMMatrix(w.getComputedStyle(mark).transform).m41;
+  const item = dock('Projects');
+  ok(Math.abs(at - (item.offsetLeft + item.offsetWidth / 2)) < 1,'centred under it');
+  dock('Calendar').click();
+  ok(w.getComputedStyle(mark).transitionProperty.includes('transform'),'it slides between destinations');
+  dock('Calendar').click();
+  ok(!mark.classList.contains('on'),'back on Today it fades');
 });
 
 (async () => {

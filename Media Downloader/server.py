@@ -1490,6 +1490,17 @@ def dashboard(change):
         if not isinstance(name, str) or len(name) > 40:
             raise ValueError('Enter a name up to 40 characters.')
         state['displayName'] = name.strip()
+        # Stars are a local preference on a source's stable key, never a copy of the task.
+        stars = change.get('stars', state.get('stars', []))
+        if (not isinstance(stars, list) or len(stars) > 1000
+                or not all(isinstance(k, str) and 0 < len(k) <= 200 for k in stars)):
+            raise ValueError('Invalid starred tasks.')
+        state['stars'] = list(dict.fromkeys(stars))
+        # The person's own "My tasks in Chaser" link: configured on this Mac, never in the repository.
+        link = change.get('chaserLink', state.get('chaserLink', ''))
+        if not isinstance(link, str) or len(link) > 300 or (link and not re.fullmatch(r'https://[^\s/]+\.[^\s/]+(/\S*)?', link)):
+            raise ValueError('Paste the full https:// link to your tasks in Chaser, or leave it empty.')
+        state['chaserLink'] = link
         for key in ('tasks', 'services'):
             items = change[key]
             if not isinstance(items, list) or len(items) > 500:

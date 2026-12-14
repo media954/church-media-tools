@@ -113,6 +113,76 @@ test('Repeated titles stay separate tasks; remote repeats of one key appear once
   eq(rows.length, 4, 'two local and two remote');
 });
 
+test('Month grids: Sunday first, complete weeks of 4, 5 or 6 rows with adjacent days', () => {
+  const rows = key => W.monthWeeks(key);
+  eq(rows('2026-02-14').length, 4, 'February 2026 starts on a Sunday: four rows');
+  eq(rows('2026-12-14').length, 5, 'December 2026: five rows');
+  eq(rows('2026-08-20').length, 6, 'August 2026 starts on a Saturday: six rows');
+  eq(rows('2026-12-14')[0][0], '2026-11-29', 'adjacent days fill the first week');
+  eq(rows('2026-12-14')[4][6], '2027-01-02', 'and the last, into next year');
+  ok(rows('2026-08-20').every(w => w.length === 7 && W.weekday(w[0]) === 0), 'every week starts on Sunday');
+  ok(rows('2028-02-10').flat().includes('2028-02-29'), 'a leap February has its 29th');
+  eq(W.WEEK_START, 0, 'one week boundary for Month, Week, the mini month and the keys');
+});
+
+test('Calendar arithmetic: month ends clamp, leap days, cross-year weeks, Toronto’s DST days never shift', () => {
+  eq(W.addMonths('2027-01-31', 1), '2027-02-28', 'Jan 31 + 1 month');
+  eq(W.addMonths('2028-01-31', 1), '2028-02-29', 'in a leap year');
+  eq(W.addMonths('2026-03-31', -1), '2026-02-28', 'back from a 31st');
+  eq(W.addMonths('2028-02-29', 12), '2029-02-28', 'a leap day a year on');
+  eq(W.addMonths('2026-12-15', 1), '2027-01-15', 'into next year, same day');
+  eq(W.addMonths('2027-01-15', -1), '2026-12-15', 'and back');
+  eq(W.addDays('2028-02-28', 1), '2028-02-29', 'leap day');
+  eq(W.weekDays('2026-12-31'), ['2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02'], 'a week across the new year');
+  eq(W.weekStart('2027-01-01'), '2026-12-27', 'its Sunday is last year');
+  // Toronto springs forward on Sunday 2026-03-08 and falls back on Sunday 2026-11-01: 23- and 25-hour days.
+  eq([W.addDays('2026-03-07', 1), W.addDays('2026-03-08', 1)], ['2026-03-08', '2026-03-09'], 'across spring forward');
+  eq(W.addDays('2026-10-31', 2), '2026-11-02', 'across fall back');
+  eq(W.weekStart('2026-03-10'), '2026-03-08', 'the DST Sunday starts its week');
+  eq(W.weekDays('2026-11-04')[0], '2026-11-01', 'both ways');
+});
+
+test('Cells: "+N more" counts exactly the hidden items; never a dot alone', () => {
+  eq(W.cellFit(3, 4), {show: 3, more: 0}, 'all fit');
+  eq(W.cellFit(4, 4), {show: 4, more: 0}, 'exactly fits');
+  eq(W.cellFit(12, 4), {show: 3, more: 9}, 'twelve in room for four: three and "+9 more"');
+  eq(W.cellFit(2, 1), {show: 0, more: 2}, 'room for one line: an actionable count');
+  eq(W.cellFit(5, 0), {show: 0, more: 5}, 'no room at all: still a count');
+  eq(W.cellFit(0, 0), {show: 0, more: 0}, 'nothing: nothing');
+});
+
+test('Calendar items: all-day first, then by time, then id; overdue stays on its day; equal titles stay apart', () => {
+  const open = W.queue(W.rows([task('a', 'Same', '2030-01-07'), task('b', 'Same', '2030-01-07'), task('c', 'Done', '2030-01-07', true)],
+    [{key: 'chaser:x', title: 'Synced', due: '2030-01-09', source: 'Slack'}]), WED);
+  const items = W.calendarItems(open, [{title: 'Late service', when: '2030-01-09T18:00'}, {title: 'Early service', when: '2030-01-09T09:30'}]);
+  eq(items.map(i => [i.day, i.time, i.title]), [['2030-01-07', '', 'Same'], ['2030-01-07', '', 'Same'],
+    ['2030-01-09', '', 'Synced'], ['2030-01-09', '09:30', 'Early service'], ['2030-01-09', '18:00', 'Late service']], 'order');
+  ok(!items.some(i => i.title === 'Done'), 'completed work isn’t a commitment');
+  ok(items.filter(i => i.kind === 'task').every(i => i.time === ''), 'a due date is never turned into midnight');
+  eq(W.calendarItems(open, []).map(i => i.id), W.calendarItems(structuredClone(open), []).map(i => i.id), 'stable');
+  eq(W.byDay(items)['2030-01-09'].length, 3, 'grouped by day');
+});
+
+test('My tasks filters: due ranges, completion, source, stars, search; missing dates stay reachable', () => {
+  const all = W.rows([task('a', 'Overdue local', '2030-01-07'), task('b', 'Today local', WED), task('c', 'Undated', ''),
+    task('d', 'Done local', '2030-01-08', true), task('e', 'Saturday', '2030-01-12'), task('f', 'Next week', '2030-01-14')],
+    [{key: 'k1', title: 'Synced acknowledged', due: '2030-01-10', source: 'Slack', acknowledged: true}]);
+  const titles = f => W.filterRows(all, {...W.FILTER, ...f}, WED, ['k1']).map(r => r.title);
+  eq(titles({}).length, 6, 'open by default: everything not done');
+  eq(titles({due: 'attention'}), ['Overdue local', 'Today local'], 'Home’s scope');
+  eq(titles({due: 'week'}), ['Overdue local', 'Today local', 'Saturday', 'Synced acknowledged'], 'this week, Sunday to Saturday');
+  eq(titles({due: 'none'}), ['Undated'], 'no date');
+  eq(titles({status: 'done'}), ['Done local'], 'completed');
+  eq(titles({source: 'local'}).length, 5, 'on this Mac');
+  eq(titles({source: 'Slack'}), ['Synced acknowledged'], 'one source');
+  eq(titles({starred: true}), ['Synced acknowledged'], 'starred');
+  eq(titles({text: 'SATUR'}), ['Saturday'], 'search');
+  const synced = all.find(r => r.key === 'k1');
+  ok(synced.acknowledged === true && !synced.done, 'acknowledged is not completed');
+  eq(all.find(r => r.id === 'a').acknowledged, undefined, 'never invented for local tasks');
+  ok(W.isDefault({...W.FILTER}) && !W.isDefault({...W.FILTER, due: 'today'}), 'Reset knows the default');
+});
+
 (async () => {
   let passed = 0;
   const list = document.getElementById('results');

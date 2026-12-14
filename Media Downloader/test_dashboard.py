@@ -57,6 +57,22 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(self.post({**before, **invalid})[0], 400)
             self.assertEqual(self.post({})[1], before)
 
+    def test_stars_and_chaser_link_are_local_preferences(self):
+        _, before = self.post({})
+        code, saved = self.post({**before, 'stars': ['VF-MEDIA-TASK:sample-1', 'VF-MEDIA-TASK:sample-1'],
+                                 'chaserLink': 'https://example.invalid/my-tasks'})
+        self.assertEqual(code, 200)
+        self.assertEqual(saved['stars'], ['VF-MEDIA-TASK:sample-1'])
+        self.assertEqual(saved['chaserLink'], 'https://example.invalid/my-tasks')
+        self.assertEqual(saved['tasks'], before['tasks'], 'a star never copies or changes a task')
+        # Older pages that don't send them keep what was saved.
+        code, kept = self.post({k: v for k, v in saved.items() if k not in ('stars', 'chaserLink')})
+        self.assertEqual((code, kept['stars'], kept['chaserLink']), (200, saved['stars'], saved['chaserLink']))
+        for invalid in [{'stars': 'x'}, {'stars': [3]}, {'chaserLink': 'http://example.invalid'},
+                        {'chaserLink': 'javascript:alert(1)'}]:
+            self.assertEqual(self.post({**kept, **invalid})[0], 400)
+            self.assertEqual(self.post({})[1], kept)
+
     @patch.object(server.subprocess, 'run')
     def test_folder_ignores_supplied_path_and_checks_token(self, run):
         path = '/dashboard/destination'

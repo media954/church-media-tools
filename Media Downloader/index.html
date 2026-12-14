@@ -69,6 +69,7 @@
             <span class="hubDueField"><input id="hubDue" type="date"><button type="button" id="hubDueClear" class="ghost">No date</button></span></div>
           <label id="hubGroup">Project<input id="hubProject" maxlength="60" list="hubSuggestions"></label>
           <datalist id="hubSuggestions"></datalist>
+          <label id="hubLinkRow" hidden>Link to your tasks in Chaser (optional)<input id="hubLink" type="url" maxlength="300" placeholder="https://" autocomplete="off" spellcheck="false"><small class="hubMuted">Saved on this Mac only. Adds a “My tasks in Chaser” shortcut.</small></label>
           <p id="hubFormError" role="alert"></p>
           <footer><button type="button" id="hubDelete">Delete</button><button type="button" id="hubCancel">Cancel</button><button class="primary hubPrimary">Save</button></footer>
         </form>

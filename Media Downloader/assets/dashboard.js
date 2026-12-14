@@ -1,9 +1,10 @@
-// Home: "Today", one ordered list of this person's tasks, plus Projects, Services and Calendar. The server owns
-// persistence because the web view's port changes on launch; the ordering rules are in work.js (VFWork).
+// Home: "Today" (what needs attention now), My tasks (what I own and can change), Projects, Services and Calendar
+// (when things happen). The server owns persistence because the web view's port changes on launch; the
+// ordering, date and filter rules are in work.js (VFWork) so home.test.html can check them without a page.
 (() => {
   const W = window.VFWork;
   const ICONS = {
-    'All tasks': 'M3 3h18v18H3Z M7 12l3 3 7-7',
+    'My tasks': 'M3 3h18v18H3Z M7 12l3 3 7-7',
     Projects: 'M4 6h16 M4 12h16 M4 18h10',
     Services: 'M2 7l10-5 10 5-10 5Z M2 12l10 5 10-5 M2 17l10 5 10-5',
     Calendar: 'M3 5h18v16H3Z M3 10h18 M8 3v4 M16 3v4',
@@ -11,12 +12,27 @@
     // arrow, so a gap separates them (asks which folder to open, starting in the download folder).
     folder: 'M14 8h-4l-2-3H2v15h18v-9 M16 10l6-6 M17 4h5v5',
     profile: 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21v-2a8 6 0 0 1 16 0v2Z',
+    more: 'M5 12h.01 M12 12h.01 M19 12h.01',
+    star: 'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9Z',
+    synced: 'M20 12a8 8 0 0 1-14.3 4.9 M4 12a8 8 0 0 1 14.3-4.9 M18.5 3v4.2h-4.2 M5.5 21v-4.2h4.2',
+    plus: 'M12 5v14 M5 12h14',
+    back: 'm15 6-6 6 6 6',
+    next: 'm9 6 6 6-6 6',
+    status: 'M12 8v5 M12 16.5h.01 M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0',
   };
   const GROUPS = {overdue: 'Overdue', today: 'Today', upcoming: 'Upcoming', none: 'No date'};
   const steps = ['Confirm the service order', 'Check slides and lyrics', 'Test audio', 'Check cameras and stream', 'Confirm recording is ready'];
   let selectedProject = '', view = 'Home', state = null, loadError = '', saving = false, fullScreen = false;
   let today = W.localKey(new Date()), focusAfter = null;
+  // Calendar: one selected local day; the visible month or week is derived from it.
+  let calMode = 'month', selectedDay = today;
+  // My tasks: one filter, kept while details open and closed, reset on a fresh visit.
+  let filter = {...W.FILTER}, groupBy = 'due';
+  let calendarRows = [], calendarStatus = '', calendarRead = null, calendarStale = '', allOpen = [];
   const home = $('homeTab'), grid = $('hubGrid'), dialog = $('hubDialog'), nav = $('hubNav');
+  const bridge = () => window.webkit?.messageHandlers?.churchCalendar;
+  const dateOf = key => new Date(key + 'T12:00');
+  const stars = () => state?.stars || [];
 
   const el = (tag, parent, text, cls) => {
     const node = document.createElement(tag);
@@ -39,7 +55,16 @@
     line.setAttribute('d', path);
     svg.append(line);
     node.prepend(svg);
+    return node;
   }
+  // An icon-only button: its name is spoken and shown as a tooltip.
+  function iconButton(parent, path, label, action, cls = 'ghost') {
+    const node = icon(button(parent, '', action, cls + ' hubIconButton'), path);
+    node.title = label;
+    node.setAttribute('aria-label', label);
+    return node;
+  }
+  const focusKey = (node, key) => { node.dataset.focus = key; return node; };
 
   // ---- Errors: a failed save keeps what was there, says so, and offers a reload ----
   function error(e) {
@@ -70,7 +95,8 @@
       ok = true;
       dialog.close();
     } catch (e) {
-      if (dialog.open) $('hubFormError').textContent = e.message + ' Nothing was changed.';
+      // The dialog stays open with what was typed, so Save is the retry.
+      if (dialog.open) $('hubFormError').textContent = e.message + ' Nothing was changed. Try Save again.';
       else error(new Error(e.message + ' Nothing was changed.'));
       focusAfter = null;
     } finally {
@@ -80,10 +106,17 @@
     }
     return ok;
   }
+  const setDone = (row, done) => save(next => { const t = next.tasks.find(t => t.id === row.id); if (t) t.done = done; });
+  const setDue = (row, due) => save(next => { const t = next.tasks.find(t => t.id === row.id); if (t) t.due = due; });
+  const toggleStar = row => save(next => {
+    const list = next.stars || [];
+    next.stars = list.includes(row.key) ? list.filter(k => k !== row.key) : [...list, row.key];
+  });
 
-  // ---- The task and service dialog ----
+  // ---- The task, service and profile dialog ----
   const projects = () => [...new Set((state?.tasks || []).map(t => t.project).filter(Boolean))];
   function edit(key, item, project = '') {
+    closePops(false);
     const profile = key === 'displayName', service = key === 'services';
     const id = item?.id, index = service && item ? state.services.indexOf(item) : -1;
     $('hubFormError').textContent = '';
@@ -96,6 +129,8 @@
     $('hubTime').value = item?.when || '';
     $('hubGroup').hidden = service || profile;
     $('hubDueRow').hidden = service || profile;
+    $('hubLinkRow').hidden = !profile;
+    $('hubLink').value = profile ? state.chaserLink || '' : '';
     $('hubDue').value = item?.due || '';
     $('hubProject').value = item?.project || project;
     $('hubSuggestions').replaceChildren(...projects().map(name => new Option(name)));
@@ -114,7 +149,14 @@
       event.preventDefault();
       const title = $('hubName').value.trim();
       if (!title) return;
-      if (profile) return save(next => next.displayName = title);
+      if (profile) {
+        const link = $('hubLink').value.trim();
+        if (link && !/^https:\/\/[^\s/]+\.[^\s/]+/.test(link)) {
+          $('hubFormError').textContent = 'Paste the full https:// link to your tasks in Chaser, or leave it empty.';
+          return;
+        }
+        return save(next => { next.displayName = title; next.chaserLink = link; });
+      }
       if (service) {
         const record = {title, when: $('hubTime').value, checks: item?.checks || steps.map(() => false)};
         return save(next => { if (item) next.services[index] = record; else next.services.push(record); });
@@ -131,10 +173,174 @@
     $('hubName').focus();
   }
   $('hubDueClear').onclick = () => { $('hubDue').value = ''; $('hubDue').focus(); };
+  dialog.addEventListener('close', () => { if (pendingRender) render(); });
+  function newTask(day = '') {
+    edit('tasks', null, view === 'Projects' ? selectedProject : '');
+    $('hubDue').value = day;
+  }
+  function newService(day) {
+    edit('services');
+    $('hubTime').value = (day || today) + 'T09:00';
+  }
 
+  // ---- Popovers: the day list, task details and small menus. Anchored to what opened them, kept inside the
+  // window, one stack: Escape or a click outside closes the innermost and returns focus to its opener. ----
+  const pops = [];
+  let pendingRender = false;
+  function pop(anchor, cls, label) {
+    const box = el('div', home, null, 'hubPop ' + cls);
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-label', label);
+    box.tabIndex = -1;
+    pops.push({box, anchor, key: anchor?.dataset?.focus || ''});
+    return box;
+  }
+  function place(box, anchor) {
+    const a = anchor.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight, gap = 6, edge = 8;
+    let left = Math.min(Math.max(edge, a.left), innerWidth - edge - w);
+    let top = a.bottom + gap;
+    if (top + h > innerHeight - edge) top = a.top - gap - h >= edge ? a.top - gap - h : Math.max(edge, innerHeight - edge - h);
+    // Opened from inside another popover: sit beside it, level with the item, not on top of the list.
+    const parent = anchor.closest('.hubPop');
+    if (parent && parent !== box) {
+      const p = parent.getBoundingClientRect();
+      left = p.right + gap + w <= innerWidth - edge ? p.right + gap : p.left - gap - w >= edge ? p.left - gap - w : left;
+      if (left !== a.left) top = Math.min(Math.max(edge, a.top - 8), innerHeight - edge - h);
+    }
+    box.style.left = Math.max(edge, left) + 'px';
+    box.style.top = top + 'px';
+    (box.querySelector('[data-first]') || box).focus({preventScroll: true});
+  }
+  function closeTop(refocus = true) {
+    const top = pops.pop();
+    if (!top) return;
+    top.box.remove();
+    if (refocus) {
+      const target = top.anchor?.isConnected ? top.anchor : top.key && home.querySelector(`[data-focus="${CSS.escape(top.key)}"]`);
+      target?.focus({preventScroll: true});
+    }
+    if (!pops.length && pendingRender) render();
+  }
+  function closePops(refocus = true) {
+    while (pops.length) closeTop(refocus && pops.length === 1);
+  }
+  document.addEventListener('pointerdown', e => {
+    if (!pops.length || dialog.open) return;
+    if (pops.some(p => p.box.contains(e.target))) return;
+    // A click on the control that opened the innermost one toggles it closed.
+    const top = pops[pops.length - 1];
+    if (top.anchor?.contains(e.target)) {
+      top.anchor.dataset.skipOpen = '1';
+      setTimeout(() => { if (top.anchor) delete top.anchor.dataset.skipOpen; }, 500);
+    }
+    closePops(false);
+  }, true);
+  function menu(anchor, label, items) {
+    const box = pop(anchor, 'hubMenu', label);
+    box.setAttribute('role', 'menu');
+    items.forEach((item, i) => {
+      const b = button(box, item.label, () => { closeTop(); item.run(); }, 'hubMenuItem');
+      b.setAttribute('role', 'menuitem');
+      if (!i) b.dataset.first = '';
+    });
+    box.addEventListener('keydown', e => {
+      const all = [...box.querySelectorAll('button')], i = all.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length].focus();
+      }
+    });
+    place(box, anchor);
+  }
+  // A click on an open popover's own opener closes it without opening it again.
+  const opening = anchor => { if (anchor?.dataset?.skipOpen) { delete anchor.dataset.skipOpen; return false; } return true; };
+
+  // ---- What a task offers: one primary action, the rest secondary. Never a fake completion for synced work. ----
+  const slackLink = link => { try { const u = new URL(link); return u.protocol === 'https:' && (u.hostname === 'slack.com' || u.hostname.endsWith('.slack.com')); } catch { return false; } };
+  async function copyText(text, anchor) {
+    try { await navigator.clipboard.writeText(text); }
+    catch {
+      const area = el('textarea', document.body, text);
+      area.select();
+      document.execCommand('copy');
+      area.remove();
+    }
+    toast(anchor, 'Link copied');
+  }
+  function toast(anchor, text) {
+    const note = el('div', home, text, 'hubToast');
+    note.setAttribute('role', 'status');
+    const a = anchor?.isConnected ? anchor.getBoundingClientRect() : null;
+    if (a) { note.style.left = Math.min(a.left, innerWidth - 140) + 'px'; note.style.top = Math.max(8, a.top - 34) + 'px'; }
+    setTimeout(() => note.remove(), 1400);
+  }
+  function actionsFor(row, anchor) {
+    if (!row.readOnly) return [
+      {label: row.done ? 'Reopen' : 'Complete', run: () => setDone(row, !row.done)},
+      {label: 'Edit…', run: () => edit('tasks', row.task)},
+    ];
+    const list = [];
+    if (row.link && slackLink(row.link)) list.push({label: 'Open in Slack', run: () => window.open(row.link, '_blank', 'noopener')});
+    if (row.link) list.push({label: 'Copy link', run: () => copyText(row.link, anchor)});
+    list.push({label: stars().includes(row.key) ? 'Remove star' : 'Star', run: () => toggleStar(row)});
+    if (state?.chaserLink) list.push({label: 'My tasks in Chaser', run: () => window.open(state.chaserLink, '_blank', 'noopener')});
+    return list;
+  }
+  function detail(row, anchor) {
+    if (!opening(anchor)) return;
+    const box = pop(anchor, 'taskPop', 'Task: ' + row.title);
+    el('h3', box, row.title, 'hubPopTitle');
+    const facts = el('dl', box, null, 'hubFacts');
+    const fact = (name, value) => { if (!value) return; el('dt', facts, name); el('dd', facts, value); };
+    const b = row.due ? W.bucket(row, today) : 'none';
+    fact('Due', row.due ? W.fullDate(row.due) + (row.done ? '' : ' (' + W.dueLabel(row.due, today) + ')') : 'No date');
+    fact('Project', row.project);
+    fact('Source', row.readOnly ? row.source || 'Synced' : 'On this Mac');
+    fact('Status', (row.done ? 'Completed' : b === 'overdue' ? 'Open, overdue' : 'Open')
+      + (row.acknowledged === true ? ' · Acknowledged' : row.acknowledged === false ? ' · Not acknowledged' : ''));
+    if (stars().includes(row.key)) fact('Starred', 'On this Mac only');
+    el('p', box, row.readOnly
+      ? `This deadline comes from ${row.source || 'another app'} through your church calendar. Media Tools only reads it: complete, acknowledge or reschedule it in ${row.source || 'that app'}.`
+      : 'Saved on this Mac. Changes here are the real task.', 'hubMuted hubOwner');
+    if (!row.readOnly && !row.done) {
+      // Reschedule (or give an undated task a day) right here.
+      const due = el('label', box, null, 'hubPopDue');
+      el('span', due, 'Due date');
+      const input = el('input', due);
+      input.type = 'date';
+      input.value = row.due || '';
+      input.onchange = () => { closePops(); setDue(row, input.value || ''); };
+    }
+    const actions = el('div', box, null, 'hubPopActions');
+    actionsFor(row, anchor).forEach((a, i) => {
+      const b = button(actions, a.label, () => { closePops(); a.run(); }, i ? 'ghost' : 'primary');
+      if (!i) b.dataset.first = '';
+    });
+    place(box, anchor);
+  }
+  function serviceDetail(s, anchor) {
+    if (!opening(anchor)) return;
+    const box = pop(anchor, 'taskPop', 'Service: ' + s.title);
+    el('h3', box, s.title, 'hubPopTitle');
+    el('p', box, `${day(date(s))} · ${hour(s)}`, 'hubMuted');
+    el('p', box, s.checks.filter(Boolean).length + ' of 5 ready', 'hubMuted');
+    const actions = el('div', box, null, 'hubPopActions');
+    button(actions, 'Edit…', () => edit('services', s), 'primary').dataset.first = '';
+    button(actions, 'Services', () => { closePops(false); open('Services'); }, 'ghost');
+    place(box, anchor);
+  }
+  function addMenu(anchor, key) {
+    if (!opening(anchor)) return;
+    menu(anchor, 'Add for ' + W.fullDate(key), [
+      {label: 'New task', run: () => newTask(key)},
+      {label: 'Add service', run: () => newService(key)},
+    ]);
+  }
+
+  // ---- The row of destinations below ----
   // Keep button hit areas stationary. Only the inner artwork responds to proximity.
   const canvas = $('hubContent');
-  const destinations = ['All tasks', 'Projects', 'Services', 'Calendar'];
+  const destinations = ['My tasks', 'Projects', 'Services', 'Calendar'];
   const dock = destinations.map(name => {
     const control = button(nav, '', () => open(view === name ? 'Home' : name), 'hubNavItem');
     control.dataset.view = name;
@@ -142,6 +348,22 @@
     icon(face, ICONS[name]);
     return control;
   });
+  // One mark slides under the open destination, like the pill under the tabs above.
+  const dockMark = el('span', nav, null, 'hubDockMark');
+  dockMark.setAttribute('aria-hidden', 'true');
+  function placeMark() {
+    const current = dock.find(item => item.dataset.view === view);
+    if (!current) { dockMark.classList.remove('on'); return; }
+    const x = current.offsetLeft + current.offsetWidth / 2;
+    if (!dockMark.classList.contains('on')) {
+      // Appearing: no slide in from where it last was, only a fade.
+      dockMark.style.transition = 'none';
+      dockMark.style.transform = `translateX(${x}px)`;
+      void dockMark.offsetWidth;
+      dockMark.style.transition = '';
+      dockMark.classList.add('on');
+    } else dockMark.style.transform = `translateX(${x}px)`;
+  }
   $('hubReturn').onclick = () => {
     const previous = dock.find(item => item.dataset.view === view);
     open('Home');
@@ -158,6 +380,9 @@
   icon(folderButton, ICONS.folder);
   const profileButton = button(tools, '', () => { if (state) edit('displayName'); }, 'ghost hubProfile');
   icon(profileButton, ICONS.profile);
+  // Home's direct route to this week, even when the list is empty or compact.
+  const weekButton = button($('hubTools').parentElement, 'View the week', () => open('Calendar', {day: today, mode: 'week'}), 'ghost hubWeekButton');
+  $('hubTools').after(weekButton);
 
   // Keep the anchor stationary. Sample once per frame and move only the icon,
   // without restarting the label's hover transition on every mouse event.
@@ -186,20 +411,23 @@
     item.addEventListener('pointercancel', clearHover);
   }
   window.addEventListener('blur', clearHover);
-  window.vf.leaveHome = clearHover;
-  let month = new Date(), selectedDay = '';
+  window.vf.leaveHome = () => { clearHover(); closePops(false); };
+
   const ORDER = ['Home', ...destinations];
+  /* Opens a view. target: a project name (Projects), {day, mode} (Calendar: that day in Month or Week), or
+     {filter} (My tasks with that filter). A fresh Calendar visit opens this month; a fresh My tasks visit
+     starts with Open. */
   function open(name, target) {
     const fromView = view, wasHome = page === 'home';
-    selectedProject = name === 'Projects' && target ? target : '';
-    if (name === 'Calendar' && target) {
-      weekMode = false;
-      selectedDay = target;
-      month = new Date(target + 'T12:00');
-    } else if (name === 'Calendar' && (view !== name || !selectedDay)) {
-      weekMode = true;
-      month = new Date();
-      selectedDay = W.localKey(month);
+    closePops(false);
+    selectedProject = name === 'Projects' && typeof target === 'string' ? target : '';
+    if (name === 'Calendar') {
+      if (target?.day) { selectedDay = target.day; calMode = target.mode || 'month'; }
+      else if (fromView !== 'Calendar') { selectedDay = today; calMode = 'month'; }
+    }
+    if (name === 'My tasks' && (target?.filter || fromView !== 'My tasks')) {
+      filter = {...W.FILTER, ...(target?.filter || {})};
+      groupBy = 'due';
     }
     view = name;
     canvas.scrollTop = 0;
@@ -214,6 +442,8 @@
   document.addEventListener('keydown', e => {
     if (page !== 'home' || dialog.open || e.defaultPrevented) return;
     if (e.key === 'Escape') {
+      // The innermost thing closes first: a popover, then the view (back to Today).
+      if (pops.length) { e.preventDefault(); closeTop(); return; }
       if (view !== 'Home') { open('Home'); $('homeNav').focus(); }
     }
     const i = dock.indexOf(document.activeElement);
@@ -225,41 +455,65 @@
 
   // ---- Rows ----
   function taskRow(parent, row, list) {
-    const item = el('div', parent, null, 'hubRow');
+    const item = el('div', parent, null, 'hubRow' + (row.readOnly ? ' synced' : ''));
     item.setAttribute('role', 'listitem');
-    const box = el('input', item);
-    box.type = 'checkbox';
-    box.checked = row.done;
-    box.disabled = row.readOnly || saving;
-    box.setAttribute('aria-label', (row.done ? 'Reopen: ' : 'Complete: ') + row.title);
-    box.onchange = () => {
-      const at = list.indexOf(row);
-      focusAfter = row.done ? null : {list: list === lastQueue ? 'queue' : 'other', index: at};
-      save(next => { const t = next.tasks.find(t => t.id === row.id); if (t) t.done = !row.done; });
-    };
-    const text = el('div', item, null, 'hubText');
-    const title = button(text, row.title, () => row.readOnly ? (row.link && window.open(row.link, '_blank', 'noopener')) : edit('tasks', row.task), 'hubTitle');
-    title.title = row.title;
-    if (row.done) title.classList.add('hubDone');
-    const meta = [row.project, row.source && row.source + (row.readOnly ? ' · read only' : '')].filter(Boolean);
-    if (meta.length) el('div', text, meta.join(' · '), 'hubMeta');
-    if (row.due && !row.done) {
-      const due = el('span', item, W.dueLabel(row.due, today), 'hubDue' + (row.bucket === 'overdue' ? ' overdue' : row.bucket === 'today' ? ' today' : ''));
-      due.title = 'Due ' + W.fullDate(row.due);
-      title.setAttribute('aria-description', 'Due ' + W.fullDate(row.due) + (row.bucket === 'overdue' ? ', overdue' : ''));
+    item.dataset.key = row.key;
+    if (!row.readOnly) {
+      const box = focusKey(el('input', item), 'done:' + row.key);
+      box.type = 'checkbox';
+      box.checked = row.done;
+      box.disabled = saving;
+      box.setAttribute('aria-label', (row.done ? 'Reopen: ' : 'Complete: ') + row.title);
+      box.onchange = () => {
+        const at = list.indexOf(row);
+        focusAfter = row.done ? null : {index: at};
+        setDone(row, !row.done);
+      };
+    } else {
+      // No disabled checkbox: a quiet mark says this one is synced. Its detail says where to change it.
+      const mark = icon(el('span', item, null, 'hubSyncMark'), ICONS.synced);
+      mark.title = 'From ' + (row.source || 'another app');
     }
+    const text = el('div', item, null, 'hubText');
+    const title = focusKey(button(text, row.title, e => detail(row, e.currentTarget), 'hubTitle'), 'task:' + row.key);
+    title.title = row.title;
+    title.setAttribute('aria-haspopup', 'dialog');
+    if (row.done) title.classList.add('hubDone');
+    const meta = [row.project, row.readOnly && row.source].filter(Boolean);
+    const starred = stars().includes(row.key);
+    if (meta.length || starred) {
+      const line = el('div', text, meta.join(' · '), 'hubMeta');
+      if (starred) { const s = icon(el('span', line, null, 'hubStar'), ICONS.star); s.title = 'Starred'; line.prepend(s); }
+    }
+    if (row.due && !row.done) {
+      const b = W.bucket(row, today);
+      const due = el('span', item, W.dueLabel(row.due, today), 'hubDue' + (b === 'overdue' ? ' overdue' : b === 'today' ? ' today' : ''));
+      due.title = 'Due ' + W.fullDate(row.due);
+      title.setAttribute('aria-description', 'Due ' + W.fullDate(row.due) + (b === 'overdue' ? ', overdue' : ''));
+    } else el('span', item, '', 'hubDue');
+    const more = iconButton(item, ICONS.more, 'More for ' + row.title, e => {
+      if (opening(e.currentTarget)) menu(e.currentTarget, 'Actions for ' + row.title, actionsFor(row, e.currentTarget));
+    }, 'ghost hubRowMore');
+    focusKey(more, 'more:' + row.key);
+    more.setAttribute('aria-haspopup', 'menu');
     return item;
   }
-  // Open rows under date headings (only when there is more than one kind), in queue order.
-  function groupedRows(parent, list) {
+  // Open rows under short headings with counts (only when there is more than one kind), in queue order.
+  function groupedRows(parent, list, groupOf = r => r.bucket, names = GROUPS, force = false) {
     const holder = el('div', parent, null, 'hubList');
     holder.setAttribute('role', 'list');
-    const kinds = new Set(list.map(r => r.bucket));
-    let last = '';
+    const counts = list.reduce((m, r) => (m[groupOf(r)] = (m[groupOf(r)] || 0) + 1, m), {});
+    const several = force || Object.keys(counts).length > 1;
+    let last = null;
     for (const row of list) {
       let head = null;
-      if (kinds.size > 1 && row.bucket !== last) head = el('h2', holder, GROUPS[row.bucket], 'hubGroup' + (row.bucket === 'overdue' ? ' overdue' : ''));
-      last = row.bucket;
+      const g = groupOf(row);
+      if (several && g !== last) {
+        head = el('h2', holder, names[g] || g, 'hubGroup' + (g === 'overdue' ? ' overdue' : ''));
+        el('span', head, String(counts[g]), 'hubCount');
+        head.setAttribute('aria-label', `${names[g] || g}, ${counts[g] === 1 ? '1 task' : counts[g] + ' tasks'}`);
+      }
+      last = g;
       const node = taskRow(holder, row, list);
       node.hubHead = head;
     }
@@ -273,10 +527,11 @@
     return block;
   }
 
-  // ---- Services (unchanged in substance: a local schedule with a five-step checklist) ----
+  // ---- Services (a local schedule with a five-step checklist) ----
   const date = s => new Date(s.when);
   const day = d => d.toLocaleDateString(undefined, {weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'});
   const hour = s => date(s).toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'});
+  const clock = hhmm => new Date(`2000-01-01T${hhmm}`).toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'});
   function panel(title, label, action) {
     const card = el('article', grid, null, 'card hubPanel');
     const head = el('header', card);
@@ -303,16 +558,26 @@
   const upcomingServices = now => [...(state?.services || [])].sort((a, b) => date(a) - date(b)).filter(s => date(s) >= now);
 
   // ---- Render ----
-  let lastQueue = [], listNode = null, moreButton = null, asideNode = null;
+  let lastQueue = [], listNode = null, footNode = null, moreButton = null, todayLink = null, asideNode = null;
+  let allRows = [], items = [], itemsByDay = {}, lastView = '';
   function render() {
+    // A refresh never pulls the page out from under an open detail: it waits until that closes.
+    if (pops.length) { pendingRender = true; return; }
+    pendingRender = false;
     const now = new Date();
     today = W.localKey(now);
-    const isHome = view === 'Home';
+    const isHome = view === 'Home', isCalendar = view === 'Calendar';
+    // Keep what had focus (and where a search caret was) across the rebuild.
+    const active = document.activeElement, keep = home.contains(active) ? active.dataset?.focus : '';
+    const caret = keep && active.selectionStart != null ? [active.selectionStart, active.selectionEnd] : null;
+    const scroll = lastView === view ? canvas.scrollTop : 0;
     $('hubDate').textContent = now.toLocaleDateString(undefined, {weekday: 'long', month: 'long', day: 'numeric'});
     $('hubTitle').textContent = isHome ? 'Today' : view === 'Projects' && selectedProject ? selectedProject : view;
+    home.classList.toggle('calView', isCalendar);
     profileButton.title = state?.displayName || 'Set your name';
     profileButton.setAttribute('aria-label', 'Profile: ' + profileButton.title);
     profileButton.disabled = !state || saving;
+    weekButton.hidden = !isHome || !state;
     $('hubReturn').hidden = isHome;
     for (const node of dock) {
       const current = !isHome && node.dataset.view === view;
@@ -320,42 +585,52 @@
       node.setAttribute('aria-label', current ? view + ', click again to return Home' : node.dataset.view);
       if (current) node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
     }
-    const service = view === 'Services' || view === 'Calendar';
+    placeMark();
+    const service = view === 'Services';
     const create = $('hubNew');
     create.textContent = service ? '+ Add service' : '+ New task';
-    create.onclick = () => {
-      if (!service) return edit('tasks', null, view === 'Projects' ? selectedProject : '');
-      edit('services');
-      if (view === 'Calendar' && selectedDay) $('hubTime').value = selectedDay + 'T09:00';
-    };
+    create.onclick = () => service ? newService(today) : newTask();
     create.disabled = !state || saving;
     grid.replaceChildren();
-    listNode = moreButton = asideNode = null;
+    listNode = footNode = moreButton = todayLink = asideNode = null;
     grid.className = 'hub-' + view.toLowerCase().replace(/\s+/g, '-');
     if (!state) {
       create.hidden = false;
       if (loadError) emptyNote(grid, 'Your work couldn’t be loaded', loadError, () => { loadError = ''; render(); load(); }, 'Try again');
       else el('p', grid, 'Loading your work…', 'hubMuted hubLoading');
+      lastView = view;
       return;
     }
-    const all = W.rows(state.tasks, [...(state.remote || []), ...calendarRows]);
-    const queue = W.queue(all, today);
+    allRows = W.rows(state.tasks, [...(state.remote || []), ...calendarRows]);
+    const queue = W.queue(allRows, today);
     allOpen = queue;
+    items = W.calendarItems(queue, state.services);
+    itemsByDay = W.byDay(items);
     lastQueue = isHome ? queue.filter(t => t.bucket === 'overdue' || t.bucket === 'today') : queue;
-    create.hidden = isHome && !all.length;
-    if (isHome) renderHome(all, lastQueue, now);
-    else if (view === 'All tasks') renderAll(all, queue);
-    else if (view === 'Projects') renderProjects(all);
-    else if (view === 'Calendar') renderCalendar();
+    create.hidden = (isHome && !allRows.length) || isCalendar;
+    if (isHome) renderHome(allRows, lastQueue, now);
+    else if (view === 'My tasks') renderMine();
+    else if (view === 'Projects') renderProjects(allRows);
+    else if (isCalendar) renderCalendar();
     else renderServices(now);
+    canvas.scrollTop = scroll;
+    lastView = view;
+    if (keep) {
+      const target = home.querySelector(`[data-focus="${CSS.escape(keep)}"]`);
+      if (target) {
+        target.focus({preventScroll: true});
+        if (caret) try { target.setSelectionRange(...caret); } catch {}
+      }
+    }
     restoreFocus();
     // WebKit can suspend animation frames for an inactive window. Fit the new
     // content on first layout too, so it is already usable when the window appears.
     if (isHome) fitNow();
+    if (isCalendar && calMode === 'month') fillMonth(true);
   }
 
+  // ---- Where synced deadlines come from, and how current they are ----
   function sourceLine(parent) {
-
     for (const s of state.sources || []) {
       if (s.state === 'not-connected') continue;
       const line = el('p', parent, null, 'hubSource' + (s.state === 'error' ? ' failed' : ''));
@@ -364,6 +639,17 @@
         : `${s.name}: updated ${s.updated || ''}`);
       if (s.state !== 'connected') button(line, 'Retry', load, 'ghost');
     }
+    calendarNote(parent);
+  }
+  const readTime = () => calendarRead ? calendarRead.toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'}) : '';
+  // Only a problem gets a line on Home: "nothing due" and "couldn't read" are never the same message.
+  function calendarNote(parent) {
+    if (calendarStatus === 'connected' || calendarStatus === '') return;
+    const line = el('p', parent, null, 'hubSource failed');
+    el('span', line, calendarStale
+      ? `Church calendar couldn’t be read just now. Showing deadlines read at ${readTime()}.`
+      : 'Church calendar: ' + calendarStatus);
+    if (bridge()) button(line, 'Try again', () => calendarRequest('refresh'), 'ghost');
   }
 
   function renderHome(all, queue, now) {
@@ -378,16 +664,19 @@
     main.setAttribute('aria-label', 'Today');
     if (!all.length) {
       emptyNote(main, 'No tasks yet', 'Add a task to get started.', () => edit('tasks'), 'Add a task');
-     } else if (!queue.length && allOpen.length) {
-      emptyNote(main, 'Nothing due today', 'Upcoming and undated work is in All tasks.', () => open('All tasks'), 'View all tasks');
+    } else if (!queue.length && allOpen.length) {
+      emptyNote(main, 'Nothing due today', 'Upcoming and undated work is in My tasks.', () => open('My tasks'), 'View my tasks');
     } else if (!queue.length) {
       const done = W.completed(all).length;
-      emptyNote(main, 'All done', 'You can reopen completed tasks in All tasks.',
-        () => open('All tasks'), `View completed (${done})`).classList.add('hubCalm');
+      emptyNote(main, 'All done', 'You can reopen completed tasks in My tasks.',
+        () => open('My tasks', {filter: {status: 'done'}}), `View completed (${done})`).classList.add('hubCalm');
     } else {
       listNode = groupedRows(main, queue);
       listNode.querySelector('.hubRow').classList.add('lead');
-      moreButton = button(main, '', () => open('All tasks'), 'hubMore');
+      footNode = el('div', main, null, 'hubFooter');
+      // When overdue work fills the window, today's work still has a visible way in.
+      todayLink = button(footNode, '', () => open('My tasks', {filter: {due: 'today'}}), 'hubMore hubTodayLink');
+      moreButton = button(footNode, '', () => open('My tasks', {filter: {due: 'attention'}}), 'hubMore');
     }
     sourceLine(main);
     asideNode = el('aside', work, null, 'hubAside');
@@ -445,46 +734,127 @@
         el('span', row, step);
       });
     }
-    // Calendar: this month, with today and the days that have something; then the next few things.
+    // Calendar: this month (Sunday first, as everywhere), with today and the days that have something.
     const calendarBox = overviewPanel(work, 'Calendar');
-    const events = agenda();
     const days = el('div', calendarBox, null, 'hubMiniMonth');
-    const first = new Date(now.getFullYear(), now.getMonth(), 1, 12);
-    el('span', days, now.toLocaleDateString(undefined, {month: 'long', year: 'numeric'}), 'hubMiniTitle');
-    for (let d = 0; d < 7; d++) el('small', days, new Date(2023, 0, 1 + d).toLocaleDateString(undefined, {weekday: 'narrow'}));
-    for (let d = new Date(first); d.getMonth() === first.getMonth(); d.setDate(d.getDate() + 1)) {
-      const key = W.localKey(d);
-      const count = events.filter(e => e.key === key).length;
-      const cell = button(days, String(d.getDate()), () => open('Calendar', key), 'hubMiniDay');
-      if (d.getDate() === 1) cell.style.gridColumnStart = String(d.getDay() + 1);
+    el('span', days, dateOf(today).toLocaleDateString(undefined, {month: 'long', year: 'numeric'}), 'hubMiniTitle');
+    const weeks = W.monthWeeks(today);
+    for (const key of weeks[0]) el('small', days, dateOf(key).toLocaleDateString(undefined, {weekday: 'narrow'}));
+    for (const key of weeks.flat()) {
+      if (!W.sameMonth(key, today)) { el('span', days); continue; }
+      const count = (itemsByDay[key] || []).length;
+      const cell = button(days, String(+key.slice(8)), () => open('Calendar', {day: key, mode: 'month'}), 'hubMiniDay');
       if (key === today) cell.setAttribute('aria-current', 'date');
       if (count) cell.classList.add('hasEvents');
       cell.setAttribute('aria-label', W.fullDate(key) + (count ? ', ' + count + ' scheduled' : ''));
     }
-    const soon = events.filter(e => e.key >= today).slice(0, 5);
+    button(calendarBox, 'View the week', () => open('Calendar', {day: today, mode: 'week'}), 'hubMore');
+    const soon = items.filter(e => e.day >= today).slice(0, 5);
     if (!soon.length) el('p', calendarBox, 'No upcoming deadlines or services.', 'hubMuted');
     for (const e of soon) {
-      const row = button(calendarBox, '', () => open('Calendar', e.key), 'hubOverviewRow');
+      const row = button(calendarBox, '', () => open('Calendar', {day: e.day, mode: 'month'}), 'hubOverviewRow');
       el('span', row, e.title);
-      el('small', row, W.dueLabel(e.key, today), 'hubMuted');
+      el('small', row, W.dueLabel(e.day, today), 'hubMuted');
     }
   }
 
-
-  function renderAll(all, queue) {
-    const main = el('section', grid, null, 'hubMain');
-    main.setAttribute('aria-label', 'All tasks');
-    if (!all.length) emptyNote(main, 'No tasks yet', 'Use New task to add one.');
-    else if (!queue.length) el('p', main, 'Nothing open.', 'hubMuted');
-    else groupedRows(main, queue);
-    const done = W.completed(all);
-    if (done.length) {
-      el('h2', main, `Completed (${done.length})`, 'hubGroup hubSection');
-      const holder = el('div', main, null, 'hubList');
-      holder.setAttribute('role', 'list');
-      for (const row of done) taskRow(holder, row, done);
+  // ---- My tasks: search, one Filter menu, grouping, and Reset ----
+  const SOURCE_LOCAL = 'On this Mac';
+  const DUE_NAMES = {any: 'Any date', attention: 'Overdue and today', overdue: 'Overdue', today: 'Today', week: 'This week', upcoming: 'Upcoming', none: 'No date'};
+  const STATUS_NAMES = {open: 'Open', done: 'Completed', all: 'Open and completed'};
+  let mineResults = null, mineChips = null, mineFilterButton = null, mineReset = null;
+  function renderMine() {
+    const main = el('section', grid, null, 'hubMain hubMine');
+    main.setAttribute('aria-label', 'My tasks');
+    const bar = el('div', main, null, 'mineBar');
+    const search = focusKey(el('input', bar), 'mine:search');
+    search.type = 'search';
+    search.placeholder = 'Search my tasks';
+    search.setAttribute('aria-label', 'Search my tasks');
+    search.value = filter.text;
+    search.oninput = () => { filter.text = search.value; mineUpdate(); };
+    mineFilterButton = focusKey(button(bar, 'Filter', e => { if (opening(e.currentTarget)) filterMenu(e.currentTarget); }, 'ghost'), 'mine:filter');
+    mineFilterButton.setAttribute('aria-haspopup', 'dialog');
+    const group = focusKey(el('select', bar), 'mine:group');
+    group.setAttribute('aria-label', 'Group by');
+    for (const [value, label] of [['due', 'Group by due date'], ['source', 'Group by source'], ['project', 'Group by project']]) group.append(new Option(label, value));
+    group.value = groupBy;
+    group.onchange = () => { groupBy = group.value; mineUpdate(); };
+    mineReset = focusKey(button(bar, 'Reset', () => {
+      filter = {...W.FILTER};
+      groupBy = 'due';
+      render();
+      home.querySelector('[data-focus="mine:search"]')?.focus();
+    }, 'ghost'), 'mine:reset');
+    mineChips = el('div', main, null, 'mineChips');
+    mineResults = el('div', main, null, 'mineResults');
+    el('p', main, 'Tasks you add are saved on this Mac. Deadlines from Slack are read from your church calendar: open one to see where it changes.', 'hubMuted hubFootnote');
+    mineUpdate();
+  }
+  function mineUpdate() {
+    if (!mineResults?.isConnected) return;
+    const list = W.filterRows(allRows, filter, today, stars());
+    const active = Object.keys(W.FILTER).filter(k => k !== 'text' && filter[k] !== W.FILTER[k]);
+    mineFilterButton.textContent = active.length ? `Filter · ${active.length}` : 'Filter';
+    mineReset.hidden = W.isDefault(filter) && groupBy === 'due';
+    // Every active filter shows, and each can be taken off on its own.
+    mineChips.replaceChildren();
+    const chip = (text, key) => {
+      const b = button(mineChips, text + ' ×', () => { filter[key] = W.FILTER[key]; mineUpdate(); mineFilterButton.focus(); }, 'ghost mineChip');
+      b.setAttribute('aria-label', 'Remove filter: ' + text);
+    };
+    if (filter.status !== 'open') chip(STATUS_NAMES[filter.status], 'status');
+    if (filter.due !== 'any') chip(DUE_NAMES[filter.due], 'due');
+    if (filter.source !== 'any') chip(filter.source === 'local' ? SOURCE_LOCAL : filter.source, 'source');
+    if (filter.project) chip('Project: ' + filter.project, 'project');
+    if (filter.starred) chip('Starred', 'starred');
+    mineResults.replaceChildren();
+    const hidden = allRows.filter(r => !r.done).length - list.filter(r => !r.done).length;
+    el('p', mineResults, list.length === 1 ? '1 task' : list.length + ' tasks', 'hubMuted mineCount').append(
+      hidden > 0 && !W.isDefault(filter) ? ` · ${hidden} open not shown by these filters` : '');
+    if (!list.length) {
+      emptyNote(mineResults, 'No tasks match', W.isDefault(filter) ? 'Use New task to add one.' : 'Change or reset the filters.',
+        W.isDefault(filter) ? null : () => mineReset.click(), 'Reset filters');
+      return;
     }
-    el('p', main, 'Local tasks stay on this Mac. Open synced deadlines in Slack to update them.', 'hubMuted hubFootnote');
+    const openRows = W.queue(list, today), done = W.completed(list);
+    if (groupBy === 'due') {
+      if (openRows.length) groupedRows(mineResults, openRows);
+      if (done.length) groupedRows(mineResults, done, () => 'done', {done: 'Completed'}, true).classList.add('hubSection');
+    } else {
+      const of = groupBy === 'source' ? r => r.readOnly ? r.source || 'Synced' : SOURCE_LOCAL : r => r.project || 'No project';
+      groupedRows(mineResults, [...openRows, ...done].sort((a, b) => of(a).localeCompare(of(b))), of, {});
+    }
+  }
+  function filterMenu(anchor) {
+    const box = pop(anchor, 'hubMenu filterPop', 'Filter my tasks');
+    const radios = (legend, key, options) => {
+      const set = el('fieldset', box);
+      el('legend', set, legend);
+      for (const [value, label] of options) {
+        const line = el('label', set);
+        const input = el('input', line);
+        input.type = 'radio';
+        input.name = 'filter-' + key;
+        input.checked = filter[key] === value;
+        input.onchange = () => { filter[key] = value; mineUpdate(); };
+        el('span', line, label);
+      }
+      return set;
+    };
+    radios('Show', 'status', Object.entries(STATUS_NAMES)).querySelector('input').dataset.first = '';
+    radios('Due', 'due', Object.entries(DUE_NAMES));
+    const sources = [...new Set(allRows.filter(r => r.readOnly).map(r => r.source).filter(Boolean))];
+    if (sources.length) radios('Source', 'source', [['any', 'Any source'], ['local', SOURCE_LOCAL], ...sources.map(s => [s, s])]);
+    const names = [...new Set(allRows.map(r => r.project).filter(Boolean))];
+    if (names.length) radios('Project', 'project', [['', 'Any project'], ...names.map(n => [n, n])]);
+    const line = el('label', el('fieldset', box));
+    const star = el('input', line);
+    star.type = 'checkbox';
+    star.checked = filter.starred;
+    star.onchange = () => { filter.starred = star.checked; mineUpdate(); };
+    el('span', line, 'Starred only (stars stay on this Mac)');
+    place(box, anchor);
   }
 
   function renderProjects(all) {
@@ -498,14 +868,10 @@
     if (selectedProject && names.includes(selectedProject)) {
       button(main, '‹ All projects', () => { open('Projects'); window.vf.enterView?.(1); }, 'ghost hubBack');
       const rows = all.filter(r => r.project === selectedProject);
-      const open = W.queue(rows, today);
-      if (open.length) groupedRows(main, open); else el('p', main, 'Nothing open in this project.', 'hubMuted');
+      const openRows = W.queue(rows, today);
+      if (openRows.length) groupedRows(main, openRows); else el('p', main, 'Nothing open in this project.', 'hubMuted');
       const done = W.completed(rows);
-      if (done.length) {
-        el('h2', main, `Completed (${done.length})`, 'hubGroup hubSection');
-        const holder = el('div', main, null, 'hubList');
-        for (const row of done) taskRow(holder, row, done);
-      }
+      if (done.length) groupedRows(main, done, () => 'done', {done: 'Completed'}, true).classList.add('hubSection');
       return;
     }
     const holder = el('div', main, null, 'hubList');
@@ -517,123 +883,274 @@
     }
   }
 
-  // A single calendar drawing from dated work and the existing local schedule.
-  function agenda() {
-    const items = allOpen.filter(t => t.due).map(t => ({key: t.due, title: t.title, task: t}));
-    for (const s of state.services) items.push({key: s.when.slice(0, 10), title: s.title, service: s});
-    return items.sort((a, b) => (a.service?.when || a.key).localeCompare(b.service?.when || b.key));
-  }
-  function agendaRow(agendaBox, e) {
-    const row = button(agendaBox, '', () => {
-      if (e.service) edit('services', e.service);
-      else if (!e.task.readOnly) edit('tasks', e.task.task);
-      else if (e.task.link) window.open(e.task.link, '_blank', 'noopener');
-    }, 'agendaItem');
-    row.disabled = !!e.task?.readOnly && !e.task.link;
-    el('strong', row, e.title);
-    el('small', row, e.service ? hour(e.service) + ' · Service' : e.task.source || e.task.project || 'Task');
-  }
-  let calendarRows = [], calendarStatus = '', weekMode = true, allOpen = [];
+  // ---- Calendar: one toolbar above one continuous grid. Month by default, Week as a closer look ----
   function calendarRequest(action) {
-    window.webkit?.messageHandlers?.churchCalendar?.postMessage(action);
+    bridge()?.postMessage(action);
   }
+  let calendarSig = '';
   window.vfCalendarResult = ({status, rows}) => {
-    if (calendarStatus === status && JSON.stringify(calendarRows) === JSON.stringify(rows)) return;
+    if (status === 'connected') {
+      calendarRows = rows || [];
+      calendarRead = new Date();
+      calendarStale = '';
+    } else if (status === '') {
+      // An explicit disconnect forgets everything it read.
+      calendarRows = [];
+      calendarRead = null;
+      calendarStale = '';
+    } else {
+      // A failed read keeps the last good deadlines, marked as not current.
+      calendarStale = calendarRows.length ? status : '';
+    }
     calendarStatus = status;
-    calendarRows = rows;
+    const sig = status + '\n' + JSON.stringify(calendarRows);
+    if (sig === calendarSig) return;
+    calendarSig = sig;
     if (page !== 'home' || saving) return;
-    if (dialog.open) dialog.addEventListener('close', render, {once:true});
-    else render();
+    if (dialog.open) { pendingRender = true; return; }
+    render();
   };
-  function renderWeek(events) {
-    const box = el('section', grid, null, 'weekBox monthBox');
-    const head = el('header', box);
-    const start = new Date(selectedDay + 'T12:00');
-    start.setDate(start.getDate() - (start.getDay() + 6) % 7);
-    const end = new Date(start);
-    end.setDate(end.getDate() + 6);
-    el('h2', head, new Intl.DateTimeFormat(undefined, {month:'short',day:'numeric',year:'numeric'}).formatRange(start,end));
-    for (const [delta, label, title] of [[-1,'‹','Previous week'],[0,'Today','Today'],[1,'›','Next week']]) {
-      const b = button(head, label, () => {
-        month = delta ? new Date(selectedDay + 'T12:00') : new Date();
-        month.setDate(month.getDate() + delta * 7);
-        selectedDay = W.localKey(month);
-        render();
-        $('weekStep' + delta).focus({preventScroll:true});
-      }, 'ghost');
-      b.id = 'weekStep' + delta;
-      b.setAttribute('aria-label', title);
-    }
-    for (let d = new Date(start); d <= end; d.setDate(d.getDate()+1)) {
-      const key = W.localKey(d);
-      const line = el('section', box, null, 'weekDay');
-      const label = el('strong', line, d.toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'}));
-      if (key === today) label.setAttribute('aria-current','date');
-      const list = el('div', line, null, 'dayAgenda');
-      for (const e of events) if (e.key === key) agendaRow(list, e);
-      if (!list.childElementCount) el('span', list, '—', 'hubMuted');
-      const add = button(line, '+', () => { edit('tasks'); $('hubDue').value = key; }, 'ghost');
-      add.title = 'Add task for ' + W.fullDate(key);
-      add.setAttribute('aria-label', add.title);
-    }
+  const periodText = () => {
+    if (calMode === 'month') return dateOf(selectedDay).toLocaleDateString(undefined, {month: 'long', year: 'numeric'});
+    const days = W.weekDays(selectedDay);
+    return new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric', year: 'numeric'}).formatRange(dateOf(days[0]), dateOf(days[6]));
+  };
+  // WebKit doesn't focus a clicked button, so a redraw names the control that keeps focus.
+  function redrawFocusing(key) {
+    render();
+    home.querySelector(`[data-focus="${key}"]`)?.focus({preventScroll: true});
+  }
+  function step(delta) {
+    selectedDay = delta === 0 ? today : calMode === 'month' ? W.addMonths(selectedDay, delta) : W.addDays(selectedDay, 7 * delta);
+    redrawFocusing(delta < 0 ? 'cal:prev' : delta > 0 ? 'cal:next' : 'cal:today');
   }
   function renderCalendar() {
-    const events = agenda();
     const bar = el('div', grid, null, 'calBar');
-    for (const mode of ['Week', 'Month']) {
-      button(bar, mode, () => {
-        weekMode = mode === 'Week';
-        month = new Date(selectedDay + 'T12:00');
-        render();
-      }, 'ghost').setAttribute('aria-pressed', weekMode === (mode === 'Week'));
-    }
-    if (window.webkit?.messageHandlers?.churchCalendar) {
-      const linked = calendarStatus === 'connected';
-      el('small', bar, linked ? calendarRows.length + ' VF deadlines' : calendarStatus, 'hubMuted');
-      button(bar, linked ? 'Disconnect' : 'Connect calendar', () => calendarRequest(linked ? 'disconnect' : 'connect'), 'ghost');
-    }
-    if (weekMode) return renderWeek(events);
-    const monthBox = el('section', grid, null, 'monthBox');
-    const head = el('header', monthBox);
-    el('h2', head, month.toLocaleDateString(undefined, {month:'long', year:'numeric'}));
-    function move(delta) {
-      month = delta ? new Date(month.getFullYear(), month.getMonth() + delta, 1, 12) : new Date();
-      selectedDay = W.localKey(month);
-      render();
-      document.getElementById('monthStep' + delta)?.focus({preventScroll:true});
-    }
-    for (const [step, label, title] of [[-1,'‹','Previous month'], [0,'Today','Today'], [1,'›','Next month']]) {
-      const b = button(head, label, () => move(step), 'ghost');
-      b.id = 'monthStep' + step;
-      b.setAttribute('aria-label', title);
-    }
-    const days = el('div', monthBox, null, 'monthDays');
-    const first = new Date(month.getFullYear(), month.getMonth(), 1, 12);
-    for (let d = 0; d < 7; d++) el('small', days, new Date(2023,0,1+d).toLocaleDateString(undefined,{weekday:'short'}));
-    const agendaBox = el('section', grid, null, 'dayAgenda');
-    function select(key) {
-      selectedDay = key;
-      for (const b of days.querySelectorAll('button')) b.setAttribute('aria-pressed', b.dataset.key === key);
-      agendaBox.replaceChildren();
-      el('h2', agendaBox, W.fullDate(key));
-      const matches = events.filter(e => e.key === key);
-      if (!matches.length) el('p', agendaBox, 'Nothing scheduled', 'muted');
-      for (const e of matches) {
-        agendaRow(agendaBox, e);
+    const period = el('h1', bar, periodText(), 'calPeriod');
+    period.setAttribute('aria-live', 'polite');
+    const stepBox = el('div', bar, null, 'calSteps');
+    const unit = calMode === 'month' ? 'month' : 'week';
+    focusKey(iconButton(stepBox, ICONS.back, 'Previous ' + unit, () => step(-1)), 'cal:prev');
+    focusKey(button(stepBox, 'Today', () => step(0), 'ghost calToday'), 'cal:today').title = 'Go to today';
+    focusKey(iconButton(stepBox, ICONS.next, 'Next ' + unit, () => step(1)), 'cal:next');
+    const end = el('div', bar, null, 'calEnd');
+    if (bridge() || calendarStatus === 'connected' || calendarRows.length) {
+      if (calendarStatus === 'connected' || calendarRows.length) {
+        const status = focusKey(button(end, calendarStale ? 'Not current' : 'Church calendar', e => { if (opening(e.currentTarget)) statusMenu(e.currentTarget); },
+          'ghost calStatus' + (calendarStale ? ' stale' : '')), 'cal:status');
+        icon(status, ICONS.status);
+        status.setAttribute('aria-haspopup', 'dialog');
+        status.title = calendarStale ? 'The church calendar couldn’t be read just now' : 'Church calendar: details and settings';
+      } else {
+        // Disconnected: Connect stays in view, with any reason it couldn't connect.
+        if (calendarStatus) el('small', end, calendarStatus, 'hubMuted calProblem');
+        focusKey(button(end, 'Connect calendar', () => calendarRequest('connect'), 'ghost'), 'cal:connect');
       }
-      button(agendaBox, '+ New task', () => { edit('tasks'); $('hubDue').value = key; }, 'ghost');
     }
-    for (let d = new Date(first); d.getMonth() === month.getMonth(); d.setDate(d.getDate()+1)) {
-      const key = W.localKey(d);
-      const count = events.filter(e => e.key === key).length;
-      const cell = button(days, String(d.getDate()), () => select(key), 'dayButton');
-      cell.dataset.key = key;
-      if (d.getDate() === 1) cell.style.gridColumnStart = String(d.getDay()+1);
-      if (key === today) cell.setAttribute('aria-current', 'date');
-      if (count) cell.classList.add('hasEvents');
-      cell.setAttribute('aria-label', W.fullDate(key) + (count ? ', ' + count + ' scheduled' : ''));
+    focusKey(button(end, calMode === 'month' ? 'View the week' : 'Back to month', () => {
+      calMode = calMode === 'month' ? 'week' : 'month';
+      redrawFocusing('cal:mode');
+    }, 'ghost calMode'), 'cal:mode');
+    const add = focusKey(iconButton(end, ICONS.plus, 'Add for ' + W.fullDate(selectedDay), e => addMenu(e.currentTarget, selectedDay), 'primary'), 'cal:add');
+    add.setAttribute('aria-haspopup', 'menu');
+    if (calMode === 'month') renderMonth(); else renderWeek();
+  }
+  function statusMenu(anchor) {
+    const box = pop(anchor, 'hubMenu calStatusPop', 'Church calendar');
+    el('h3', box, 'Church calendar', 'hubPopTitle');
+    el('p', box, `Reads tagged VF deadlines from the calendar you chose on this Mac: ${calendarRows.length} right now.`);
+    if (calendarRead) el('p', box, (calendarStale ? 'Last good read at ' : 'Last read at ') + readTime() + '.', 'hubMuted');
+    if (calendarStale) el('p', box, 'Couldn’t read it just now: ' + calendarStale, 'hubSource failed');
+    el('p', box, 'Slack and Chaser changes reach that calendar through the hourly sync, so reading it again can’t fetch them any sooner.', 'hubMuted');
+    const actions = el('div', box, null, 'hubPopActions');
+    const act = (label, run, cls = 'ghost') => button(actions, label, () => { closePops(); run(); }, cls);
+    act('Read again', () => calendarRequest('refresh'), 'primary').dataset.first = '';
+    if (bridge()) {
+      act('Change calendar', () => calendarRequest('connect'));
+      act('Disconnect', () => calendarRequest('disconnect'));
     }
-    select(selectedDay || today);
+    if (state?.chaserLink) act('My tasks in Chaser', () => window.open(state.chaserLink, '_blank', 'noopener'));
+    place(box, anchor);
+  }
+  function itemButton(parent, item, cls) {
+    const overdue = item.kind === 'task' && item.day < today;
+    const b = button(parent, '', e => {
+      e.stopPropagation();
+      if (item.kind === 'service') serviceDetail(item.service, e.currentTarget);
+      else detail(item.row, e.currentTarget);
+    }, cls + ' ' + item.kind + (overdue ? ' overdue' : ''));
+    focusKey(b, 'item:' + item.id);
+    // An all-day deadline gets a short leading stroke; a service its real time. Overdue says so in text too.
+    if (overdue) el('span', b, '!', 'calFlag');
+    if (item.time) el('span', b, clock(item.time), 'calTime');
+    el('span', b, item.title, 'calTitle');
+    const label = `${item.title}${item.time ? ', ' + clock(item.time) : ', all day'}${overdue ? ', overdue' : ''}${item.row?.source ? ', from ' + item.row.source : ''}`;
+    b.setAttribute('aria-label', label);
+    b.title = (item.time ? clock(item.time) + ' ' : '') + item.title;
+    b.setAttribute('aria-haspopup', 'dialog');
+    return b;
+  }
+  function openDay(key, anchor) {
+    if (!opening(anchor)) return;
+    const box = pop(anchor, 'dayPop', W.fullDate(key));
+    el('h3', box, W.fullDate(key), 'hubPopTitle');
+    const list = el('div', box, null, 'dayPopList');
+    const here = itemsByDay[key] || [];
+    if (!here.length) el('p', list, 'Nothing scheduled.', 'hubMuted');
+    here.forEach((item, i) => { const b = itemButton(list, item, 'calItem wide'); if (!i) b.dataset.first = ''; });
+    const actions = el('div', box, null, 'hubPopActions');
+    button(actions, 'View the week', () => { closePops(false); selectedDay = key; calMode = 'week'; render(); }, 'ghost');
+    const add = button(actions, 'Add…', e => addMenu(e.currentTarget, key), 'ghost');
+    add.setAttribute('aria-haspopup', 'menu');
+    if (!here.length) add.dataset.first = '';
+    place(box, anchor);
+  }
+
+  // Month: complete weeks, titles inside the dates, "+N more" counted from the room each cell really has.
+  let monthBody = null, monthRoom = -1;
+  function renderMonth() {
+    const weeks = W.monthWeeks(selectedDay);
+    const box = el('div', grid, null, 'calMonth');
+    box.setAttribute('role', 'grid');
+    box.setAttribute('aria-label', periodText());
+    const head = el('div', box, null, 'calWeekdays');
+    head.setAttribute('role', 'row');
+    for (const key of weeks[0]) {
+      const name = el('span', head, dateOf(key).toLocaleDateString(undefined, {weekday: 'short'}));
+      name.setAttribute('role', 'columnheader');
+      name.title = dateOf(key).toLocaleDateString(undefined, {weekday: 'long'});
+    }
+    monthBody = el('div', box, null, 'calWeeks rows' + weeks.length);
+    monthBody.style.gridTemplateRows = `repeat(${weeks.length}, minmax(var(--cal-row-min), 1fr))`;
+    for (const week of weeks) {
+      const row = el('div', monthBody, null, 'calWeek');
+      row.setAttribute('role', 'row');
+      for (const key of week) {
+        const cell = el('div', row, null, 'calCell');
+        cell.setAttribute('role', 'gridcell');
+        cell.dataset.day = key;
+        if (!W.sameMonth(key, selectedDay)) cell.classList.add('outside');
+        if (key === today) cell.classList.add('today');
+        const n = (itemsByDay[key] || []).length;
+        const num = focusKey(button(cell, String(+key.slice(8)), e => { e.stopPropagation(); showDay(key, e.currentTarget); }, 'calNum'), 'day:' + key);
+        num.setAttribute('aria-label', W.fullDate(key) + (n ? `, ${n} scheduled` : ', nothing scheduled') + (key === today ? ', today' : ''));
+        num.setAttribute('aria-haspopup', 'dialog');
+        if (key === today) num.setAttribute('aria-current', 'date');
+        num.onkeydown = e => dayKeys(e, key);
+        el('div', cell, null, 'calItems');
+        // Empty space selects the date. It never creates anything.
+        cell.onclick = () => select(key);
+      }
+    }
+    markSelected();
+    monthRoom = -1;
+  }
+  function markSelected() {
+    for (const cell of grid.querySelectorAll('.calCell')) {
+      const on = cell.dataset.day === selectedDay;
+      cell.classList.toggle('selected', on);
+      cell.setAttribute('aria-selected', String(on));
+      cell.querySelector('.calNum').tabIndex = on ? 0 : -1;
+    }
+    const add = grid.querySelector('[data-focus="cal:add"]');
+    if (add) { add.title = 'Add for ' + W.fullDate(selectedDay); add.setAttribute('aria-label', add.title); }
+  }
+  function select(key) {
+    if (key === selectedDay) return;
+    const moved = !W.sameMonth(key, selectedDay);
+    selectedDay = key;
+    if (moved && calMode === 'month') render();   // an adjacent month's date opens that month
+    else markSelected();
+  }
+  function showDay(key, anchor) {
+    if (!opening(anchor)) return;
+    const moved = calMode === 'month' && !W.sameMonth(key, selectedDay);
+    select(key);
+    openDay(key, moved ? grid.querySelector(`[data-focus="day:${key}"]`) : anchor);
+  }
+  // Arrows move a day or a week, Home/End to the week's ends, Page Up/Down a month; Enter opens the day.
+  function dayKeys(e, key) {
+    const moves = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7};
+    let next = '';
+    if (e.key in moves) next = W.addDays(key, moves[e.key]);
+    else if (e.key === 'Home') next = W.weekStart(key);
+    else if (e.key === 'End') next = W.addDays(W.weekStart(key), 6);
+    else if (e.key === 'PageUp' || e.key === 'PageDown') next = W.addMonths(key, e.key === 'PageUp' ? -1 : 1);
+    if (!next) return;
+    e.preventDefault();
+    select(next);
+    grid.querySelector(`[data-focus="day:${next}"]`)?.focus({preventScroll: true});
+  }
+  // How many titles fit, measured from the real cell and line heights. Only redone when that number changes.
+  function fillMonth(force) {
+    if (!monthBody?.isConnected) return;
+    const cell = monthBody.querySelector('.calCell'), list = cell?.querySelector('.calItems');
+    if (!cell || !cell.clientHeight) return;
+    const probe = el('button', list, 'Ag', 'calItem');
+    const line = probe.offsetHeight + parseFloat(getComputedStyle(list).rowGap || 0);
+    probe.remove();
+    const room = Math.max(0, Math.floor((list.clientHeight + parseFloat(getComputedStyle(list).rowGap || 0)) / Math.max(1, line)));
+    if (!force && room === monthRoom) return;
+    monthRoom = room;
+    for (const c of monthBody.querySelectorAll('.calCell')) {
+      const box = c.querySelector('.calItems'), key = c.dataset.day, here = itemsByDay[key] || [];
+      const fit = W.cellFit(here.length, room);
+      box.replaceChildren();
+      here.slice(0, fit.show).forEach(item => itemButton(box, item, 'calItem'));
+      if (fit.more) {
+        const more = focusKey(button(box, fit.show ? `+${fit.more} more` : (fit.more === 1 ? '1 item' : fit.more + ' items'),
+          e => { e.stopPropagation(); showDay(key, e.currentTarget); }, 'calMore'), 'more-day:' + key);
+        more.setAttribute('aria-label', `${fit.more} more on ${W.fullDate(key)}`);
+        more.setAttribute('aria-haspopup', 'dialog');
+      }
+    }
+  }
+
+  // Week: seven aligned days, all-day deadlines above one rule and timed services below. Narrow windows keep
+  // all seven dates in one strip with counts, and the selected day's list below it.
+  let weekNarrow = false;
+  const isNarrow = () => canvas.clientWidth < 700;
+  function renderWeek() {
+    const days = W.weekDays(selectedDay);
+    weekNarrow = isNarrow();
+    const box = el('div', grid, null, 'calWeekView' + (weekNarrow ? ' narrow' : ''));
+    box.setAttribute('aria-label', periodText());
+    const columns = el('div', box, null, 'calWeekCols');
+    for (const key of days) {
+      const here = itemsByDay[key] || [];
+      const col = el('section', columns, null, 'calDay' + (key === today ? ' today' : '') + (key === selectedDay ? ' selected' : ''));
+      col.dataset.day = key;
+      const head = focusKey(button(col, '', () => { selectedDay = key; weekNarrow ? render() : markWeek(); }, 'calDayHead'), 'wday:' + key);
+      el('span', head, dateOf(key).toLocaleDateString(undefined, {weekday: 'short'}), 'calDayName');
+      el('span', head, String(+key.slice(8)), 'calDayNum');
+      if (weekNarrow) el('span', head, here.length ? String(here.length) : '', 'calDayCount');
+      head.setAttribute('aria-label', W.fullDate(key) + (here.length ? `, ${here.length} scheduled` : ', nothing scheduled') + (key === today ? ', today' : ''));
+      head.setAttribute('aria-pressed', String(key === selectedDay));
+      if (key === today) head.setAttribute('aria-current', 'date');
+      if (weekNarrow) continue;
+      dayLists(col, here);
+    }
+    if (weekNarrow) {
+      const list = el('section', box, null, 'calDayList');
+      el('h2', list, W.fullDate(selectedDay), 'hubGroup');
+      const here = itemsByDay[selectedDay] || [];
+      if (!here.length) el('p', list, 'Nothing scheduled.', 'hubMuted');
+      dayLists(list, here);
+    }
+  }
+  function dayLists(parent, here) {
+    const allDay = here.filter(i => !i.time), timed = here.filter(i => i.time);
+    if (allDay.length) { const l = el('div', parent, null, 'calAllDay'); allDay.forEach(i => itemButton(l, i, 'calItem wrap')); }
+    if (allDay.length && timed.length) el('hr', parent, null, 'calRule');
+    if (timed.length) { const l = el('div', parent, null, 'calTimed'); timed.forEach(i => itemButton(l, i, 'calItem wrap')); }
+  }
+  function markWeek() {
+    for (const col of grid.querySelectorAll('.calDay')) {
+      const on = col.dataset.day === selectedDay;
+      col.classList.toggle('selected', on);
+      col.querySelector('.calDayHead').setAttribute('aria-pressed', String(on));
+    }
+    markSelected();
   }
 
   function renderServices(now) {
@@ -665,17 +1182,26 @@
   }
   function fit() {
     fitFrame = 0;
+    if (page !== 'home') return;
+    if (view === 'Calendar') {
+      // Resizing only refills titles when the room per cell changes, and a week only redraws when it
+      // crosses between columns and the narrow strip.
+      if (calMode === 'month') fillMonth(false);
+      else if (isNarrow() !== weekNarrow && !pops.length) render();
+      return;
+    }
     fitNow();
   }
   function fitNow() {
-    if (view !== 'Home' || page !== 'home' || !listNode || !moreButton || !canvas.clientHeight) return;
+    if (view !== 'Home' || page !== 'home' || !listNode || !footNode || !canvas.clientHeight) return;
     const rows = [...listNode.querySelectorAll('.hubRow')];
     const work = listNode.closest('.hubWork');
     asideNode.querySelector('.hubComing')?.remove();
     const service = !!asideNode.querySelector('.hubService');
     for (const node of listNode.children) node.hidden = false;
-    moreButton.hidden = false;
-    moreButton.textContent = 'View all ' + lastQueue.length + ' open tasks';
+    footNode.hidden = false;
+    todayLink.hidden = true;
+    moreButton.textContent = 'View all ' + lastQueue.length;
     // Measure once without optional context, and again at the actual final width when
     // a day summary appears. Reflowed titles must never push the footer under the dock.
     function measure(hasAside) {
@@ -689,7 +1215,7 @@
         prev = b;
         return entry;
       });
-      const footer = moreButton.getBoundingClientRect().bottom - prev;
+      const footer = footNode.getBoundingClientRect().bottom - prev;
       const reserve = [...work.querySelectorAll('.hubSource')].reduce((s, n) => s + n.offsetHeight + 10, 0);
       return W.fitCount(entries, canvas.clientHeight - (top - canvas.getBoundingClientRect().top + canvas.scrollTop) - reserve - 3, footer);
     }
@@ -697,21 +1223,26 @@
     let count = measure(wide && service);
     if (wide && !service && lastQueue[count]?.due) count = measure(true);
     const focused = rows.findIndex(r => r.contains(document.activeElement));
-    if (focused >= count) rows[count - 1]?.querySelector('button')?.focus({preventScroll:true});
+    if (focused >= count) rows[count - 1]?.querySelector('button')?.focus({preventScroll: true});
     rows.forEach((r, i) => {
       r.hidden = i >= count;
       if (r.hubHead) r.hubHead.hidden = i >= count;
     });
     const rest = lastQueue.length - count;
-    moreButton.hidden = rest <= 0;
-    moreButton.setAttribute('aria-label', 'View all ' + lastQueue.length + ' open tasks, ' + rest + ' not shown here');
+    const hiddenToday = lastQueue.slice(count).filter(r => r.bucket === 'today').length;
+    footNode.hidden = rest <= 0;
+    todayLink.hidden = !hiddenToday;
+    todayLink.textContent = hiddenToday === 1 ? '1 due today' : hiddenToday + ' due today';
+    todayLink.setAttribute('aria-label', `${hiddenToday} due today, not shown here`);
+    moreButton.textContent = `View all ${lastQueue.length} · ${rest} more`;
+    moreButton.setAttribute('aria-label', 'View all ' + lastQueue.length + ' overdue and due today, ' + rest + ' not shown here');
     if (wide) {
       const days = W.comingUp(lastQueue.slice(count), today, 4);
       if (days.length) {
         const box = el('div', asideNode, null, 'hubComing');
         el('span', box, 'Coming up', 'hubLabel');
         for (const d of days) {
-          const link = button(box, '', () => open('All tasks'), 'hubComingDay');
+          const link = button(box, '', () => open('Calendar', {day: d.due, mode: 'week'}), 'hubComingDay');
           el('span', link, d.label);
           el('span', link, d.count === 1 ? '1 task' : d.count + ' tasks', 'hubMuted');
           link.title = W.fullDate(d.due);
@@ -726,6 +1257,7 @@
   watch.observe($('hubError'));
   document.fonts?.ready.then(fitNow);
   window.addEventListener('focus', scheduleFit);
+  window.addEventListener('resize', () => { if (pops.length) closePops(false); placeMark(); });
 
   window.vf.renderHome = render;
   // Never watch Home's class to tidy up on leaving: 1.26.0 did, and the cleanup's own class write woke that
@@ -749,7 +1281,7 @@
   });
   // A new day (after sleep or at midnight) redraws the labels and order, but never under an edit.
   setInterval(() => {
-    if (W.localKey(new Date()) === today || page !== 'home' || dialog.open || saving) return;
+    if (W.localKey(new Date()) === today || page !== 'home' || dialog.open || saving || pops.length) return;
     if (grid.contains(document.activeElement)) return;
     render();
   }, 30000);

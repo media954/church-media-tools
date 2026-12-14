@@ -50,7 +50,9 @@
       if (!r || seen.has(r.key)) continue;
       seen.add(r.key);
       out.push({key: r.key, id: r.key, title: r.title, project: r.project || '', due: dueKey(r), done: !!r.done,
-        source: r.source || '', readOnly: true, link: r.link || '', task: null});
+        source: r.source || '', readOnly: true, link: r.link || '', task: null,
+        // Shown only when the source supplies it. Acknowledged never means done.
+        acknowledged: typeof r.acknowledged === 'boolean' ? r.acknowledged : null});
     }
     return out;
   }
@@ -109,5 +111,74 @@
     return out;
   }
 
-  root.VFWork = {dayNumber, localKey, dueKey, bucket, rows, queue, completed, dueLabel, fullDate, fitCount, comingUp};
+  // ---- Calendar arithmetic: date keys only, so daylight saving and time zones never move a day ----
+  const keyOf = n => { const d = new Date(n * 86400000); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`; };
+  const addDays = (key, n) => keyOf(dayNumber(key) + n);
+  // The same day n months on, clamped to that month's last day (Jan 31 + 1 month = Feb 28 or 29).
+  function addMonths(key, n) {
+    const m = DAY.exec(key);
+    const index = +m[1] * 12 + (+m[2] - 1) + n, y = Math.floor(index / 12), mo = index - y * 12;
+    const last = new Date(Date.UTC(y, mo + 1, 0)).getUTCDate();
+    return `${y}-${pad(mo + 1)}-${pad(Math.min(+m[3], last))}`;
+  }
+  // 0 = Sunday, as in the church's Google Calendar. Used for Month, Week, the mini month and keyboard moves.
+  const WEEK_START = 0;
+  const weekday = key => (dayNumber(key) + 4) % 7;   // 1970-01-01 was a Thursday
+  const weekStart = (key, start = WEEK_START) => addDays(key, -((weekday(key) - start + 7) % 7));
+  const weekDays = (key, start) => Array.from({length: 7}, (_, i) => addDays(weekStart(key, start), i));
+  // Complete weeks covering the month that holds key: 4, 5 or 6 rows of 7 keys, adjacent days included.
+  function monthWeeks(key, start = WEEK_START) {
+    const first = key.slice(0, 8) + '01', next = addMonths(first, 1);
+    const out = [];
+    for (let d = weekStart(first, start); d < next; d = addDays(d, 7)) out.push(weekDays(d, start));
+    return out;
+  }
+  const sameMonth = (a, b) => a.slice(0, 7) === b.slice(0, 7);
+
+  /* Everything dated, as calendar items: [{id, day, time, title, kind, row|service}]. Open tasks keep their own
+     due day (overdue never moves to today); services carry their local time. All-day first, then by time, then
+     by id, so equal titles stay separate and the order never shuffles. */
+  function calendarItems(openRows, services) {
+    const out = [];
+    for (const r of openRows || []) if (r.due && !r.done) out.push({id: r.key, day: r.due, time: '', title: r.title, kind: 'task', row: r});
+    (services || []).forEach((s, i) => {
+      const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(s.when || '');
+      if (m) out.push({id: 'service:' + i, day: m[1], time: m[2], title: s.title, kind: 'service', service: s});
+    });
+    return out.sort((a, b) => a.day.localeCompare(b.day) || (a.time ? 1 : 0) - (b.time ? 1 : 0)
+      || a.time.localeCompare(b.time) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+  const byDay = items => items.reduce((map, item) => ((map[item.day] ||= []).push(item), map), {});
+
+  // How a month cell shows n items when `room` titles fit: never a dot alone, "+N more" counts exactly the hidden.
+  function cellFit(n, room) {
+    if (n <= room) return {show: n, more: 0};
+    if (room <= 1) return {show: 0, more: n};
+    return {show: room - 1, more: n - room + 1};
+  }
+
+  // ---- My tasks: one filter model for the list, its counts and Home's View all ----
+  const FILTER = {status: 'open', due: 'any', source: 'any', project: '', starred: false, text: ''};
+  function inDue(row, due, today) {
+    if (due === 'any') return true;
+    const b = bucket(row, today);
+    if (due === 'attention') return b === 'overdue' || b === 'today';
+    if (due === 'week') return b !== 'none' && dayNumber(row.due) >= dayNumber(weekStart(today))
+      && dayNumber(row.due) < dayNumber(weekStart(today)) + 7;
+    return b === due;   // overdue, today, upcoming, none
+  }
+  function filterRows(list, f, today, stars) {
+    const text = (f.text || '').trim().toLowerCase();
+    return list.filter(r => (f.status === 'all' || (f.status === 'done') === !!r.done)
+      && inDue(r, f.due, today)
+      && (f.source === 'any' || (f.source === 'local' ? !r.readOnly : r.source === f.source))
+      && (!f.project || r.project === f.project)
+      && (!f.starred || (stars || []).includes(r.key))
+      && (!text || (r.title + ' ' + r.project + ' ' + r.source).toLowerCase().includes(text)));
+  }
+  const isDefault = f => Object.keys(FILTER).every(k => f[k] === FILTER[k]);
+
+  root.VFWork = {dayNumber, localKey, dueKey, bucket, rows, queue, completed, dueLabel, fullDate, fitCount, comingUp,
+    addDays, addMonths, weekday, weekStart, weekDays, monthWeeks, sameMonth, calendarItems, byDay, cellFit,
+    FILTER, filterRows, isDefault, WEEK_START};
 })(typeof window !== 'undefined' ? window : globalThis);

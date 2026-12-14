@@ -192,7 +192,7 @@ function enter(selectors, direction) {
     entrance.push(element.animate([
       {opacity: .2, transform: 'translateX(' + x + 'px)'},
       {opacity: 1, transform: 'translateX(0px)'}
-    ], {duration: ms(240), delay: ms(step * 14), easing: 'cubic-bezier(.2,.78,.24,1)', fill: 'backwards'}));
+    ], {duration: ms(180), delay: ms(step * 12), easing: 'cubic-bezier(.2,.78,.24,1)', fill: 'backwards'}));
   }
 }
 
