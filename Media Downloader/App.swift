@@ -1,3 +1,4 @@
+import EventKit
 import Cocoa
 import UniformTypeIdentifiers
 import WebKit
@@ -41,6 +42,87 @@ class DropWebView: WKWebView {
  }
 }
 class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+ private let store = EKEventStore()
+ private let calendarKey = "VFChurchCalendar"
+ private var reading = false
+ private func calendarResult(_ status:String, _ rows:[[String:String]] = []) {
+  (web as? DropWebView)?.call("vfCalendarResult", [["status":status,"rows":rows]])
+ }
+ private func churchCalendar(_ action:String) {
+  let prefs = UserDefaults.standard
+  if action == "disconnect" {
+   prefs.removeObject(forKey:calendarKey)
+   calendarResult("")
+   return
+  }
+  let id = prefs.string(forKey:calendarKey)
+  if action != "connect" && id == nil { return }
+  let status = EKEventStore.authorizationStatus(for:.event)
+  let granted:Bool
+  if #available(macOS 14, *) { granted = status == .fullAccess }
+  else { granted = status == .authorized }
+  if !granted {
+   let denied = "Allow Calendar access in System Settings → Privacy & Security → Calendars."
+   guard action == "connect", status != .denied, status != .restricted else { calendarResult(denied); return }
+   let reply:(Bool, Error?) -> Void = { ok, _ in
+    DispatchQueue.main.async {
+     if ok { self.churchCalendar("connect") } else { self.calendarResult(denied) }
+    }
+   }
+   if #available(macOS 14, *) { store.requestFullAccessToEvents(completion:reply) }
+   else { store.requestAccess(to:.event,completion:reply) }
+   return
+  }
+  if action == "connect" {
+   let calendars = store.calendars(for:.event)
+   let alert = NSAlert()
+   alert.messageText = "Choose your church calendar"
+   alert.informativeText = "Select the Google calendar that holds your VF deadlines. If it’s missing, enable Calendars for your Google account in System Settings → Internet Accounts."
+   let menu = NSPopUpButton(frame:NSRect(x:0,y:0,width:330,height:28))
+   menu.addItem(withTitle:"Choose calendar…")
+   for (i, cal) in calendars.enumerated() {
+    menu.addItem(withTitle:"\(i+1). \(cal.title) — \(cal.source.title)")
+   }
+   alert.accessoryView = menu
+   alert.addButton(withTitle:"Connect")
+   alert.addButton(withTitle:"Cancel")
+   alert.beginSheetModal(for:window) { response in
+    guard response == .alertFirstButtonReturn, menu.indexOfSelectedItem > 0 else { return }
+    prefs.set(calendars[menu.indexOfSelectedItem-1].calendarIdentifier,forKey:self.calendarKey)
+    self.churchCalendar("refresh")
+   }
+   return
+  }
+  guard !reading, let selected = id else { return }
+  reading = true
+  DispatchQueue.global(qos:.utility).async {
+   let rows = self.deadlines(selected)
+   DispatchQueue.main.async {
+    self.reading = false
+    guard prefs.string(forKey:self.calendarKey) == selected else { self.churchCalendar("refresh"); return }
+    self.calendarResult(rows == nil ? "Calendar unavailable. Choose your church calendar again." : "connected",rows ?? [])
+   }
+  }
+ }
+ private func deadlines(_ id:String) -> [[String:String]]? {
+  guard let cal = store.calendar(withIdentifier:id) else { return nil }
+  let now = Date(), gregorian = Calendar(identifier:.gregorian)
+  let query = store.predicateForEvents(withStart:gregorian.date(byAdding:.year,value:-2,to:now)!,
+   end:gregorian.date(byAdding:.year,value:1,to:now)!,calendars:[cal])
+  let date = DateFormatter()
+  date.locale = Locale(identifier:"en_US_POSIX")
+  date.dateFormat = "yyyy-MM-dd"
+  return store.events(matching:query).compactMap { event in
+   guard event.isAllDay, let title = event.title, title.hasPrefix("VF • "),
+    let notes = event.notes else { return nil }
+   let lines = notes.components(separatedBy:.newlines).filter { !$0.isEmpty }
+   guard lines.count >= 2, lines[0].hasPrefix("VF-MEDIA-TASK:"),
+    let url = URL(string:lines[1]), url.scheme == "https", let host = url.host,
+    host == "slack.com" || host.hasSuffix(".slack.com") else { return nil }
+   return ["key":lines[0],"title":String(title.dropFirst(5)),"due":date.string(from:event.startDate),
+    "source":"Slack","link":url.absoluteString]
+  }
+ }
  var window:NSWindow!; var web:WKWebView!; var process:Process?; var pipe:Pipe?; var initialPageLoaded=false
  func applicationDidFinishLaunching(_ notification:Notification) {
   let menu=NSMenu(); let appItem=NSMenuItem(); menu.addItem(appItem); let appMenu=NSMenu(); appItem.submenu=appMenu
@@ -54,7 +136,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
   let fullScreen = viewMenu.addItem(withTitle:"Toggle Full Screen",action:#selector(NSWindow.toggleFullScreen(_:)),keyEquivalent:"f")
   fullScreen.keyEquivalentModifierMask = [.command,.control]
   NSApp.mainMenu=menu
-  let config=WKWebViewConfiguration();config.mediaTypesRequiringUserActionForPlayback=[];config.userContentController.add(self,name:"chooseFolder");config.userContentController.add(self,name:"chooseFile");config.userContentController.add(self,name:"openFolder");config.userContentController.add(self,name:"quitForUpdate")
+  let config=WKWebViewConfiguration();config.mediaTypesRequiringUserActionForPlayback=[];config.userContentController.add(self,name:"chooseFolder");config.userContentController.add(self,name:"chooseFile");config.userContentController.add(self,name:"openFolder");config.userContentController.add(self,name:"quitForUpdate");config.userContentController.add(self,name:"churchCalendar")
   web=DropWebView(frame:.zero,configuration:config); web.navigationDelegate=self; web.underPageBackgroundColor=NSColor(white:0.13,alpha:1)
   window=NSWindow(contentRect:NSRect(x:0,y:0,width:1200,height:820),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
   window.appearance=NSAppearance(named:.darkAqua);window.title="Media Tools";window.minSize=NSSize(width:760,height:620);window.collectionBehavior.insert(.fullScreenPrimary);window.contentView=web;window.center();window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
@@ -135,6 +217,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
     guard response == .OK,let url=panel.url else{return}
     NSWorkspace.shared.open(url)
    }
+  case "churchCalendar":
+   if let action = message.body as? String { churchCalendar(action) }
   case "quitForUpdate":
    NSApp.terminate(nil)
   default:

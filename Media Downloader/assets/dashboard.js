@@ -1,4 +1,4 @@
-// Home: "My work", one ordered list of this person's tasks, plus Projects, Services and Calendar. The server owns
+// Home: "Today", one ordered list of this person's tasks, plus Projects, Services and Calendar. The server owns
 // persistence because the web view's port changes on launch; the ordering rules are in work.js (VFWork).
 (() => {
   const W = window.VFWork;
@@ -193,9 +193,11 @@
     const fromView = view, wasHome = page === 'home';
     selectedProject = name === 'Projects' && target ? target : '';
     if (name === 'Calendar' && target) {
+      weekMode = false;
       selectedDay = target;
       month = new Date(target + 'T12:00');
     } else if (name === 'Calendar' && (view !== name || !selectedDay)) {
+      weekMode = true;
       month = new Date();
       selectedDay = W.localKey(month);
     }
@@ -307,7 +309,7 @@
     today = W.localKey(now);
     const isHome = view === 'Home';
     $('hubDate').textContent = now.toLocaleDateString(undefined, {weekday: 'long', month: 'long', day: 'numeric'});
-    $('hubTitle').textContent = isHome ? 'My work' : view === 'Projects' && selectedProject ? selectedProject : view;
+    $('hubTitle').textContent = isHome ? 'Today' : view === 'Projects' && selectedProject ? selectedProject : view;
     profileButton.title = state?.displayName || 'Set your name';
     profileButton.setAttribute('aria-label', 'Profile: ' + profileButton.title);
     profileButton.disabled = !state || saving;
@@ -336,11 +338,12 @@
       else el('p', grid, 'Loading your work…', 'hubMuted hubLoading');
       return;
     }
-    const all = W.rows(state.tasks, state.remote);
+    const all = W.rows(state.tasks, [...(state.remote || []), ...calendarRows]);
     const queue = W.queue(all, today);
-    lastQueue = queue;
+    allOpen = queue;
+    lastQueue = isHome ? queue.filter(t => t.bucket === 'overdue' || t.bucket === 'today') : queue;
     create.hidden = isHome && !all.length;
-    if (isHome) renderHome(all, queue, now);
+    if (isHome) renderHome(all, lastQueue, now);
     else if (view === 'All tasks') renderAll(all, queue);
     else if (view === 'Projects') renderProjects(all);
     else if (view === 'Calendar') renderCalendar();
@@ -352,7 +355,7 @@
   }
 
   function sourceLine(parent) {
-    // Only sources that are actually set up get a line; none is connected in this version.
+
     for (const s of state.sources || []) {
       if (s.state === 'not-connected') continue;
       const line = el('p', parent, null, 'hubSource' + (s.state === 'error' ? ' failed' : ''));
@@ -372,9 +375,11 @@
     }
     const work = el('div', grid, null, 'hubWork');
     const main = el('section', work, null, 'hubMain');
-    main.setAttribute('aria-label', 'My work');
+    main.setAttribute('aria-label', 'Today');
     if (!all.length) {
       emptyNote(main, 'No tasks yet', 'Add a task to get started.', () => edit('tasks'), 'Add a task');
+     } else if (!queue.length && allOpen.length) {
+      emptyNote(main, 'Nothing due today', 'Upcoming and undated work is in All tasks.', () => open('All tasks'), 'View all tasks');
     } else if (!queue.length) {
       const done = W.completed(all).length;
       emptyNote(main, 'All done', 'You can reopen completed tasks in All tasks.',
@@ -479,7 +484,7 @@
       holder.setAttribute('role', 'list');
       for (const row of done) taskRow(holder, row, done);
     }
-    el('p', main, 'Tasks here are kept on this Mac. Chaser and Slack aren’t connected to Media Tools yet.', 'hubMuted hubFootnote');
+    el('p', main, 'Local tasks stay on this Mac. Open synced deadlines in Slack to update them.', 'hubMuted hubFootnote');
   }
 
   function renderProjects(all) {
@@ -514,12 +519,80 @@
 
   // A single calendar drawing from dated work and the existing local schedule.
   function agenda() {
-    const items = lastQueue.filter(t => t.due).map(t => ({key: t.due, title: t.title, task: t}));
+    const items = allOpen.filter(t => t.due).map(t => ({key: t.due, title: t.title, task: t}));
     for (const s of state.services) items.push({key: s.when.slice(0, 10), title: s.title, service: s});
     return items.sort((a, b) => (a.service?.when || a.key).localeCompare(b.service?.when || b.key));
   }
+  function agendaRow(agendaBox, e) {
+    const row = button(agendaBox, '', () => {
+      if (e.service) edit('services', e.service);
+      else if (!e.task.readOnly) edit('tasks', e.task.task);
+      else if (e.task.link) window.open(e.task.link, '_blank', 'noopener');
+    }, 'agendaItem');
+    row.disabled = !!e.task?.readOnly && !e.task.link;
+    el('strong', row, e.title);
+    el('small', row, e.service ? hour(e.service) + ' · Service' : e.task.source || e.task.project || 'Task');
+  }
+  let calendarRows = [], calendarStatus = '', weekMode = true, allOpen = [];
+  function calendarRequest(action) {
+    window.webkit?.messageHandlers?.churchCalendar?.postMessage(action);
+  }
+  window.vfCalendarResult = ({status, rows}) => {
+    if (calendarStatus === status && JSON.stringify(calendarRows) === JSON.stringify(rows)) return;
+    calendarStatus = status;
+    calendarRows = rows;
+    if (page !== 'home' || saving) return;
+    if (dialog.open) dialog.addEventListener('close', render, {once:true});
+    else render();
+  };
+  function renderWeek(events) {
+    const box = el('section', grid, null, 'weekBox monthBox');
+    const head = el('header', box);
+    const start = new Date(selectedDay + 'T12:00');
+    start.setDate(start.getDate() - (start.getDay() + 6) % 7);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 6);
+    el('h2', head, new Intl.DateTimeFormat(undefined, {month:'short',day:'numeric',year:'numeric'}).formatRange(start,end));
+    for (const [delta, label, title] of [[-1,'‹','Previous week'],[0,'Today','Today'],[1,'›','Next week']]) {
+      const b = button(head, label, () => {
+        month = delta ? new Date(selectedDay + 'T12:00') : new Date();
+        month.setDate(month.getDate() + delta * 7);
+        selectedDay = W.localKey(month);
+        render();
+        $('weekStep' + delta).focus({preventScroll:true});
+      }, 'ghost');
+      b.id = 'weekStep' + delta;
+      b.setAttribute('aria-label', title);
+    }
+    for (let d = new Date(start); d <= end; d.setDate(d.getDate()+1)) {
+      const key = W.localKey(d);
+      const line = el('section', box, null, 'weekDay');
+      const label = el('strong', line, d.toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'}));
+      if (key === today) label.setAttribute('aria-current','date');
+      const list = el('div', line, null, 'dayAgenda');
+      for (const e of events) if (e.key === key) agendaRow(list, e);
+      if (!list.childElementCount) el('span', list, '—', 'hubMuted');
+      const add = button(line, '+', () => { edit('tasks'); $('hubDue').value = key; }, 'ghost');
+      add.title = 'Add task for ' + W.fullDate(key);
+      add.setAttribute('aria-label', add.title);
+    }
+  }
   function renderCalendar() {
     const events = agenda();
+    const bar = el('div', grid, null, 'calBar');
+    for (const mode of ['Week', 'Month']) {
+      button(bar, mode, () => {
+        weekMode = mode === 'Week';
+        month = new Date(selectedDay + 'T12:00');
+        render();
+      }, 'ghost').setAttribute('aria-pressed', weekMode === (mode === 'Week'));
+    }
+    if (window.webkit?.messageHandlers?.churchCalendar) {
+      const linked = calendarStatus === 'connected';
+      el('small', bar, linked ? calendarRows.length + ' VF deadlines' : calendarStatus, 'hubMuted');
+      button(bar, linked ? 'Disconnect' : 'Connect calendar', () => calendarRequest(linked ? 'disconnect' : 'connect'), 'ghost');
+    }
+    if (weekMode) return renderWeek(events);
     const monthBox = el('section', grid, null, 'monthBox');
     const head = el('header', monthBox);
     el('h2', head, month.toLocaleDateString(undefined, {month:'long', year:'numeric'}));
@@ -546,14 +619,7 @@
       const matches = events.filter(e => e.key === key);
       if (!matches.length) el('p', agendaBox, 'Nothing scheduled', 'muted');
       for (const e of matches) {
-        const row = button(agendaBox, '', () => {
-          if (e.service) edit('services', e.service);
-          else if (!e.task.readOnly) edit('tasks', e.task.task);
-          else if (e.task.link) window.open(e.task.link, '_blank', 'noopener');
-        }, 'agendaItem');
-        row.disabled = !!e.task?.readOnly && !e.task.link;
-        el('strong', row, e.title);
-        el('small', row, e.service ? hour(e.service) + ' · Service' : e.task.project || 'Task');
+        agendaRow(agendaBox, e);
       }
       button(agendaBox, '+ New task', () => { edit('tasks'); $('hubDue').value = key; }, 'ghost');
     }
@@ -692,4 +758,8 @@
   tab('home');
   render();
   load();
+  const refreshCalendar = () => calendarRequest('refresh');
+  refreshCalendar();
+  window.addEventListener('focus', refreshCalendar);
+  setInterval(refreshCalendar, 300000);
 })();

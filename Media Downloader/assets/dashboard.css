@@ -8,13 +8,7 @@
   #updatesNav span { display: none; }
 }
 #homeTab [hidden] { display: none !important; }
-/* A curved lower edge marks the centre without changing the glider's target. */
-.topbar .homeCurve {
-  position: absolute; left: 50%; bottom: -15px; width: 108px; height: 16px;
-  transform: translateX(-50%); pointer-events: none; z-index: 1;
-  fill: var(--panel); stroke: var(--line); stroke-width: 1px;
-}
-.topbar .homeCurve path { fill: var(--panel); }
+.topbar:has(#homeNav.active) .tab-glider > span { opacity:0; }
 .tabs #homeNav { min-width: 60px; padding-inline: 12px; }
 #homeNav .tab-icon { width: 24px; height: 24px; stroke-width: 1.8; }
 #homeNav .tab-label { position: relative; top: 2px; }
@@ -274,3 +268,15 @@ button.hubMiniDay:hover:not(:disabled) { background: var(--control); transform: 
 .hubWork.overview .hubEmpty p { max-width: 32ch; }
 
 .quietMotion #hubNav .hubFace svg { transform:none; }
+
+#hubGrid.hub-calendar { row-gap:14px; align-content:start; }
+.calBar, .weekBox { grid-column:1/-1; min-width:0; }
+.calBar { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.calBar small { margin-left:auto; max-width:50%; }
+.calBar button[aria-pressed=true] { color:var(--accent); background:var(--accent-surface); }
+.weekDay { display:grid; grid-template-columns:clamp(112px,18%,180px) minmax(0,1fr) auto;
+  gap:10px; border-top:1px solid var(--line); padding:5px 0; align-items:start; }
+.weekDay > strong, .weekDay .hubMuted { padding:8px 0; font-size:13px; }
+.weekDay [aria-current=date] { color:var(--accent); }
+.weekDay .agendaItem { overflow-wrap:anywhere; }
+#weekStep0 { font-size:13px; }

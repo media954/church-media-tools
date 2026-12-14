@@ -88,6 +88,8 @@ if version and not re.fullmatch(r'\d+\.\d+\.\d+', version):
 shutil.copytree(runtime, resources/'python', symlinks=True)
 shutil.copy2(source/'AppIcon.icns', resources/'AppIcon.icns')
 info = {
+    'NSCalendarsUsageDescription':'Read VF task deadlines from the church calendar you choose.',
+    'NSCalendarsFullAccessUsageDescription':'Read VF task deadlines from the church calendar you choose.',
     'CFBundleName':'Media Tools',
     'CFBundleDisplayName':'Media Tools',
     'CFBundleIdentifier':'ca.victoryfaith.media-downloader.redesign',
@@ -105,7 +107,7 @@ cache = app.parent/'.build-cache'
 cache.mkdir(exist_ok=True)
 env = dict(os.environ, CLANG_MODULE_CACHE_PATH=str(cache))
 subprocess.run(['swiftc','-target',platform.machine()+'-apple-macos13.0','-module-cache-path',str(cache),str(source/'App.swift'),'-o',str(executables/'MediaDownloader'),
-                '-framework','Cocoa','-framework','WebKit'],check=True,env=env)
+                '-framework','Cocoa','-framework','WebKit','-framework','EventKit'],check=True,env=env)
 subprocess.run(['codesign','--force','--deep','--sign','-',str(app)],check=True)
 subprocess.run(['codesign','--verify','--deep','--strict',str(app)],check=True)
 print(app)

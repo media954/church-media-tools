@@ -2,6 +2,13 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.29.0: Today and weekly deadlines
+
+- Home shows overdue tasks first, followed by work due today. All tasks still includes future and undated work.
+- Calendar opens to the week. Use the arrows to browse or switch to Month.
+- Connect a church calendar already synced to macOS to read tagged VF deadlines from the past two years through the next year. Open a deadline to update it in Slack. The app does not write to calendars.
+- Removed the curved line and underline beneath Home.
+
 ## 1.28.2: Easier returns to Home and more compact controls
 
 - Click the selected bottom button again or use the up arrow above it to go Home. The dock stays anchored while you switch views. The house is larger and sits over a curved toolbar edge.
