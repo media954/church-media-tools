@@ -972,6 +972,52 @@ test('Cancel while a link is still being sent stops that job once it has an ID',
   });
 });
 
+test('Home is never left blank: a drawing failure shows the error and Try again recovers', async () => {
+  await boot(true);
+  click('homeNav');
+  const W = w.VFWork, real = W.queue;
+  W.queue = () => { throw new TypeError('example drawing failure'); };
+  try { w.vf.renderHome(); }
+  finally { W.queue = real; }
+  const grid = d.getElementById('hubGrid');
+  ok(grid.children.length > 0, 'the view is not empty');
+  ok(/couldn’t be shown/.test(grid.textContent) && /example drawing failure/.test(grid.textContent), 'says so, with the error');
+  eq(w.vf.lastRenderError?.message, 'example drawing failure', 'kept for reports');
+  [...grid.querySelectorAll('button')].find(b => b.textContent === 'Try again').click();
+  ok(!/couldn’t be shown/.test(grid.textContent), 'Try again draws Home again');
+});
+
+test('A Chaser refresh with the same tasks updates in place: rows, focus and scroll stay', async () => {
+  await boot(true);
+  w.webkit = {messageHandlers:{chaser:{postMessage(){}}}};
+  const rows = [{key:'chaser:q1',source:'Chaser',title:'Check stage lights',due:dayKey(0),acknowledged:false}];
+  w.vfChaserResult({rows,connected:true,valid:true,message:'Chaser'});
+  click('homeNav');
+  const row = d.querySelector('.chaserRow'), action = row.querySelector('.chaserActions button');
+  action.focus();
+  w.vfChaserResult({rows,connected:true,valid:false,message:'Refreshing Chaser…'});
+  ok(d.querySelector('.chaserRow') === row, 'the same row node: nothing rebuilt');
+  eq(action.getAttribute('aria-disabled'), 'true', 'actions wait while refreshing');
+  eq(d.activeElement, action, 'focus stays');
+  w.vfChaserResult({rows,connected:true,valid:true,message:'Chaser'});
+  ok(d.querySelector('.chaserRow') === row && action.getAttribute('aria-disabled') === 'false', 'usable again, still in place');
+  w.vfChaserResult({rows:[...rows, {key:'chaser:q2',source:'Chaser',title:'Check stage audio',due:dayKey(0),acknowledged:true}],connected:true,valid:true,message:'Chaser'});
+  eq(d.querySelectorAll('.chaserRow').length, 2, 'changed tasks do redraw');
+  w.vfChaserResult({rows,connected:true,valid:false,message:'Chaser couldn’t refresh.'});
+  ok(/Chaser couldn’t refresh/.test(d.getElementById('hubGrid').textContent), 'a failure line still appears on Home');
+});
+
+test('Home keeps its underline, including after leaving and coming back', async () => {
+  click('downloadNav');
+  click('homeNav');
+  d.getAnimations().forEach(a => { if (a.effect.getTiming().iterations !== Infinity) a.finish(); });
+  const line = d.querySelector('.tab-glider > span');
+  ok(+w.getComputedStyle(line).opacity > .5, 'the underline is visible on Home');
+  ok(+w.getComputedStyle(d.querySelector('.tab-glider')).opacity > .5, 'and its glider');
+  click('homeNav');
+  ok(d.getElementById('homeNav').classList.contains('active'), 'clicking Home on Home keeps it selected');
+});
+
 (async () => {
   let passed = 0;
   const list = document.getElementById('results');

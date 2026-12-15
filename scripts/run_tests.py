@@ -42,15 +42,28 @@ BROWSERS = [
 ]
 
 
+def answers(exe):
+    """A browser that really renders headless. Edge mid-update (two versions side by side) exits 0 and prints
+    nothing, which would otherwise fail every suite with "the page didn't finish"."""
+    profile = tempfile.mkdtemp(prefix='mt-probe-')
+    try:
+        out = subprocess.run([exe, '--headless=new', '--disable-gpu', '--no-first-run', f'--user-data-dir={profile}',
+                              '--dump-dom', 'data:text/html,<p id=probe>ok</p>'], capture_output=True, timeout=60)
+        return b'id="probe"' in out.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    finally:
+        shutil.rmtree(profile, ignore_errors=True)
+
+
 def browser():
-    for path in BROWSERS:
-        if os.path.exists(path):
+    found = [p for p in BROWSERS if os.path.exists(p)]
+    found += [w for w in (shutil.which(n) for n in ('msedge', 'google-chrome', 'chromium', 'chrome')) if w]
+    for path in dict.fromkeys(found):
+        if answers(path):
             return path
-    for name in ('msedge', 'google-chrome', 'chromium', 'chrome'):
-        found = shutil.which(name)
-        if found:
-            return found
-    sys.exit('No Edge or Chrome found to run the browser tests in.')
+        print(f'Skipping {path}: it renders nothing headless (often a browser update waiting for a restart).')
+    sys.exit('No Edge or Chrome found that can run the browser tests.')
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):

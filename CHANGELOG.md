@@ -2,6 +2,19 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.34.1: Home never blank, smoother refreshes
+
+- Home and My tasks never stay blank: if a view can’t be drawn, it says so, shows the error and offers Try again.
+- A Chaser refresh with no task changes no longer redraws the whole list, so focus and scroll stay put.
+- Home keeps its underline in the top bar.
+- Chaser tasks line up with your other tasks.
+- Page and tab motion is a little quicker.
+
+## 1.34.0: Chaser actions on each task
+
+- Acknowledge, Complete, reschedule (Today, Tomorrow, Friday, Pick date) and Open in Slack right on each Chaser task.
+- Easier-to-read task rows; the Captions recording controls fit narrow windows.
+
 ## 1.33.0: Open at Login fixed, cleaner Home and My tasks
 
 - Open at Login works: its script wasn’t being served, so the switch never turned on. It now uses a login agent that survives updates.

@@ -287,13 +287,33 @@
   let chaserKeys = new Set();
   const liveTask = row => row.source === 'Chaser' && chaserKeys.has(row.key);
   const chaserBusy = () => (chaser.message || '').endsWith('…');
+  let chaserRowsSig = '[]';
   window.vfChaserResult = result => {
-    chaser = result;
-    chaserKeys = new Set((chaser.rows || []).map(r => r.key));
+    const sig = JSON.stringify(result?.rows || []);
+    const sameRows = sig === chaserRowsSig;
+    chaser = {rows: [], connected: false, valid: false, message: '', ...result};
+    chaserRowsSig = sig;
+    chaserKeys = new Set(chaser.rows.map(r => r.key));
     if (!state || view === 'Calendar' || page !== 'home' || saving) return;
     if (dialog.open) { pendingRender = true; return; }
+    // "Refreshing…" and an unchanged result only change the status: update that in place instead of rebuilding
+    // every row (which cost a full layout twice per refresh and moved focus and scroll).
+    if (sameRows && !pops.length && chaserQuick()) return;
     render();
   };
+  // Returns false when the change needs a full render (a status line appearing where there was none).
+  function chaserQuick() {
+    const old = grid.querySelector('.chaserLine');
+    const fresh = document.createDocumentFragment();
+    chaserLine(fresh, view === 'Home');
+    const line = fresh.firstChild;
+    if (!old && line) return false;
+    if (old && line) old.replaceWith(line); else if (old) old.remove();
+    for (const b of grid.querySelectorAll('.chaserActions button:not(.slackOpen)')) b.setAttribute('aria-disabled', String(!chaser.valid));
+    grid.querySelector('.mineChaser')?.classList.toggle('failed', chaser.connected && !chaser.valid && !chaserBusy());
+    if (view === 'Home') scheduleFit();
+    return true;
+  }
   // Home only hears about Chaser when something is wrong; connecting and the rest live in My tasks' Chaser menu.
   function chaserLine(parent, problemsOnly) {
     if (!window.webkit?.messageHandlers?.chaser || !chaser.message) return;
@@ -670,7 +690,24 @@
   // ---- Render ----
   let lastQueue = [], listNode = null, footNode = null, moreButton = null, asideNode = null;
   let allRows = [], items = [], itemsByDay = {}, lastView = '';
+  /* Never a blank view: if drawing fails (unexpected data, a bug), the view says so with the exact error and a
+     way to try again, instead of leaving the cleared grid empty. The error is kept for reports. */
   function render() {
+    try { draw(); }
+    catch (e) {
+      console.error('Media Tools: drawing ' + view + ' failed', e);
+      window.vf.lastRenderError = {view, message: String(e?.message || e), stack: String(e?.stack || '').slice(0, 2000)};
+      pendingRender = false;
+      grid.replaceChildren();
+      grid.className = 'hub-' + view.toLowerCase().replace(/\s+/g, '-');
+      listNode = footNode = moreButton = asideNode = null;
+      const note = emptyNote(grid, view === 'Home' ? 'Today couldn’t be shown' : view + ' couldn’t be shown',
+        'Something in your tasks couldn’t be drawn. Try again, or reopen Media Tools.', () => render(), 'Try again');
+      el('code', note, String(e?.message || e), 'hubMuted hubRenderError');
+      note.classList.add('hubFailed');
+    }
+  }
+  function draw() {
     // A refresh never pulls the page out from under an open detail: it waits until that closes.
     if (pops.length) { pendingRender = true; return; }
     pendingRender = false;

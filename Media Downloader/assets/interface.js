@@ -117,7 +117,7 @@ function placeGlider(animate = true) {
   const amount = motion.stretch / 100;
   if (returning && alpha < .05) {
     glider.animate([pose(box.width * .28, .44, 0), pose(0, 1)],
-      {duration: ms(240), easing: 'cubic-bezier(.2,.8,.3,' + (1 + .38 * amount) + ')'});
+      {duration: ms(210), easing: 'cubic-bezier(.2,.8,.3,' + (1 + .38 * amount) + ')'});
     return;
   }
   const dx = visible.left - box.left;
@@ -131,14 +131,14 @@ function placeGlider(animate = true) {
     const width = visible.width + (box.width - visible.width) * t + extra * 4 * t * (1 - t);
     return pose(dx + (visible.width - width) / 2 + travel * t, width / box.width, alpha + (1 - alpha) * t);
   });
-  glider.animate(frames, {duration: ms(285), easing: 'cubic-bezier(.22,.65,.26,1)'});
+  glider.animate(frames, {duration: ms(220), easing: 'cubic-bezier(.22,.65,.26,1)'});
   // Undo the parent's initial stretch on the line, then let its trailing edge catch up.
   const width = box.width - 24;
   if (width > 0 && ratio > 0) underline.animate([
     pose((line.left - visible.left) / ratio - 12, line.width / ratio / width),
     {...pose(-Math.sign(travel) * extra * .12, 1), offset: .42},
     pose(0, 1)
-  ], {duration: ms(330), easing: 'ease-in-out'});
+  ], {duration: ms(260), easing: 'ease-in-out'});
 }
 placeGlider(false);
 document.fonts?.ready.then(() => placeGlider(false));
@@ -203,7 +203,7 @@ function enter(selectors, direction) {
     entrance.push(element.animate([
       {opacity: .36, transform: 'translateX(' + x + 'px)'},
       {opacity: 1, transform: 'translateX(0px)'}
-    ], {duration: ms(235), delay: ms(step * 10), easing: 'cubic-bezier(.23,.65,.27,1)', fill: 'backwards'}));
+    ], {duration: ms(200), delay: ms(step * 10), easing: 'cubic-bezier(.23,.65,.27,1)', fill: 'backwards'}));
   }
 }
 
