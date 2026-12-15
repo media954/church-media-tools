@@ -319,8 +319,14 @@ test('No Slack message access: the gap is shown, and nothing else breaks', async
   await until(() => d.querySelector('.calBody.square .calScope'), 'Calendar with its agenda is back');
   ok(/Slack mentions aren’t connected/.test(d.querySelector('.calScope').textContent), 'the coverage gap is visible');
   eq(d.querySelectorAll('.calItem.review').length, 0, 'no review items');
+  // Exercise the compact day list independently of ResizeObserver delivery. Under Chrome's
+  // virtual clock, the polling timeout can expire before the next paint.
+  const day = selected();
   await size(760, 620);
-  const num = d.querySelector(`[data-focus="day:${selected()}"]`);
+  eq(selected(), day, 'the selection survives shrinking');
+  await show(day);
+  ok(!d.querySelector('.calBody.square'), 'compact month before opening the day list');
+  const num = d.querySelector(`[data-focus="day:${day}"]`);
   num.click();
   const pop = d.querySelector('.dayPop');
   ok(pop, `the day opens its list (square ${!!d.querySelector('.calBody.square')}, frame ${frame.style.width}, view ${d.getElementById('hubTitle').textContent}, pops ${d.querySelectorAll('.hubPop').length})`);
