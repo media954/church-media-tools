@@ -181,11 +181,11 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         }
     }
 
-    // Build only the fields the user approved. Chaser keeps omitted fields, including due_time.
-    nonisolated static func mutation(_ action:String, id:String, due:String?) -> (method:String, body:Row, prompt:String)? {
+    // Build only the fields the user's action sets. Chaser keeps omitted fields, including due_time.
+    nonisolated static func mutation(_ action:String, id:String, due:String?) -> (method:String, body:Row)? {
         switch action {
-        case "complete": return ("complete", ["task_id":id], "Complete your assignment in Chaser?")
-        case "acknowledge": return ("acknowledge", ["task_id":id], "Acknowledge in Chaser?")
+        case "complete": return ("complete", ["task_id":id])
+        case "acknowledge": return ("acknowledge", ["task_id":id])
         case "reschedule":
             guard let due, due.utf8.count == 10 else { return nil }
             let format = DateFormatter()
@@ -193,7 +193,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
             format.timeZone = TimeZone(secondsFromGMT:0)
             format.dateFormat = "yyyy-MM-dd"
             guard let date = format.date(from:due), format.string(from:date) == due else { return nil }
-            return ("update", ["task_id":id, "due_date":due], "Change the Chaser due date to \(due) for all assignees?")
+            return ("update", ["task_id":id, "due_date":due])
         default: return nil
         }
     }
@@ -266,14 +266,19 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
 
     // Every message gets an answer, even one that changes nothing, so the page never waits on a dropped request.
+    // Each answer names the request it belongs to (action and key). update, only for an update Chaser was sent:
+    // "sending", then "saved" once Chaser accepted it or "unconfirmed". An answer without it changed nothing.
     func handle(_ body:Row, web:DropWebView) {
-        func report(_ text:String) {
+        func report(_ text:String, update:String? = nil) {
             message = text
-            web.call("vfChaserResult",[["message":text,"connected":!key.isEmpty,"valid":valid,"rows":rows] as Row])
+            var result:Row = ["message":text,"connected":!key.isEmpty,"valid":valid,"rows":rows,
+                              "action":body["action"] as? String ?? "","key":body["key"] as? String ?? ""]
+            if let update { result["update"] = update }
+            web.call("vfChaserResult",[result])
         }
         guard let action = body["action"] as? String else { return }
         // Already working: say so (the answer to that request follows when it finishes).
-        // A confirmed user action takes priority over a periodic read.
+        // A user's action takes priority over a periodic read.
         // Never interrupt a write, restore or account change.
         if busy && refreshTask != nil && valid && ["complete","acknowledge","reschedule"].contains(action) {
             refreshTask?.cancel()
@@ -334,29 +339,22 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
             useKey = key; useMember = member
         }
         guard !useKey.isEmpty else { report(message); return }
-        var target:(method:String, body:Row, prompt:String)?
+        // The page's click (or Enter, or a submitted date) is the one deliberate action: no second dialog here.
+        var target:(method:String, body:Row)?
         if !["restore","refresh","connect"].contains(action) {
             guard valid, let id = body["key"] as? String, let row = rows.first(where: { $0["key"] as? String == id }),
-                  let title = row["title"] as? String else { report(message); return }
+                  row["title"] is String else { report(message); return }
             guard let change = Self.mutation(action, id:String(id.dropFirst(7)), due:body["due"] as? String) else {
                 report(action == "reschedule" ? "Choose a valid Chaser due date." : message)
                 return
             }
-            let confirm = NSAlert()
-            confirm.messageText = change.prompt
-            confirm.informativeText = title
-            confirm.addButton(withTitle:action.capitalized); confirm.addButton(withTitle:"Cancel")
-            busy = true
-            let confirmed = confirm.runModal() == .alertFirstButtonReturn
-            busy = false
-            guard confirmed else { report(message); return }
             target = change
         }
         let wasValid = valid, tryKey = useKey, tryMember = useMember, mutation = target
         busy = true
         if action != "refresh" { valid = false }
         if mutation != nil { UserDefaults.standard.removeObject(forKey:Self.snapshot) }
-        report(mutation == nil ? "Refreshing Chaser…" : "Updating Chaser…")
+        report(mutation == nil ? "Refreshing Chaser…" : "Updating Chaser…", update:mutation == nil ? nil : "sending")
         let operation = Task { @MainActor in
             defer {
                 if !Task.isCancelled { busy = false; refreshTask = nil }
@@ -388,7 +386,8 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
                         UserDefaults.standard.set(sealed, forKey:Self.seenStore)
                     }
                 }
-                report("Chaser · \(rows.count) open · updated "+DateFormatter.localizedString(from:Date(),dateStyle:.none,timeStyle:.short))
+                report("Chaser · \(rows.count) open · updated "+DateFormatter.localizedString(from:Date(),dateStyle:.none,timeStyle:.short),
+                       update:mutation == nil ? nil : "saved")
             } catch {
                 guard !Task.isCancelled else { return }
                 valid = false
@@ -396,7 +395,8 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
                 if action == "connect" { valid = wasValid }
                 report(accepted ? "Saved in Chaser. Refresh to see changes." :
                     mutation != nil ? "Update unconfirmed. Refresh before retrying." :
-                    Self.reason(error))
+                    Self.reason(error),
+                    update:mutation == nil ? nil : accepted ? "saved" : "unconfirmed")
             }
         }
         if action == "refresh" { refreshTask = operation }

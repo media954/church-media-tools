@@ -422,6 +422,191 @@ test('Tight cells show compact markers; roomy cells show names; a packed day lis
   w.vfChaserResult({connected: true, valid: true, message: 'Chaser', rows: []});
 });
 
+/* One deliberate action per Chaser update, on Home, the row menu, the date form and Calendar's detail. A stubbed
+   bridge only (made-up tasks): it records what would be sent, and the tests answer the way Chaser.swift does
+   (each answer names its action and key; update: "sending", then "saved" or "unconfirmed"; none when refused). */
+const chaserTasks = () => [
+  {key: 'chaser:m1', source: 'Chaser', assigned: true, title: 'Made-up lights check', due: dayKey(0), acknowledged: false},
+  {key: 'chaser:m2', source: 'Chaser', assigned: true, title: 'Made-up audio check', due: dayKey(0), acknowledged: true},
+];
+let sent = [];
+async function chaserBoot(postMessage = m => sent.push(JSON.parse(JSON.stringify(m)))) {
+  await boot();
+  sent = [];
+  w.webkit = {messageHandlers: {chaser: {postMessage}}};
+  // Any confirmation step would show here: there must be none.
+  w.confirm = w.alert = () => { throw new Error('a confirmation was asked for'); };
+  w.vfChaserResult({connected: true, valid: true, message: 'Chaser · 2 open', rows: chaserTasks(), action: 'restore', key: ''});
+  await until(() => d.querySelector('#hubGrid [data-key="chaser:m1"]'), 'the made-up assignments on Home');
+}
+const answer = (last, extra, rows = chaserTasks()) => w.vfChaserResult({connected: true, valid: true, message: 'Chaser · 2 open',
+  rows, action: last.action, key: last.key, ...extra});
+const homeRow = id => d.querySelector(`#hubGrid [data-key="chaser:${id}"]`);
+const toastText = () => [...d.querySelectorAll('.hubToast')].map(t => t.textContent).join(' | ');
+const menuPick = (id, label) => {
+  homeRow(id).querySelector('.hubRowMore').click();
+  const item = [...d.querySelectorAll('.hubMenuItem')].find(b => b.textContent === label);
+  ok(item, 'menu item ' + label);
+  item.click();
+};
+
+test('Chaser: one click sends one update, with no confirmation; a double click or a second control waits for the answer', async () => {
+  await chaserBoot();
+  const ack = homeRow('m1').querySelector('.chaserActions .primary');
+  ack.click(); ack.click();
+  eq(sent, [{action: 'acknowledge', key: 'chaser:m1'}], 'one request for a double click');
+  ok(!d.querySelector('dialog[open]'), 'no confirmation dialog');
+  eq(ack.getAttribute('aria-busy'), 'true', 'the clicked control says it is working');
+  eq(homeRow('m2').querySelector('.hubCheck').getAttribute('aria-disabled'), 'true', 'other updates wait');
+  homeRow('m2').querySelector('.hubCheck').click();
+  eq(sent.length, 1, 'nothing else sent while one is unanswered');
+  ok(!w.vf.chaserPoll(true, Date.now() + 3600000), 'no background read while it is pending');
+  // Swift: "Updating Chaser…" (sending), and a busy reply to an unrelated read, are not the answer.
+  answer(sent[0], {valid: false, message: 'Updating Chaser…', update: 'sending'});
+  w.vfChaserResult({connected: true, valid: false, message: 'Updating Chaser…', rows: chaserTasks(), action: 'refresh', key: ''});
+  homeRow('m1').querySelector('.hubCheck').click();
+  eq(sent.length, 1, 'still one while Chaser works');
+  ok(!/Acknowledged in Chaser/.test(toastText()), 'no success before Chaser accepts');
+  const acknowledged = chaserTasks().map(r => r.key === 'chaser:m1' ? {...r, acknowledged: true} : r);
+  answer(sent[0], {update: 'saved', message: 'Chaser · 2 open · updated'}, acknowledged);
+  ok(/Acknowledged in Chaser/.test(toastText()), 'a quiet note once Chaser accepted it: ' + toastText());
+  ok(!homeRow('m1').querySelector('.chaserActions .primary'), 'the row shows Chaser’s answer');
+  homeRow('m1').querySelector('.hubCheck').click();
+  eq(sent[1], {action: 'complete', key: 'chaser:m1'}, 'the next deliberate action goes');
+  eq(sent.length, 2, 'once');
+});
+
+test('Chaser: a read that lands while an update is pending doesn’t count as its answer, or send it again', async () => {
+  await chaserBoot();
+  homeRow('m1').querySelector('.hubCheck').click();
+  eq(sent.length, 1, 'sent');
+  // A periodic read finishing in between (it was already on its way): still pending, nothing re-sent.
+  w.vfChaserResult({connected: true, valid: true, message: 'Chaser · 2 open', rows: chaserTasks(), action: 'refresh', key: ''});
+  homeRow('m1').querySelector('.hubCheck').click();
+  homeRow('m2').querySelector('.hubCheck').click();
+  eq(sent.length, 1, 'still one request');
+  ok(!/Completed in Chaser|didn’t change/.test(toastText()), 'no outcome yet');
+  answer(sent[0], {update: 'saved'}, chaserTasks().slice(1));
+  ok(!homeRow('m1'), 'completed: it leaves the list');
+  ok(/Completed in Chaser/.test(toastText()), 'and says so quietly');
+  await sleep(50);
+  eq(sent.length, 1, 'no follow-up request');
+});
+
+test('Chaser: a due-date shortcut commits on click; the date form only on Set date, once; opening either writes nothing', async () => {
+  await chaserBoot();
+  homeRow('m2').querySelector('.hubRowMore').click();
+  eq(sent, [], 'opening the menu sends nothing');
+  [...d.querySelectorAll('.hubMenuItem')].find(b => b.textContent === 'Due tomorrow').click();
+  eq(sent, [{action: 'reschedule', key: 'chaser:m2', due: dayKey(1)}], 'the shortcut, once');
+  answer(sent[0], {update: 'saved'});
+  ok(/Due date changed in Chaser/.test(toastText()), 'confirmed by Chaser');
+  menuPick('m2', 'Pick a date…');
+  const field = d.querySelector('.taskPop input[type=date]');
+  ok(field, 'the date form');
+  field.value = dayKey(9);
+  field.dispatchEvent(new w.Event('input', {bubbles: true}));
+  field.dispatchEvent(new w.Event('change', {bubbles: true}));
+  eq(sent.length, 1, 'choosing a date sends nothing until Set date');
+  const form = field.form;
+  form.requestSubmit(); form.requestSubmit();
+  eq(sent.slice(1), [{action: 'reschedule', key: 'chaser:m2', due: dayKey(9)}], 'Set date (or Enter) sends once');
+  answer(sent[1], {update: 'saved'});
+  menuPick('m2', 'Pick a date…');
+  d.querySelector('.taskPop input[type=date]').form.requestSubmit();
+  eq(sent.length, 2, 'the same date sends nothing');
+  menuPick('m2', 'Pick a date…');
+  key('Escape');
+  eq(sent.length, 2, 'a closed picker sends nothing');
+});
+
+test('Chaser: a refused update (stale row, rejected date) or a busy reply stays on screen with Refresh, never retried', async () => {
+  await chaserBoot();
+  menuPick('m2', 'Due today');
+  eq(sent.length, 1, 'sent');
+  // Swift refused it (the row changed in Chaser): an answer with no update field, nothing changed.
+  answer(sent[0], {message: 'Chaser · 2 open'});
+  ok(!/Due date changed/.test(toastText()), 'no success');
+  const line = () => d.querySelector('#hubGrid .chaserLine');
+  ok(line() && /didn’t change/.test(line().textContent), 'Home says it didn’t change: ' + (line()?.textContent || 'nothing'));
+  ok(homeRow('m2'), 'the row stays');
+  await sleep(50);
+  eq(sent.length, 1, 'not retried');
+  [...line().querySelectorAll('button')].find(b => b.textContent === 'Refresh').click();
+  eq(sent[1], {action: 'refresh', key: ''}, 'the recovery is a refresh');
+  w.vfChaserResult({connected: true, valid: true, message: 'Refreshing Chaser…', rows: chaserTasks(), action: 'refresh', key: ''});
+  w.vfChaserResult({connected: true, valid: true, message: 'Chaser · 2 open · updated', rows: chaserTasks(), action: 'refresh', key: ''});
+  ok(!line(), 'a good read clears it');
+  // A busy reply to the update itself (Swift was mid-restore): dropped, so it is settled, not left pending.
+  homeRow('m1').querySelector('.chaserActions .primary').click();
+  answer(sent.at(-1), {valid: false, message: 'Refreshing Chaser…'});
+  ok(line() || /didn’t change/.test(toastText()), 'the drop is said');
+  w.vfChaserResult({connected: true, valid: true, message: 'Chaser · 2 open · updated', rows: chaserTasks(), action: 'refresh', key: ''});
+  const before = sent.length;
+  homeRow('m1').querySelector('.chaserActions .primary').click();
+  eq(sent.length, before + 1, 'and the next deliberate click can go');
+});
+
+test('Chaser: a row that went away or isn’t live any more sends nothing', async () => {
+  await chaserBoot();
+  homeRow('m2').querySelector('.hubTitle').click();
+  const complete = [...d.querySelectorAll('.taskPop button')].find(b => b.textContent === 'Complete');
+  ok(complete, 'the detail offers Complete');
+  // A read lands while the detail is open: the task is no longer assigned here.
+  w.vfChaserResult({connected: true, valid: true, message: 'Chaser · 1 open', rows: chaserTasks().slice(0, 1), action: 'refresh', key: ''});
+  complete.click();
+  eq(sent, [], 'a stale row is never sent');
+  key('Escape');
+  // Not valid (a failed read): the controls are off.
+  w.vfChaserResult({connected: true, valid: false, message: 'Chaser couldn’t refresh.', rows: chaserTasks(), action: 'refresh', key: ''});
+  await until(() => homeRow('m1'), 'the last read still shows');
+  homeRow('m1').querySelector('.hubCheck').click();
+  eq(sent, [], 'nothing while the read is stale');
+});
+
+test('Chaser: a failed or unanswered update stays visible with a way back, and is not sent again', async () => {
+  await chaserBoot();
+  homeRow('m1').querySelector('.hubCheck').click();
+  answer(sent[0], {valid: false, message: 'Update unconfirmed. Refresh before retrying.', update: 'unconfirmed'});
+  const line = () => d.querySelector('#hubGrid .chaserLine');
+  ok(line()?.classList.contains('failed') && /unconfirmed/.test(line().textContent), 'the failure stays on Home');
+  ok([...line().querySelectorAll('button')].some(b => b.textContent === 'Try again'), 'with Try again');
+  ok(!/Completed in Chaser/.test(toastText()), 'no success');
+  ok(homeRow('m1'), 'the row stays');
+  await sleep(50);
+  eq(sent.length, 1, 'no automatic retry');
+  // The bridge never answers: after the wait it says so, still without retrying.
+  await chaserBoot();
+  w.vf.chaserTimeout.ms = 40;
+  homeRow('m1').querySelector('.chaserActions .primary').click();
+  await until(() => /No answer from Chaser/.test(line()?.textContent || ''), 'an unanswered update is said');
+  eq(sent.length, 1, 'sent once, not retried');
+  // The bridge itself throws: nothing pending is left behind.
+  await chaserBoot(() => { throw new Error('made-up bridge failure'); });
+  homeRow('m1').querySelector('.chaserActions .primary').click();
+  ok(/Couldn’t reach Chaser/.test(line()?.textContent || ''), 'a send that failed is said');
+  w.webkit = {messageHandlers: {chaser: {postMessage: m => sent.push(m)}}};
+  homeRow('m1').querySelector('.chaserActions .primary').click();
+  eq(sent.length, 1, 'the next click goes once');
+});
+
+test('Chaser: Calendar’s detail sends one update per click too', async () => {
+  await chaserBoot();
+  dock('Calendar').click();
+  await show(dayKey(0));
+  const entry = [...d.querySelectorAll('.calAgenda .calEntry.task .calItem')].find(e => /lights check/.test(e.textContent));
+  ok(entry, 'the deadline in the agenda');
+  entry.click();
+  eq(sent, [], 'opening it sends nothing');
+  const ack = [...d.querySelectorAll('.taskPop button')].find(b => b.textContent === 'Acknowledge');
+  ok(ack, 'the detail offers Acknowledge');
+  ack.click(); ack.click();
+  eq(sent, [{action: 'acknowledge', key: 'chaser:m1'}], 'one request');
+  answer(sent[0], {update: 'saved'}, chaserTasks().map(r => ({...r, acknowledged: true})));
+  ok(/Acknowledged in Chaser/.test(toastText()), 'confirmed quietly');
+  dock('Calendar').click();
+});
+
 (async () => {
   let passed = 0;
   const results = document.getElementById('results');

@@ -921,6 +921,9 @@ test('Chaser acts on assigned tasks; Calendar shows their deadlines without the 
   row().querySelector('.hubCheck').click();
   eq(calls[1], {action:'complete',key:'chaser:t1'}, 'complete after refresh');
   const pick = label => {
+    // The bridge answers the last update first: nothing else is sent while one is unanswered.
+    const last = calls.at(-1);
+    w.vfChaserResult({rows,connected:true,valid:true,message:'Chaser',action:last.action,key:last.key,update:'saved'});
     row().querySelector('.hubRowMore').click();
     const items = [...d.querySelectorAll('.hubMenuItem')];
     ok(items.some(b => b.textContent === 'Open in Slack') && !items.some(b => b.textContent === 'Complete'), 'the menu: Slack, no second Complete');
@@ -1616,7 +1619,7 @@ test('Motion: a top tab sweeps in from its own side on a gentle start and a long
   clean('after the sweeps');
 });
 
-test('Motion: Today to a bottom button rises a few px as Today lifts away, text never travelling more than 6 px', async () => {
+test('Motion: Today to a bottom button rises a few px as Today lifts away, text never travelling more than 5 px', async () => {
   await onToday();
   dock('My tasks').click();
   // Selection first: committed before any motion.
@@ -1624,15 +1627,19 @@ test('Motion: Today to a bottom button rises a few px as Today lifts away, text 
   eq(d.getElementById('hubTitle').textContent, 'My tasks', 'the view is there at once');
   const moving = inHome();
   ok(moving.length > 1, 'groups rise (' + moving.length + ')');
-  ok(moving.every(a => firstFrame(a).x === 0 && firstFrame(a).y >= 3 && firstFrame(a).y <= 6), 'upward only, 3–6 px: ' + moving.map(a => firstFrame(a).y));
+  ok(moving.every(a => firstFrame(a).x === 0 && firstFrame(a).y >= 4 && firstFrame(a).y <= 5), 'upward only, 4–5 px: ' + moving.map(a => firstFrame(a).y));
   ok(moving.every(a => lastFrame(a).x === 0 && lastFrame(a).y === 0), 'to rest');
   ok(moving.every(a => a.effect.getTiming().duration >= 520 && a.effect.getTiming().duration <= 660), 'one 520–660 ms timeline');
   ok(moving.every(a => VIEW_EASE.test(a.effect.getTiming().easing)), 'a gentle start, a long deceleration: ' + moving[0].effect.getTiming().easing);
   const head = moving.find(a => a.effect.target.matches('#hubHead .hubHeading'));
   ok(head && head.effect.getTiming().delay === Math.min(...moving.map(a => a.effect.getTiming().delay)), 'the heading leads the body');
   ok(Math.max(...moving.map(a => a.effect.getTiming().delay)) <= 112, 'the body follows within 112 ms');
-  // The title's letters rise on their own (its group's text is see-through): 3–6 px, straight up.
-  ok(sequence('in').every(c => { const f = firstFrame(move(c.span)); return f.x === 0 && f.y >= 3 && f.y <= 6; }), 'the title rises 3–6 px');
+  // The title's letters rise on their own (its group's text is see-through): 3 px at most, straight up, and they
+  // settle quietly a little after the view (0.8–0.9 s), every letter bright within 0.38 s.
+  ok(sequence('in').every(c => { const f = firstFrame(move(c.span)); return f.x === 0 && f.y > 0 && f.y <= 3; }), 'the title rises 3 px at most');
+  const upEnd = Math.max(...sequence('in').map(c => c.at + timing(c.span).duration));
+  ok(upEnd >= 800 && upEnd <= 900, 'the title lands 0.8–0.9 s in: ' + Math.round(upEnd));
+  ok(sequence('in').every(c => { const t = glow(c.span).effect.getTiming(); return t.delay + t.duration <= 380; }), 'every letter bright within 0.38 s');
   // Today, as it was, goes up on the same curve.
   const copy = ghost();
   ok(copy, 'the view left moves out');
@@ -1641,7 +1648,7 @@ test('Motion: Today to a bottom button rises a few px as Today lifts away, text 
   ok(copy.inert && w.getComputedStyle(copy).pointerEvents === 'none', 'inert and never in the way of a click');
   const parts = ghostParts(copy);
   ok(parts.length >= 2, 'its heading and body move (' + parts.length + ')');
-  ok(parts.every(a => firstFrame(a).y === 0 && lastFrame(a).x === 0 && lastFrame(a).y <= -3 && lastFrame(a).y >= -6), 'up 3–6 px: ' + parts.map(a => lastFrame(a).y));
+  ok(parts.every(a => firstFrame(a).y === 0 && lastFrame(a).x === 0 && lastFrame(a).y <= -3 && lastFrame(a).y >= -5), 'up 3–5 px: ' + parts.map(a => lastFrame(a).y));
   ok(parts.every(a => +frames(a).at(-1).opacity === 0), 'and fades out');
   ok(parts.every(a => a.effect.getTiming().easing === moving[0].effect.getTiming().easing), 'on the same curve');
   // It looks like Home (Home's own styles in its shadow tree) and nothing in the page can find it.
@@ -1669,18 +1676,18 @@ test('Motion: back to Today reverses it with the same weight, from the button, H
     ok(!d.querySelector('#hubNav [aria-current=page]'), how + ': nothing below selected');
     ok(d.getElementById('homeNav').classList.contains('active'), how + ': Home keeps its tab');
     const back = inHome();
-    ok(back.length > 1 && back.every(a => firstFrame(a).x === 0 && firstFrame(a).y <= -3 && firstFrame(a).y >= -6),
-       how + ': Today comes down 3–6 px: ' + back.map(a => firstFrame(a).y));
+    ok(back.length > 1 && back.every(a => firstFrame(a).x === 0 && firstFrame(a).y <= -4 && firstFrame(a).y >= -5),
+       how + ': Today comes down 4–5 px: ' + back.map(a => firstFrame(a).y));
     ok(back.every(a => a.effect.getTiming().duration >= 520 && a.effect.getTiming().duration <= 660), how + ': as long as the way out');
     const parts = ghostParts();
     eq(ghost().shadowRoot.querySelector('#hubTitle').textContent, 'My tasks', how + ': the view left is My tasks');
-    ok(parts.every(a => lastFrame(a).y >= 3 && lastFrame(a).y <= 6), how + ': it sinks 3–6 px: ' + parts.map(a => lastFrame(a).y));
+    ok(parts.every(a => lastFrame(a).y >= 3 && lastFrame(a).y <= 5), how + ': it sinks 3–5 px: ' + parts.map(a => lastFrame(a).y));
     // Letters: Today's own downward ripple from y; My tasks leaves in the reverse of how it came.
     eq(word(sequence('in')), 'yadoT', how + ': Today lands from its trailing letter');
-    ok(sequence('in').every(c => frames(move(c.span)).every(f => poseOf(f.transform).x === 0) && firstFrame(move(c.span)).y < 0 && firstFrame(move(c.span)).y >= -6),
-       how + ': each letter comes straight down into its own slot, 6 px at most');
+    ok(sequence('in').every(c => frames(move(c.span)).every(f => poseOf(f.transform).x === 0) && firstFrame(move(c.span)).y < 0 && firstFrame(move(c.span)).y >= -3),
+       how + ': each letter comes straight down into its own slot, 3 px at most');
     eq(word(sequence('out')), 'Mytasks', how + ': My tasks leaves from its leading letter');
-    ok(sequence('out').every(c => lastFrame(move(c.span)).y > 0 && lastFrame(move(c.span)).y <= 6), how + ': downward');
+    ok(sequence('out').every(c => lastFrame(move(c.span)).y > 0 && lastFrame(move(c.span)).y <= 3), how + ': downward, 3 px at most');
     await landed();
     clean(how);
     ok(underHome(), how + ': the underline is under Home');
@@ -1694,7 +1701,7 @@ test('Motion: bottom to bottom sways sideways in button order on a shallow arc, 
   dock('Calendar').click();   // to the right along the dock
   let sway = inHome();
   ok(sway.length > 1, 'groups move (' + sway.length + ')');
-  ok(sway.every(a => { const f = firstFrame(a); return f.x >= 30 && f.x <= 40 && f.y < 0 && f.y > -10; }),
+  ok(sway.every(a => { const f = firstFrame(a); return f.x >= 28 && f.x <= 32 && f.y < 0 && f.y > -10; }),
      'from the right, a little high: ' + sway.map(a => JSON.stringify(firstFrame(a))));
   // The arc levels out: across always closing, the lift gone faster than the distance.
   const path = frames(sway[0]).map(f => poseOf(f.transform));
@@ -1718,7 +1725,7 @@ test('Motion: bottom to bottom sways sideways in button order on a shallow arc, 
   await landed();
   dock('Projects').click();   // leftward
   sway = inHome();
-  ok(sway.length && sway.every(a => firstFrame(a).x <= -30 && firstFrame(a).x >= -40), 'leftward comes in from the left');
+  ok(sway.length && sway.every(a => firstFrame(a).x <= -28 && firstFrame(a).x >= -32), 'leftward comes in from the left');
   ok(ghostParts().every(a => lastFrame(a).x > 20), 'and the view left yields to the right');
   eq(w.getComputedStyle(ghost().shadowRoot.querySelector('#hubHead')).display, 'none', 'Calendar’s copy keeps Calendar’s layout');
   eq(word(sequence('in')), 'stcejorP', 'from the left the last letter leads');
@@ -1737,7 +1744,7 @@ test('Motion: bottom to bottom sways sideways in button order on a shallow arc, 
   clean('after the sways');
 });
 
-test('Motion: lettering settles on its own time: the leading letter bright first, the tail dim and spread, crisp at rest', async () => {
+test('Motion: lettering follows its content: readable at once, the tail briefly dim and a little spread, settled soon after the view', async () => {
   await onToday();
   const title = d.getElementById('downloadHeading');
   click('downloadNav');   // from the left: Download a video glides right, its last letter leading
@@ -1746,26 +1753,32 @@ test('Motion: lettering settles on its own time: the leading letter bright first
   const ends = [...layer.children].map(s => { const t = timing(s); return t.delay + t.duration; });
   ok(Math.max(...ends) - Math.min(...ends) < 1, 'every letter lands at the same moment');
   const start = Math.min(...[...layer.children].map(s => timing(s).delay));
-  ok(Math.max(...ends) - start >= 1000 && Math.max(...ends) - start <= 1500, 'its own settling time, 1–1.5 s: ' + Math.round(Math.max(...ends) - start));
+  ok(Math.max(...ends) - start >= 900 && Math.max(...ends) - start <= 1000, 'settled a little after its view, 0.9–1 s: ' + Math.round(Math.max(...ends) - start));
   ok([...layer.children].every(s => { const n = /cubic-bezier\(([^)]+)\)/.exec(timing(s).easing)?.[1].split(',').map(Number);
     return n && n[1] >= 0 && n[1] <= 1 && n[3] >= 0 && n[3] <= 1; }), 'no overshoot in its curve');
   const at = ms => Object.values(poseAt(layer, start + ms));
   const lead = list => list.at(-1), tail = list => list[0];   // reading order: D … o
-  const early = at(80), mid = at(400), late = at(1000), last = at(Math.max(...ends) - start + 5);
+  const first = at(0), early = at(80), mid = at(400), late = at(800), last = at(Math.max(...ends) - start + 5);
+  // It starts with its view (28 px sideways), the spread adding at most 22 px: never dragged away from the content.
+  ok(first.every(c => c.x < 0 && c.x >= -51), 'no further out than its view plus 22 px: ' + Math.round(Math.min(...first.map(c => c.x))));
   // ~0.08 s: the right end bright, the left letters visible but dim, the tail further back (tracking open).
   ok(lead(early).o > .8, 'early, the leading “o” is bright: ' + lead(early).o);
   ok(tail(early).o > .05 && tail(early).o < .6, 'the tail “D” is visible but dim: ' + tail(early).o);
   ok(lead(early).o > tail(early).o + .3, 'a gradient from the leading letter to the tail');
   ok(early.every(c => c.x < 0 && c.y === 0), 'every letter still on the left, straight across');
   const spread = list => lead(list).x - tail(list).x;   // > 0: the tail further back than the lead
-  ok(spread(early) > 10, 'the tail trails, the spacing open: ' + spread(early));
+  ok(spread(early) > 8, 'the tail trails, the spacing open: ' + spread(early));
+  ok(spread(first) <= 22.5, 'tracking capped at 22 px: ' + spread(first));
+  // Readable almost at once: by 0.15 s every letter at least half bright, and all fully bright by 0.38 s.
+  ok(at(150).every(c => c.o > .5), 'by 0.15 s every letter readable: ' + Math.min(...at(150).map(c => c.o)));
+  ok(at(380).every(c => c.o === 1), 'by 0.38 s every letter fully bright');
   // ~0.4 s: the left side brightened as the spacing tightens; still gliding.
   ok(tail(mid).o > .85, 'by 0.4 s the tail is bright: ' + tail(mid).o);
   ok(spread(mid) > 0 && spread(mid) < spread(early) / 2, 'the spacing tightens: ' + spread(mid));
   ok(mid.some(c => c.x < -1), 'still gliding');
-  // Never past its place (no bounce), and almost still by 1 s.
+  // Never past its place (no bounce), and almost still by 0.8 s.
   ok([early, mid, late].every(list => list.every(c => c.x <= .01)), 'never past its slot');
-  ok(late.every(c => Math.abs(c.x) < 1 && c.o === 1), 'by 1 s, within 1 px and fully bright');
+  ok(late.every(c => Math.abs(c.x) < 1 && c.o === 1), 'by 0.8 s, within 1 px and fully bright');
   ok(last.every(c => Math.abs(c.x) < .01 && c.o === 1), 'at rest exactly');
   // The same weight, size and look as the heading itself.
   const real = w.getComputedStyle(title), copy = w.getComputedStyle(layer);
@@ -1808,7 +1821,7 @@ test('Motion: display titles move letter by letter; the heading stays one readab
   click('downloadNav');
   const letters = sequence('in');
   eq(letters.map(c => c.g), ['o', 'e', 'd', 'i', 'v', 'a', 'd', 'a', 'o', 'l', 'n', 'w', 'o', 'D'], 'from the left: video from its last letter, then a, then Download');
-  ok(letters.slice(1).every((c, i) => c.at > letters[i].at) && letters.at(-1).at - letters[0].at <= 60, 'a short ripple, 60 ms at most: ' + letters.map(c => Math.round(c.at)));
+  ok(letters.slice(1).every((c, i) => c.at > letters[i].at) && letters.at(-1).at - letters[0].at <= 40, 'a short ripple, 40 ms at most: ' + letters.map(c => Math.round(c.at)));
   ok(letters.every(c => firstFrame(move(c.span)).x < 0 && firstFrame(move(c.span)).y === 0), 'sideways, from the left like the page');
   // One heading: the real one keeps its text, icon and name; only an aria-hidden copy of its letters moves.
   const layer = flight('in');
@@ -1861,9 +1874,9 @@ test('Motion: graphemes stay whole, punctuation settles with its word, long titl
     const long = sequence('in');
     const ends = long.map(c => c.at + timing(c.span).duration);
     ok(Math.max(...ends) - Math.min(...ends) < 1, 'every letter lands at the same moment');
-    ok(long.at(-1).at - long[0].at <= 60, 'the ripple stays short however long the title');
+    ok(long.at(-1).at - long[0].at <= 40, 'the ripple stays short however long the title');
     const spreads = long.map(c => Math.abs(firstFrame(move(c.span)).x));
-    ok(Math.max(...spreads) - Math.min(...spreads) <= 49, 'the spread is bounded: ' + Math.round(Math.max(...spreads) - Math.min(...spreads)));
+    ok(Math.max(...spreads) - Math.min(...spreads) <= 23, 'the spread is bounded at 22 px: ' + Math.round(Math.max(...spreads) - Math.min(...spreads)));
     await landed();
     click('homeNav');
     await landed();
@@ -1875,6 +1888,37 @@ test('Motion: graphemes stay whole, punctuation settles with its word, long titl
     text.data = original;
   }
   clean('after the odd titles');
+});
+
+// The copy of a long list costs no more than a short one: what is far off screen is an empty box of the same size,
+// never cloned with its contents, and the copy's scroll is set as the frame is drawn (no forced layout in between).
+test('Motion: a long, scrolled list leaves as it looked: its scroll kept, far rows only empty boxes', async () => {
+  await onToday();
+  w.__remote = Array.from({length: 80}, (_, i) => ({key: 'chaser:long' + i, source: 'Chaser', assigned: true,
+    title: 'Made-up long-list task ' + (i + 1), due: dayKey(i % 9)}));
+  try {
+    await w.vf.reloadHome();
+    dock('My tasks').click();
+    await landed();
+    const content = d.getElementById('hubContent');
+    content.scrollTop = 600;
+    const scroll = content.scrollTop;
+    ok(scroll > 100, 'the list scrolls: ' + scroll);
+    dock('Calendar').click();
+    const copy = ghost().shadowRoot.querySelector('#hubContent');
+    const stands = [...copy.querySelectorAll('*')].filter(e => e.style.visibility === 'hidden' && e.style.maxHeight);
+    ok(stands.length && stands.every(e => !e.firstChild && !e.id && parseFloat(e.style.height) > 0), 'far rows are empty boxes of their size: ' + stands.length);
+    ok([...copy.querySelectorAll('.hubRow')].some(r => !stands.some(e => e.contains(r)) && /Made-up long-list task/.test(r.textContent)),
+       'rows on screen are copied whole');
+    await new Promise(r => w.requestAnimationFrame(() => r()));
+    ok(Math.abs(copy.scrollTop - scroll) <= 1, `the copy keeps the scroll (${copy.scrollTop} vs ${scroll})`);
+    await landed();
+    clean('after a long list');
+  } finally {
+    w.__remote = null;
+    await w.vf.reloadHome();
+  }
+  await onToday();
 });
 
 test('Motion: rapid input retargets from what is on screen and leaves nothing behind', async () => {

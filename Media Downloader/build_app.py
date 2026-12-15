@@ -44,7 +44,7 @@ executables = app/'Contents'/'MacOS'
 executables.mkdir(parents=True)
 tool = resources/'tool'
 tool.mkdir(parents=True)
-for name in ('server.py', 'lyrics.py', 'updater.py', 'progress.py', 'engine.py', 'work_sources.py', 'index.html',
+for name in ('server.py', 'lyrics.py', 'updater.py', 'progress.py', 'engine.py', 'work_sources.py', 'timeclock.py', 'index.html',
              'requirements.txt'):
     shutil.copy2(source/name, tool/name)
 shutil.copytree(source/'assets', tool/'assets', ignore=shutil.ignore_patterns('__pycache__'))

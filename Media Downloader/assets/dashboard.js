@@ -314,6 +314,9 @@
   }
   let chaser = {rows: [], connected: false, valid: false, message: ''};
   const sendChaser = (action, key = '', due) => window.webkit?.messageHandlers?.chaser?.postMessage(due ? {action, key, due} : {action, key});
+  // An update sent and not yet answered (chaserUpdate), and what the page says about one that didn't go through.
+  let chaserPending = null, chaserNotice = '';
+  const chaserTimeout = {ms: 90000};
   let chaserKeys = new Set();
   const liveSeen = new Set();
   const liveTask = row => row.source === 'Chaser' && chaserKeys.has(row.key);
@@ -349,6 +352,10 @@
     // A finished read: a good one resets the backoff; a failed one (after "Refreshing…") lengthens it.
     if (chaser.valid && !chaserBusy()) { chaserClock.lastGood = Date.now(); chaserClock.fails = 0; }
     else if (wasBusy && chaser.connected && !chaserBusy()) chaserClock.fails++;
+    // A good read after a refresh clears an old "didn't change" line. Then the answer to a pending update: final,
+    // or a busy reply that dropped it (no "sending").
+    if (wasBusy && !chaserBusy() && chaser.valid) chaserNotice = '';
+    if (answersPending(result) && (!chaserBusy() || result?.action && result.update !== 'sending')) settleChaser(result?.update);
     if (!state || page !== 'home' || saving) return;
     if (dialog.open) { pendingRender = true; return; }
     // Calendar projects the same live deadlines: a changed read redraws it (never under an open detail).
@@ -371,7 +378,7 @@
     const line = fresh.firstChild;
     if (!old && line) return false;
     if (old && line) old.replaceWith(line); else if (old) old.remove();
-    for (const b of grid.querySelectorAll('[data-chaser]')) b.setAttribute('aria-disabled', String(!chaser.valid));
+    paintChaserControls();
     grid.querySelector('.mineChaser')?.classList.toggle('failed', chaser.connected && !chaser.valid && !chaserBusy());
     if (view === 'Home') scheduleFit();
     return true;
@@ -379,12 +386,12 @@
   // Home only hears about Chaser when something is wrong; connecting and the rest live in My tasks' Chaser menu.
   function chaserLine(parent, problemsOnly) {
     if (!window.webkit?.messageHandlers?.chaser || !chaser.message) return;
-    const problem = taskProblem();
-    if (problemsOnly && !problem) return;
-    const line = el('p', parent, null, 'hubSource chaserLine' + (problem ? ' failed' : ''));
+    const problem = taskProblem(), notice = !problem && chaser.connected && !chaserBusy() && chaserNotice;
+    if (problemsOnly && !problem && !notice) return;
+    const line = el('p', parent, null, 'hubSource chaserLine' + (problem || notice ? ' failed' : ''));
     line.setAttribute('role', 'status');
-    el('span', line, chaser.message);
-    if (problem) button(line, chaser.connected ? 'Try again' : 'Connect Chaser',
+    el('span', line, notice || chaser.message);
+    if (problem || notice) button(line, notice ? 'Refresh' : chaser.connected ? 'Try again' : 'Connect Chaser',
       () => sendChaser(chaser.connected ? 'refresh' : 'connect'), 'ghost');
   }
   function chaserMenu(anchor) {
@@ -433,17 +440,63 @@
     button(actions, 'Show in Finder', () => { closePops(); api('/dashboard/local/reveal', {}).catch(error); }, 'ghost');
     place(box, anchor);
   }
-  function chaserActions(row) {
-    if (!liveTask(row) || !chaser.valid) return [];
+  function chaserActions(row, anchor) {
+    if (!liveTask(row) || !chaser.valid || chaserPending) return [];
     const options = row.acknowledged ? ['Complete'] : ['Acknowledge', 'Complete'];
-    return options.map(label => ({label, run: () => sendChaser(label.toLowerCase(), row.key)}));
+    return options.map(label => ({label, run: () => chaserUpdate(label.toLowerCase(), row, undefined, anchor)}));
+  }
+  /* One deliberate action, one request. Every Chaser update (Home, My tasks, Calendar's detail, menus, the check,
+     Enter on any of them, a submitted date) comes through here. No confirmation step: the click is the decision.
+     While one is unanswered nothing else is sent (the bridge does one at a time), so a double click or Enter plus
+     click sends once. The answer names its request (action and key): "saved" shows a quiet note; "unconfirmed"
+     is Swift's failure line with Try again; no answer, or one that changed nothing (a stale row, a refused date),
+     leaves a line with Refresh until the next good read. Never retried by itself. */
+  const CHASER_DONE = {acknowledge: 'Acknowledged in Chaser', complete: 'Completed in Chaser', reschedule: 'Due date changed in Chaser'};
+  function chaserUpdate(action, row, due, anchor) {
+    if (!window.webkit?.messageHandlers?.chaser || chaserPending || !chaser.valid || !liveTask(row) || !CHASER_DONE[action]) return false;
+    if (action === 'reschedule' && !/^\d{4}-\d{2}-\d{2}$/.test(due || '')) return false;
+    chaserNotice = '';
+    const pending = chaserPending = {action, key: row.key, anchor};
+    paintChaserControls();
+    pending.timer = setTimeout(() => {
+      if (chaserPending === pending) settleChaser(null, 'No answer from Chaser yet. Refresh before trying again.');
+    }, chaserTimeout.ms);
+    try { sendChaser(action, row.key, due); }
+    catch { settleChaser(null, 'Couldn’t reach Chaser. Refresh before trying again.'); }
+    return true;
+  }
+  // The result that answers the pending update. Swift names its request; one without a name (an old bridge, the
+  // restore timeout) counts once it is final.
+  const answersPending = result => !!chaserPending && (!result?.action ||
+    (result.action === chaserPending.action && result.key === chaserPending.key));
+  function settleChaser(update, problem) {
+    const done = chaserPending;
+    if (!done) return;
+    clearTimeout(done.timer);
+    chaserPending = null;
+    if (update === 'saved') toast(done.anchor, CHASER_DONE[done.action]);
+    // "unconfirmed": Swift's own failure line (with Try again) says it.
+    else if (update !== 'unconfirmed') {
+      chaserNotice = problem || 'Chaser didn’t change this task. It may have changed already: refresh and try again.';
+      toast(done.anchor, chaserNotice);
+    }
+    if (!state || page !== 'home' || saving) return;
+    if (problem) { if (dialog.open || pops.length) pendingRender = true; else render(); }
+  }
+  function paintChaserControls() {
+    const off = String(!chaser.valid || !!chaserPending);
+    for (const b of grid.querySelectorAll('[data-chaser]')) {
+      b.setAttribute('aria-disabled', off);
+      if (chaserPending && b.closest('[data-key]')?.dataset.key === chaserPending.key) b.setAttribute('aria-busy', 'true');
+      else b.removeAttribute('aria-busy');
+    }
   }
   function actionsFor(row, anchor) {
     if (!row.readOnly) return [
       {label: row.done ? 'Reopen' : 'Complete', run: () => complete(row)},
       {label: 'Edit…', run: () => edit('tasks', row.task)},
     ];
-    const list = chaserActions(row);
+    const list = chaserActions(row, anchor);
     if (row.link && slackLink(row.link)) list.push({label: 'Open in Slack', run: () => window.open(row.link, '_blank', 'noopener')});
     if (liveTask(row)) return list;
     if (row.link) list.push({label: 'Copy link', run: () => copyText(row.link, anchor)});
@@ -568,6 +621,13 @@
   // Home's direct route to this week, even when the list is empty or compact.
   const weekButton = button($('hubTools').parentElement, 'View the week', () => open('Calendar', {day: today, mode: 'week'}), 'ghost hubWeekButton');
   $('hubTools').after(weekButton);
+  // Home's time clock (timeclock.js, clockview.js): local only, first among the header's actions. Drawn once and
+  // never by render(); it only shows on Today and ticks while it shows.
+  const TC = window.VFTimeclock, timeLog = TC?.create({store: TC.serverStore(api)});
+  const timeClock = timeLog && window.VFClockView?.mount($('hubTools').parentElement, {clock: timeLog, before: $('hubTools')});
+  timeClock?.show(false);
+  timeLog?.load();
+  window.vf.timeClock = timeClock;
   // Home's greeting and summary, in the heading beside "Today": "Welcome, [first name]" from the display name saved
   // on this Mac (plain "Welcome" without one), then the overdue and due-today counts, each opening My tasks on it.
   const heading = $('hubTitle').parentElement;
@@ -620,7 +680,7 @@
     item.addEventListener('pointercancel', clearHover);
   }
   window.addEventListener('blur', clearHover);
-  window.vf.leaveHome = () => { clearHover(); closePops(false); };
+  window.vf.leaveHome = () => { clearHover(); closePops(false); timeClock?.show(false); };
 
   const ORDER = ['Home', ...destinations];
   /* Opens a view. target: a project name (Projects), {day, mode} (Calendar: that day in Month or Week), or
@@ -687,10 +747,12 @@
     item.setAttribute('role', 'listitem');
     item.dataset.key = row.key;
     if (row.bucket) item.dataset.bucket = row.bucket;
-    const chaserControl = (node, run) => {
+    // A click (or Enter) sends the update itself, once: chaserUpdate refuses while one is unanswered.
+    const chaserControl = (node, action) => {
       node.dataset.chaser = '';
-      node.setAttribute('aria-disabled', String(!chaser.valid));
-      node.onclick = e => { if (chaser.valid && liveTask(row)) run(e.currentTarget); };
+      node.setAttribute('aria-disabled', String(!chaser.valid || !!chaserPending));
+      if (chaserPending?.key === row.key) node.setAttribute('aria-busy', 'true');
+      node.onclick = e => { chaserUpdate(action, row, undefined, e.currentTarget); };
       return node;
     };
     if (!row.readOnly) {
@@ -705,7 +767,7 @@
       const check = focusKey(icon(button(item, '', null, 'hubCheck hubCheckButton'), ICONS.check), 'Complete:' + row.key);
       check.setAttribute('aria-label', 'Complete in Chaser: ' + headline(row));
       check.title = 'Complete in Chaser';
-      chaserControl(check, () => sendChaser('complete', row.key));
+      chaserControl(check, 'complete');
     } else {
       // No disabled checkbox: a quiet mark says this one is synced. Its detail says where to change it.
       const mark = icon(el('span', item, null, 'hubSyncMark'), ICONS.synced);
@@ -747,7 +809,7 @@
       bar.setAttribute('aria-label', 'Actions for ' + headline(row));
       if (!row.acknowledged && !row.done) {
         const ack = focusKey(button(bar, 'Acknowledge', null, 'primary'), 'Acknowledge:' + row.key);
-        chaserControl(ack, () => sendChaser('acknowledge', row.key));
+        chaserControl(ack, 'acknowledge');
       } else if (table) el('span', bar, row.done ? 'Completed' : 'Acknowledged', 'hubStatusText');
     } else if (row.readOnly && row.link && slackLink(row.link) && !row.done) {
       const open = focusKey(button(act, 'Open in Slack', () => window.open(row.link, '_blank', 'noopener'), 'ghost slackOpen'), 'slack:' + row.key);
@@ -763,16 +825,16 @@
     return item;
   }
   // A row's menu: what isn't on the row itself. Chaser rows get Acknowledge (when waiting), the quick due dates and
-  // any date (all greyed while Chaser is refreshing), then Slack and the detail. Never a second Complete.
+  // any date (all greyed while Chaser is refreshing or an update is unanswered), then Slack and the detail. Never a
+  // second Complete. A due-date shortcut commits on its click; Pick a date only opens the form.
   function rowMenu(row, anchor) {
     const items = [];
     if (liveTask(row)) {
-      const off = !chaser.valid;
-      const run = fn => () => { if (chaser.valid && liveTask(row)) fn(); };
-      if (!row.acknowledged) items.push({label: 'Acknowledge', disabled: off, run: run(() => sendChaser('acknowledge', row.key))});
+      const off = !chaser.valid || !!chaserPending;
+      if (!row.acknowledged) items.push({label: 'Acknowledge', disabled: off, run: () => chaserUpdate('acknowledge', row, undefined, anchor)});
       for (const [label, n] of [['today', 0], ['tomorrow', 1], ['Friday', (5 - W.weekday(today) + 7) % 7 || 7]]) {
         const due = W.addDays(today, n);
-        items.push({label: 'Due ' + label, title: 'Set due date to ' + W.fullDate(due), disabled: off, run: run(() => sendChaser('reschedule', row.key, due))});
+        items.push({label: 'Due ' + label, title: 'Set due date to ' + W.fullDate(due), disabled: off, run: () => chaserUpdate('reschedule', row, due, anchor)});
       }
       items.push({label: 'Pick a date…', disabled: off, run: () => pickDate(row, anchor)});
       if (row.link && slackLink(row.link)) items.push({label: 'Open in Slack', run: () => window.open(row.link, '_blank', 'noopener')});
@@ -782,7 +844,7 @@
     items.push({label: row.readOnly || row.done ? 'Details' : 'Details and date', run: () => detail(row, anchor)});
     return items;
   }
-  // Any date for a Chaser assignment: one small form, sent only on Set date (or Enter).
+  // Any date for a Chaser assignment: one small form, sent once on Set date (or Enter). The same date sends nothing.
   function pickDate(row, anchor) {
     if (!anchor?.isConnected || !opening(anchor)) return;
     const box = pop(anchor, 'taskPop', 'Change due date');
@@ -799,8 +861,9 @@
     button(form, 'Set date', null, 'primary').type = 'submit';
     form.onsubmit = e => {
       e.preventDefault();
+      const due = input.value;
       closePops();
-      if (chaser.valid && liveTask(row)) sendChaser('reschedule', row.key, input.value);
+      if (due !== row.due) chaserUpdate('reschedule', row, due, anchor);
     };
     place(box, anchor);
   }
@@ -915,6 +978,7 @@
     profileButton.setAttribute('aria-label', 'Profile: ' + profileButton.title);
     profileButton.disabled = !state || saving;
     weekButton.hidden = !isHome || !state;
+    timeClock?.show(isHome && page === 'home');
     $('hubReturn').hidden = isHome;
     for (const node of dock) {
       const current = !isHome && node.dataset.view === view;
@@ -1138,7 +1202,7 @@
 
   /* To acknowledge: a quiet, bounded section above Today's list when assignments from Chaser wait for this
      person's acknowledgment (only theirs, open, from the live projection; never calendar or local work). One task,
-     the newest, as a normal Chaser row (same Acknowledge confirmation, actions and detail), plus the count; with
+     the newest, as a normal Chaser row (same one-click Acknowledge, actions and detail), plus the count; with
      more than one, View all opens My tasks on every one still waiting, future and undated included. Cached rows
      stay read-only until Chaser is read again, like every Chaser row. Nothing waiting: no section. */
   function acknowledgeSection(parent) {
@@ -2101,7 +2165,12 @@
   watch.observe($('hubError'));
   document.fonts?.ready.then(fitNow);
   window.addEventListener('focus', scheduleFit);
-  window.addEventListener('resize', () => { if (pops.length) closePops(false); if (page === 'home') placeMark(); });
+  window.addEventListener('resize', () => {
+    if (pops.length) closePops(false);
+    if (page === 'home') placeMark();
+    // Also from the window's own event, so the month never depends on ResizeObserver delivery alone (issue #6).
+    if (page === 'home' && view === 'Calendar' && calMode === 'month') fillMonth(false);
+  });
   // Popovers are fixed to the window: when the page scrolls under them they'd drift from what opened them.
   canvas.addEventListener('scroll', () => { if (pops.length) closePops(false); }, {passive: true});
 
@@ -2129,7 +2198,7 @@
      read is over 2 minutes old; after failures 5, 10, then 20 minutes apart. One read at a time (Swift also refuses
      a second), never under an open detail, editor or save. New assignments show on the next good read. */
   function chaserPoll(returning = false, now = Date.now()) {
-    if (!chaser.connected || restoring || chaserBusy() || document.hidden || pops.length || dialog.open || saving) return false;
+    if (!chaser.connected || restoring || chaserBusy() || chaserPending || document.hidden || pops.length || dialog.open || saving) return false;
     if (!W.chaserRefreshDue({now, ...chaserClock, returning})) return false;
     chaserClock.lastTry = now;
     sendChaser('refresh');
@@ -2137,6 +2206,7 @@
   }
   window.vf.chaserPoll = chaserPoll;
   window.vf.chaserClock = chaserClock;
+  window.vf.chaserTimeout = chaserTimeout;
   setInterval(() => chaserPoll(false), 30000);
   window.addEventListener('focus', () => chaserPoll(true));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) chaserPoll(true); });

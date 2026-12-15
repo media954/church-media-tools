@@ -186,7 +186,7 @@ const ENTRANCE = {
      comes in from the other (direction 1 = from the right, in the buttons' order), on a shallow arc that levels
      out at rest. Never through Today, never a vertical launch.
    Every gesture starts gently and decelerates for a long time: no bounce, no hard stop. Up and down, text travels
-   6 px at most (and never moves twice: a title's letters move instead of its group); sideways carries further.
+   5 px at most (and never moves twice: a title's letters move instead of its group); sideways carries further.
    Tabs or buttons farther apart take a little longer. Home's three carry the view being left: leaveView() copies
    what is on screen before the redraw, and enter() moves the copy out (inert and hidden from assistive tech, like
    every layer here) on the same curve. A newer gesture starts from what is on screen; resize, reduced motion or
@@ -194,33 +194,34 @@ const ENTRANCE = {
 const VIEW_EASE = 'cubic-bezier(.32,.08,.14,1)';   // a gentle start, a long deceleration
 const GESTURE = {
   sweep: {time: 500, gap: 32, cap: 128, lead: 30, x: 28, y: 0, fade: .3, ease: VIEW_EASE},
-  rise:  {time: 540, gap: 28, cap: 112, lead: 0, x: 0, y: 6, arc: 0, out: .85, fade: 0, ease: VIEW_EASE},
-  back:  {time: 540, gap: 28, cap: 112, lead: 0, x: 0, y: -6, arc: 0, out: .85, fade: 0, ease: VIEW_EASE},
-  sway:  {time: 540, gap: 26, cap: 104, lead: 0, x: 34, y: 0, arc: -5, out: .8, fade: 0, ease: VIEW_EASE},
+  rise:  {time: 540, gap: 28, cap: 112, lead: 0, x: 0, y: 5, arc: 0, out: .85, fade: 0, ease: VIEW_EASE},
+  back:  {time: 540, gap: 28, cap: 112, lead: 0, x: 0, y: -5, arc: 0, out: .85, fade: 0, ease: VIEW_EASE},
+  sway:  {time: 540, gap: 26, cap: 104, lead: 0, x: 30, y: 0, arc: -5, out: .8, fade: 0, ease: VIEW_EASE},
 };
 // Farther apart, a little longer: 7% for each step past the neighbour, at most 21%.
 const reach = span => 1 + Math.min(3, Math.max(0, (span || 1) - 1)) * .07;
 /* Display titles move letter by letter: one per page and view (Download a video, Make captions, Download history,
    Settings; on Home: Today, My tasks, Projects or the open project, Services, and Calendar's month or week title).
-   Lettering has its own, longer settling time than the view (about 1.2 s until it rests, crisp). The letter at
-   the front of the motion leads, already bright, while the tail starts dim and spread out behind it; as the title
-   glides in, the tail brightens and the spacing tightens until every letter lands on its measured glyph, all at
-   the same moment, slowing to a stop (no bounce, no snap). Mirrored by direction: coming from the left the last
-   letter leads, from the right the first. Up and down, a title drifts 5 px and the ripple runs from the trailing
-   letter. Punctuation keeps the place of the letter beside it. The real heading never changes (text, icon, width,
-   weight, accessible name); it is only see-through while an aria-hidden copy of its letters moves over it.
-   Other text never splits. */
+   The content leads: a title starts with its view, readable almost at once, and settles quietly a little after
+   it (under 1 s sideways, about 0.85 s up and down). The letter at the front of the motion leads, already
+   bright, while the tail starts slightly dim and a little spread out behind it (at most 22 px); within about
+   a third of a second every letter is bright and the spacing tightens until every letter lands on its measured
+   glyph, all at the same moment, slowing to a stop (no bounce, no snap). Mirrored by direction: coming from the
+   left the last letter leads, from the right the first. Up and down, a title drifts 3 px and the ripple runs from
+   the trailing letter. Punctuation keeps the place of the letter beside it. The real heading never changes
+   (text, icon, width, weight, accessible name); it is only see-through while an aria-hidden copy of its letters
+   moves over it. Other text never splits. */
 const TITLES = {download: '#emptyState:not(.hidden) #downloadHeading', home: '#hubTitle, #hubGrid .calPeriod',
                 lyrics: '#lyricsHeading', history: '#historyHeading', updates: '#settingsHeading'};
 const LETTERS = {
-  settle: 1200,      // ms until every letter rests, sideways
-  settleUp: 1000,    // up and down
-  stagger: 60,       // ms the tail starts after the lead
-  track: .2,         // the starting spread: extra space, as a share of each letter's distance from the lead
-  trackMost: 48,     // px: the most that spread adds behind the lead
-  rise: 5,           // px up or down
-  brightLead: 110,   // ms until the leading letter is fully bright
-  brightTail: 560,   // ms until the tail is
+  settle: 960,       // ms until every letter rests, sideways
+  settleUp: 840,     // up and down
+  stagger: 36,       // ms the tail starts after the lead
+  track: .11,        // the starting spread: extra space, as a share of each letter's distance from the lead
+  trackMost: 22,     // px: the most that spread adds behind the lead
+  rise: 3,           // px up or down
+  brightLead: 90,    // ms until the leading letter is fully bright
+  brightTail: 350,   // ms until the tail is
   out: 360,          // ms for a title leaving with the view's copy (Home)
   ease: 'cubic-bezier(.22,.62,.12,1)',      // moving at once, then a long deceleration
   fade: 'cubic-bezier(.3,.55,.4,1)',
@@ -407,22 +408,24 @@ function capture() {
     const r = row.getBoundingClientRect();
     if (r.height && (r.bottom < seen.top - 60 || r.top > seen.bottom + 60)) { far.set(row, r.height); last = row; }
   }
-  const clone = content.cloneNode(true);
-  const all = content.getElementsByTagName('*'), copies = clone.getElementsByTagName('*');
+  // One walk: each node copied on its own, a far row as an empty stand-in (its contents are never cloned).
   let titleCopy = null;
-  const empty = [];
-  for (let i = 0; i < all.length; i++) {
-    const pose = poses.get(all[i]);
-    if (pose) Object.assign(copies[i].style, {transform: pose[0], opacity: pose[1]});
-    if (title && all[i] === title.title) titleCopy = copies[i];
-    if (far.has(all[i])) empty.push([copies[i], far.get(all[i])]);
-  }
-  for (const [copy, height] of empty) {
-    const stand = copy.cloneNode(false);
-    stand.removeAttribute('id');
-    Object.assign(stand.style, {height: height + 'px', minHeight: height + 'px', maxHeight: height + 'px', visibility: 'hidden'});
-    copy.replaceWith(stand);
-  }
+  const copy = node => {
+    const twin = node.cloneNode(false);
+    if (node.nodeType !== 1) return twin;
+    const height = far.get(node);
+    if (height) {
+      twin.removeAttribute('id');
+      Object.assign(twin.style, {height: height + 'px', minHeight: height + 'px', maxHeight: height + 'px', visibility: 'hidden'});
+      return twin;
+    }
+    const pose = poses.get(node);
+    if (pose) Object.assign(twin.style, {transform: pose[0], opacity: pose[1]});
+    if (title && node === title.title) titleCopy = twin;
+    for (let child = node.firstChild; child; child = child.nextSibling) twin.appendChild(copy(child));
+    return twin;
+  };
+  const clone = copy(content);
   if (!titleCopy) for (const node of clone.querySelectorAll('.vfLettering')) node.classList.remove('vfLettering');
   copyStyles();
   return {clone, box, title: titleCopy && title, titleCopy,
@@ -444,6 +447,8 @@ function copyStyles() {
   copySheet = null;
   try { copySheet = new CSSStyleSheet(); copySheet.replaceSync(copyText); } catch { copySheet = null; }
 }
+// Built ahead, while nothing moves: the first gesture on Home would otherwise pay for it (about 15 ms).
+(window.requestIdleCallback || (fn => setTimeout(fn, 300)))(() => copyStyles(), {timeout: 1500});
 // The view being left: its copy, in its old place and scroll, goes the opposite way to where the new view came
 // from, on the same curve, a little quicker. Inert, hidden from assistive tech, never in the way of a click.
 function leave(out, g, time, ex, ey, arc) {
@@ -467,7 +472,8 @@ function leave(out, g, time, ex, ey, arc) {
   workspace.append(home);
   root.append(workspace);
   $('hubContent').after(host);
-  clone.scrollTop = box.scroll;
+  // Its scroll is set as the frame is drawn, never in between writes here (that forced a layout of the copy).
+  if (box.scroll) requestAnimationFrame(() => { clone.scrollTop = box.scroll; });
   const head = clone.querySelector('#hubHead');
   const span = time * .8, frames = arcPath(0, 0, ex, ey, arc, 1, 0, false);
   const parts = [[head?.querySelector('.hubHeading'), 0],

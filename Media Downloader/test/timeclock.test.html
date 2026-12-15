@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Media Tools: Home time clock</title>
+<!-- Run by scripts/run_tests.py (set "timeclock") in headless Edge, and in WebKit by the Playwright runner. The rules
+     (assets/timeclock.js) run on a pretend clock first; then the real index.html runs in a frame with a pretend
+     server whose time clock store lives in this page, so reloading the frame is a relaunch. Made-up times only. -->
+<style>iframe { width: 1440px; height: 900px; border: 0; }</style>
+<script src="../assets/work.js"></script>
+<script src="../assets/timeclock.js"></script>
+</head>
+<body>
+<p id="summary">running</p>
+<ol id="results"></ol>
+<script>
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+const ok = (v, what) => { if (!v) throw new Error(what); };
+const eq = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const T = window.VFTimeclock;
+const M = 60000, H = 3600000;
+// A local time on a made-up day (December 2026 has no daylight-saving change in either hemisphere).
+const at = (day, h, m = 0, s = 0) => new Date(2026, 11, day, h, m, s).getTime();
+const log = (...pairs) => ({revision: 1, events: pairs.map(([type, t]) => ({type, at: t}))});
+
+// ---- The rules, on a pretend clock ----
+
+test('Example: in 09:00, break 10:00–10:15, out 11:00 is 1h 45m worked and 15m of break', () => {
+  const v = T.summarize(log(['in', at(15, 9)], ['break', at(15, 10)], ['resume', at(15, 10, 15)], ['out', at(15, 11)]), at(15, 12));
+  eq(v.mode, 'off', 'off the clock');
+  eq([v.today.worked, v.today.breaks], [105 * M, 15 * M], 'today');
+  eq([T.hours(v.today.worked), T.hours(v.today.breaks)], ['1h 45m', '0h 15m'], 'as shown');
+  eq([v.week.worked, v.week.breaks], [105 * M, 15 * M], 'this week');
+  eq(v.entries.map(e => [e.start, e.end, e.worked, e.breaks]), [[at(15, 9), at(15, 11), 105 * M, 15 * M]], 'one entry');
+  eq(v.session, null, 'no session under way');
+});
+
+test('Two shifts with repeated breaks: each break is taken out once', () => {
+  const saved = log(['in', at(15, 8)], ['break', at(15, 9)], ['resume', at(15, 9, 10)], ['break', at(15, 10)], ['resume', at(15, 10, 20)],
+    ['out', at(15, 12)], ['in', at(15, 13)], ['break', at(15, 15)], ['resume', at(15, 15, 15)], ['out', at(15, 17)]);
+  const v = T.summarize(saved, at(15, 18));
+  eq(v.today, {worked: 7 * H + 15 * M, breaks: 45 * M}, 'today: 3h 30m + 3h 45m worked, 30m + 15m break');
+  eq(v.entries.map(e => [e.worked, e.breaks]), [[210 * M, 30 * M], [225 * M, 15 * M]], 'each shift');
+  // Worked plus breaks is exactly the time between clocking in and out.
+  eq(v.today.worked + v.today.breaks, 4 * H + 4 * H, 'nothing counted twice or lost');
+});
+
+test('Clocking out during a break ends the break then', () => {
+  const v = T.summarize(log(['in', at(15, 9)], ['break', at(15, 10)], ['out', at(15, 10, 30)]), at(15, 14));
+  eq(v.mode, 'off', 'off');
+  eq(v.today, {worked: H, breaks: 30 * M}, 'the break stops at clock-out, not at now');
+  ok(T.allowed(log(['in', 1], ['break', 2]).events, 'out'), 'out is allowed on a break');
+  ok(!T.allowed(log(['in', 1]).events, 'resume') && !T.allowed([], 'out') && !T.allowed([], 'break'), 'nothing out of order');
+});
+
+test('Live times come from the timestamps: a working session and a break', () => {
+  const working = T.summarize(log(['in', at(15, 9)], ['break', at(15, 10)], ['resume', at(15, 10, 10)]), at(15, 10, 34, 8));
+  eq(working.mode, 'working', 'working');
+  eq(T.clock(working.session.worked), '01:24:08', 'net session time');
+  eq(working.session.start, at(15, 9), 'session start');
+  const resting = T.summarize(log(['in', at(15, 9)], ['break', at(15, 10)]), at(15, 10, 5, 12));
+  eq([resting.mode, T.clock(resting.session.onBreak), T.clock(resting.session.worked)], ['break', '00:05:12', '01:00:00'], 'on a break');
+  eq(T.clock(100 * H + 1000), '100:00:01', 'long sessions keep counting');
+});
+
+test('Sleep: a big jump of the clock counts exactly; a clock set back never goes negative', () => {
+  const saved = log(['in', at(15, 9)]);
+  eq(T.summarize(saved, at(15, 17, 30)).session.worked, 8.5 * H, 'after sleeping until 17:30');
+  eq(T.summarize(saved, at(15, 8)).session.worked, 0, 'a clock behind the last entry counts nothing, not less');
+});
+
+test('Midnight: a shift over midnight splits between the two days', () => {
+  const saved = log(['in', at(15, 22)], ['break', at(15, 23, 30)], ['resume', at(16, 0, 30)], ['out', at(16, 2)]);
+  const before = T.summarize(log(['in', at(15, 22)]), at(15, 23));
+  eq(before.today.worked, H, 'before midnight: an hour today');
+  const v = T.summarize(saved, at(16, 3));
+  eq(v.today, {worked: 90 * M, breaks: 30 * M}, 'after midnight: only the 16th’s part');
+  eq(v.week, {worked: 3 * H, breaks: H}, 'both days are in one week (Tuesday and Wednesday)');
+  eq(v.entries.length, 1, 'the shift is still listed today');
+  const open = T.summarize(log(['in', at(15, 22)]), at(16, 1));
+  eq([open.today.worked, open.session.worked], [H, 3 * H], 'an open shift: today counts from midnight, the session from 22:00');
+});
+
+test('Week rollover follows Calendar’s week (Sunday first)', () => {
+  eq(window.VFWork.WEEK_START, 0, 'Calendar starts weeks on Sunday');
+  // Saturday 19 December 22:00 to Sunday 20 December 02:00.
+  eq(new Date(at(19, 12)).getDay(), 6, 'the 19th is a Saturday');
+  const saved = log(['in', at(19, 22)], ['out', at(20, 2)]);
+  const sat = T.summarize(log(['in', at(19, 22)]), at(19, 23));
+  eq(sat.week.worked, H, 'Saturday night: an hour this week');
+  const sun = T.summarize(saved, at(20, 3));
+  eq([sun.week.worked, sun.today.worked], [2 * H, 2 * H], 'Sunday: a new week holds only Sunday’s part');
+  const range = T.weekRange(at(16, 12), 0);
+  eq([new Date(range[0]).getDate(), new Date(range[1]).getDate()], [13, 20], 'the week of the 16th runs Sunday 13th to Sunday 20th');
+  eq(T.summarize(saved, at(20, 3), {weekStart: 1}).week.worked, 4 * H, 'another week start is honoured if Calendar changes');
+});
+
+// A made-up zone like US Eastern: UTC−5, or UTC−4 from 8 March 2026 07:00 UTC to 1 November 2026 06:00 UTC.
+const ZONE = (() => {
+  const on = Date.UTC(2026, 2, 8, 7), off = Date.UTC(2026, 10, 1, 6);
+  const offset = t => (t >= on && t < off ? -4 : -5) * H;
+  const wall = t => new Date(t + offset(t));   // its UTC fields are the zone's wall clock
+  const toUtc = (y, mo, d, h = 0, mi = 0) => {
+    const guess = Date.UTC(y, mo, d, h, mi) - offset(Date.UTC(y, mo, d, h, mi));
+    return Date.UTC(y, mo, d, h, mi) - offset(guess);
+  };
+  return {
+    toUtc,
+    dayStart: (t, add = 0) => { const w = wall(t); return toUtc(w.getUTCFullYear(), w.getUTCMonth(), w.getUTCDate() + add); },
+    weekday: t => wall(t).getUTCDay(),
+  };
+})();
+
+test('Daylight saving: elapsed time is real time, and the short day holds 23 hours', () => {
+  const z = ZONE;
+  // 01:00 to 04:00 on the morning the clocks go forward is two real hours.
+  const v = T.summarize(log(['in', z.toUtc(2026, 2, 8, 1)], ['out', z.toUtc(2026, 2, 8, 4)]), z.toUtc(2026, 2, 8, 12), {calendar: z});
+  eq(v.today.worked, 2 * H, 'spring forward: 2h, not 3h');
+  // Clocked in from midnight to midnight: the day counts what it holds.
+  const day = T.summarize(log(['in', z.toUtc(2026, 2, 8)], ['out', z.toUtc(2026, 2, 9)]), z.toUtc(2026, 2, 9, 1), {calendar: z});
+  eq(day.week.worked, 23 * H, 'the 8th of March holds 23 hours');
+  const open = T.summarize(log(['in', z.toUtc(2026, 2, 8)]), z.toUtc(2026, 2, 8, 23, 30), {calendar: z});
+  eq([open.today.worked, open.session.worked], [22.5 * H, 22.5 * H], 'midnight to 23:30 that day is 22h 30m');
+  // 01:00 to 03:00 on the night the clocks go back is three real hours.
+  const back = T.summarize(log(['in', z.toUtc(2026, 10, 1, 0, 30)], ['out', z.toUtc(2026, 10, 1, 3, 30)]), z.toUtc(2026, 10, 1, 12), {calendar: z});
+  eq(back.today.worked, 4 * H, 'fall back: 00:30 to 03:30 is 4h');
+  // This Mac's own zone: whatever it is, worked time is the instants’ difference.
+  const a = new Date(2026, 2, 8, 1).getTime(), b = new Date(2026, 2, 8, 4).getTime();
+  eq(T.summarize(log(['in', a], ['out', b]), b + H).week.worked, b - a, 'local zone: the real difference (' + (b - a) / H + 'h here)');
+  const d0 = T.dayStart(a), d1 = T.dayStart(a, 1);
+  ok(new Date(d1).getHours() === 0 && new Date(d1).getDate() === 9 && new Date(d0).getDate() === 8, 'local days start at local midnight');
+});
+
+test('A stored log that breaks the rules is read as empty', () => {
+  eq(T.clean({revision: 3, events: [{type: 'out', at: 5}]}), {revision: 3, events: []}, 'out without in');
+  eq(T.clean({revision: 3, events: [{type: 'in', at: 5}, {type: 'break', at: 4}]}).events, [], 'time going backwards');
+  eq(T.clean(null), {revision: 0, events: []}, 'nothing stored');
+  eq(T.clean({revision: 1, events: [{type: 'in', at: 5, note: 'x'}]}).events, [{type: 'in', at: 5}], 'only type and time are kept');
+});
+
+// A store on the pretend clock: a promise per save, released by the test (or failed).
+function fakeStore(initial = {revision: 0, events: []}) {
+  const store = {saved: JSON.parse(JSON.stringify(initial)), saves: [], fail: 0, hold: false, waiting: []};
+  store.load = async () => JSON.parse(JSON.stringify(store.saved));
+  store.save = change => {
+    store.saves.push(JSON.parse(JSON.stringify(change)));
+    const run = () => {
+      if (store.fail) { store.fail--; throw new Error('Disk full (made up)'); }
+      if (change.revision !== store.saved.revision) throw new Error('changed elsewhere');
+      store.saved = {revision: store.saved.revision + 1, events: [...store.saved.events, change.add]};
+      return JSON.parse(JSON.stringify(store.saved));
+    };
+    if (!store.hold) return Promise.resolve().then(run);
+    return new Promise((resolve, reject) => store.waiting.push(() => { try { resolve(run()); } catch (e) { reject(e); } }));
+  };
+  store.release = () => { const w = store.waiting.splice(0); w.forEach(f => f()); };
+  return store;
+}
+
+test('Rapid input: one change while a save is out; the next waits for it', async () => {
+  let now = at(15, 9);
+  const store = fakeStore(), clock = T.create({store, now: () => now});
+  await clock.load();
+  store.hold = true;
+  const first = clock.act('in');
+  const more = [clock.act('in'), clock.act('in'), clock.act('out'), clock.act('break')];
+  eq(store.saves.length, 1, 'one save for five clicks');
+  ok(clock.pending, 'pending while it saves');
+  eq(clock.view().mode, 'off', 'the state changes only once saved');
+  store.release();
+  ok(await first, 'the first click is saved');
+  eq(await Promise.all(more), [false, false, false, false], 'the rest did nothing');
+  eq(clock.view().mode, 'working', 'working now');
+  store.hold = false;
+  now += M;
+  ok(!(await clock.act('in')), 'clock in twice does nothing');
+  eq(store.saves.length, 1, 'still one save');
+});
+
+test('Write failure keeps the last saved state and retries with the original time', async () => {
+  let now = at(15, 9);
+  const store = fakeStore(), clock = T.create({store, now: () => now});
+  await clock.load();
+  await clock.act('in');
+  now = at(15, 11);
+  store.fail = 1;
+  ok(!(await clock.act('out')), 'the save failed');
+  eq(clock.view().mode, 'working', 'still working: the last saved state');
+  eq(clock.error, 'Not saved.', 'a short message');
+  ok(clock.canRetry, 'retry offered');
+  eq(store.saved.events.length, 1, 'nothing half-written');
+  now = at(15, 11, 3);
+  ok(await clock.retry(), 'retry saves');
+  eq(store.saved.events[1], {type: 'out', at: at(15, 11)}, 'with the time of the click, not of the retry');
+  eq([clock.error, clock.canRetry, clock.view().mode], ['', false, 'off'], 'cleared');
+});
+
+test('Relaunch restores an open shift or break from the store', async () => {
+  let now = at(15, 9);
+  const store = fakeStore();
+  const first = T.create({store, now: () => now});
+  await first.load();
+  await first.act('in');
+  now = at(15, 10);
+  await first.act('break');
+  // Quit and open again 7 minutes later.
+  now = at(15, 10, 7);
+  const again = T.create({store, now: () => now});
+  eq(again.view().mode, 'off', 'nothing before loading');
+  ok(await again.load(), 'loaded');
+  const v = again.view();
+  eq([v.mode, v.session.start, v.session.onBreak, v.session.worked], ['break', at(15, 9), 7 * M, H], 'the break goes on');
+});
+
+test('Formatting uses fixed-width numbers', () => {
+  eq([T.clock(0), T.clock(5048000), T.hours(0), T.hours(65 * M), T.hours(59999)], ['00:00:00', '01:24:08', '0h 00m', '1h 05m', '0h 00m'], 'formats');
+});
+
+// ---- The control on Home, in the real page ----
+
+window.__tc = {revision: 0, events: []};   // the pretend server's timeclock.json
+window.__now = at(15, 9);                  // the frame's Date.now()
+window.__requests = [];                    // every request the frame makes
+window.__writes = [];                      // planner, calendar and other writes (none expected from the clock)
+window.__failNext = 0;
+
+function harness() {
+  const top = window.parent;
+  Date.now = () => top.__now;
+  window.confirm = () => { throw new Error('no confirmation dialogs'); };
+  const reply = (body, status = 200) => new Response(JSON.stringify(body), {status, headers: {'Content-Type': 'application/json'}});
+  const planner = {revision: 1, displayName: 'Sample', tasks: [], services: [], sources: []};
+  window.fetch = async (path, options) => {
+    top.__requests.push(String(path));
+    const key = String(path).split('?')[0];
+    const body = options?.body ? JSON.parse(options.body) : null;
+    if (key === '/timeclock') {
+      if (body?.add) {
+        if (top.__failNext) { top.__failNext--; return reply({error: 'Could not save (made up).'}, 400); }
+        if (body.revision !== top.__tc.revision) return reply({error: 'changed elsewhere'}, 400);
+        top.__tc = {revision: top.__tc.revision + 1, events: [...top.__tc.events, body.add]};
+      }
+      return reply(top.__tc);
+    }
+    if (body && Object.keys(body).length && key !== '/preferences') top.__writes.push([key, body]);
+    if (key === '/dashboard') return reply({...planner, remote: [
+      {key: 'chaser:t1', id: 'chaser:t1', title: 'Made-up assignment', assigned: true, due: '', source: 'Chaser', acknowledged: true}]});
+    return reply({'/history': [], '/preferences': {}, '/active': {}, '/clipboard': {links: []},
+      '/lyrics/status': {state: 'ready', message: 'Ready.', recent: []}, '/calendar/review': {connected: false, items: []}}[key] || {});
+  };
+}
+
+let frame, w, d;
+async function boot(width = 1440, height = 900) {
+  frame?.remove();
+  const source = await (await fetch('../index.html')).text();
+  const initial = {preferences: {destination: '', kind: 'mp4', accent: 'blue', warmth: 50, lightness: 0}, history: [],
+                   build: {version: '0.0.0', commit: 'test', built: '2030-01-01T00:00:00Z', bundled: true}};
+  const page = source
+    .replaceAll('/assets/', '../assets/')
+    .replace('__BOOTSTRAP__', JSON.stringify(initial))
+    .replaceAll('__ACCENT_HUE__', '274').replaceAll('__GREY_HUE__', '286').replaceAll('__LIGHTNESS__', '0')
+    .replace('<head>', '<head><script>(' + harness + ')()<\/script>');
+  frame = document.createElement('iframe');
+  frame.style.width = width + 'px';
+  frame.style.height = height + 'px';
+  document.body.append(frame);
+  await new Promise(r => { frame.onload = r; frame.srcdoc = page; });
+  w = frame.contentWindow; d = frame.contentDocument;
+  for (let i = 0; i < 100 && !(d.querySelector('.tcClock:not([hidden])') && w.vf.timeClock && d.querySelector('.tcTime').textContent); i++) await sleep(20);
+  await sleep(100);
+}
+async function until(check, what, ms = 2000) {
+  for (let t = 0; t < ms && !check(); t += 20) await sleep(20);
+  ok(check(), what + ' (waited ' + ms + ' ms)');
+}
+const q = s => d.querySelector(s);
+const label = () => q('.tcLabel').textContent;
+const timeText = () => q('.tcTime').textContent;
+const visible = el => !!el && !el.hidden && el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none';
+const key = (name, target = d.activeElement) => target.dispatchEvent(new w.KeyboardEvent('keydown', {key: name, bubbles: true, cancelable: true}));
+const settle = async () => { await sleep(60); for (let i = 0; i < 50 && w.vf.timeClock && q('.tcClock').getAttribute('aria-busy') === 'true'; i++) await sleep(20); await sleep(30); };
+
+test('Home starts off the clock, empty, with “Jibble · Local only” visible', async () => {
+  window.__tc = {revision: 0, events: []};
+  window.__now = at(15, 8, 59, 30);
+  await boot();
+  ok(visible(q('.tcClock')), 'the control shows on Today');
+  eq(label(), 'Off the clock', 'state in words');
+  eq(timeText(), 'Today 0h 00m', 'today’s net hours');
+  eq(q('.tcPrimary').textContent, 'Clock in', 'one action');
+  ok(!visible(q('.tcSecond')), 'no second action');
+  ok(visible(q('.tcMore')) && q('.tcMore').textContent === 'Jibble · Local only', 'the qualifier, before any click');
+  ok(!visible(q('.tcSummary')), 'the summary starts closed');
+  ok(!w.vf.timeClock.ticking, 'nothing ticks off the clock');
+  // Upper right, on the line of Today.
+  const clock = q('.tcClock').getBoundingClientRect(), title = q('#hubTitle').getBoundingClientRect(), head = q('#hubHead').getBoundingClientRect();
+  ok(clock.right > head.right - 4 && clock.left > title.right, 'at the right of the header');
+  ok(Math.abs((clock.top + clock.bottom) / 2 - (title.top + title.bottom) / 2) <= 6, 'level with Today: ' + clock.top + ' vs ' + title.top);
+});
+
+test('Clock in: one click, one save, no confirmation; rapid clicks do nothing more', async () => {
+  window.__now = at(15, 9);
+  const before = window.__tc.revision;
+  q('.tcPrimary').click(); q('.tcPrimary').click(); q('.tcPrimary').click();
+  await settle();
+  // A click after the save has landed is a new, deliberate action: here, Clock out.
+  q('.tcPrimary').click();
+  await settle();
+  eq(window.__tc.events.map(e => e.type), ['in', 'out'], 'three fast clicks were one clock-in; the later click was a clock-out');
+  ok(window.__tc.revision === before + 2, 'two saves in all');
+  eq(window.__tc.events[0], {type: 'in', at: at(15, 9)}, 'only the type and time are stored');
+  // Start again cleanly for the next tests.
+  window.__tc = {revision: 0, events: []};
+  await boot();
+  q('.tcPrimary').click(); q('.tcPrimary').click();
+  await settle();
+  eq(window.__tc.events.length, 1, 'a double click is one clock-in');
+  eq(label(), 'Clocked in', 'a quiet word in place');
+  eq(timeText(), '00:00:00', 'the session starts');
+  eq([q('.tcPrimary').textContent, q('.tcSecond').textContent], ['Clock out', 'Start break'], 'working actions');
+  await until(() => /Clocked in at/.test(q('.tcClock [aria-live]').textContent), 'announced once');
+});
+
+test('While working only the time’s text changes, once a second; the dashboard is not redrawn', async () => {
+  const head = q('#hubHead'), grid = q('#hubGrid');
+  const box = q('.tcClock').getBoundingClientRect(), title = q('#hubTitle').getBoundingClientRect();
+  const liveText = q('.tcClock [aria-live]').textContent;
+  const changes = [];
+  const watch = new w.MutationObserver(list => changes.push(...list));
+  watch.observe(head, {subtree: true, childList: true, characterData: true, attributes: true});
+  watch.observe(grid, {subtree: true, childList: true});
+  for (let s = 1; s <= 3; s++) { window.__now = at(15, 9, 1, s); await sleep(1050); }
+  await until(() => timeText() === '00:01:03', 'the time follows the clock');
+  watch.disconnect();
+  // The brief word after clocking in ("Clocked in") turns back into "Working" once: a state word, not a tick.
+  const kinds = changes.filter(c => !(c.target.closest?.('.tcLabel') || c.target.parentNode?.closest?.('.tcLabel')));
+  ok(kinds.length && kinds.every(c => c.type === 'characterData' && c.target.parentNode === q('.tcTime')),
+    'only the time’s text node: ' + kinds.map(c => c.type + ':' + (c.target.className || c.target.parentNode?.className)).join(', '));
+  ok(kinds.length <= 6, 'about once a second: ' + kinds.length);
+  eq(q('.tcClock [aria-live]').textContent, liveText, 'ticks are not announced');
+  const after = q('.tcClock').getBoundingClientRect();
+  eq([after.left, after.width, q('#hubTitle').getBoundingClientRect().left], [box.left, box.width, title.left], 'nothing in the header moves');
+});
+
+test('Start break, then the summary: disclosure, Escape and focus return', async () => {
+  window.__now = at(15, 10);
+  q('.tcSecond').click();
+  await settle();
+  eq(window.__tc.events.map(e => e.type), ['in', 'break'], 'saved');
+  ok(/break/i.test(label()), 'on a break, in words');
+  window.__now = at(15, 10, 5, 12);
+  await until(() => timeText() === '00:05:12', 'break time runs');
+  eq([q('.tcPrimary').textContent, q('.tcSecond').textContent], ['Resume', 'Clock out'], 'break actions');
+  const more = q('.tcMore');
+  more.focus();
+  more.click();
+  ok(visible(q('.tcSummary')) && more.getAttribute('aria-expanded') === 'true', 'opens');
+  const text = q('.tcSummary').textContent;
+  ok(text.includes('Saved on this Mac. Record your hours separately in Jibble.'), 'says where it is kept');
+  ok(/Today\s*Worked 1h 00m\s*Breaks 0h 05m/.test(text) && /This week\s*Worked 1h 00m/.test(text), 'today and this week, worked and breaks apart: ' + text);
+  ok(/Current session started/.test(text) && /Today’s entries/.test(text) && /– now/.test(text), 'session start and today’s entries');
+  const p = q('.tcSummary').getBoundingClientRect(), m = more.getBoundingClientRect();
+  ok(Math.abs(p.right - m.right) < 2 && p.top >= m.bottom, 'anchored under the disclosure');
+  key('Escape', q('.tcSummary .tcLocal'));
+  ok(!visible(q('.tcSummary')) && more.getAttribute('aria-expanded') === 'false', 'Escape closes');
+  eq(d.activeElement, more, 'focus returns to the disclosure');
+  more.click();
+  d.body.dispatchEvent(new w.PointerEvent('pointerdown', {bubbles: true}));
+  ok(!visible(q('.tcSummary')), 'a click elsewhere closes it');
+});
+
+test('A failed save keeps the last state with a short retry; retry saves the original time', async () => {
+  window.__now = at(15, 10, 15);
+  window.__failNext = 1;
+  q('.tcPrimary').click();   // Resume
+  await settle();
+  ok(/break/i.test(label()) && q('.tcPrimary').textContent === 'Resume', 'still on a break');
+  ok(visible(q('.tcNote')) && /Not saved/.test(q('.tcNote').textContent), 'says it wasn’t saved');
+  eq(window.__tc.events.length, 2, 'nothing written');
+  window.__now = at(15, 10, 16);
+  q('.tcRetry').click();
+  await settle();
+  eq(window.__tc.events[2], {type: 'resume', at: at(15, 10, 15)}, 'saved at the moment of the click');
+  ok(!visible(q('.tcNote')), 'the note goes');
+  eq(q('.tcPrimary').textContent, 'Clock out', 'working again');
+});
+
+test('Relaunch restores the session; leaving Home stops the ticker', async () => {
+  window.__now = at(15, 10, 40);
+  await boot();
+  eq(q('.tcPrimary').textContent, 'Clock out', 'still clocked in after a relaunch');
+  eq(timeText(), '01:25:00', 'net of the 15 minute break');
+  ok(w.vf.timeClock.ticking, 'ticking on Home');
+  d.getElementById('downloadNav').click();
+  await sleep(50);
+  ok(!w.vf.timeClock.ticking, 'no ticker away from Home');
+  d.getElementById('homeNav').click();
+  await sleep(50);
+  ok(w.vf.timeClock.ticking, 'back on Home, it ticks again');
+  const dockItem = [...d.querySelectorAll('#hubNav .hubNavItem')].find(b => b.dataset.view === 'My tasks');
+  dockItem.click();
+  await sleep(50);
+  ok(!w.vf.timeClock.ticking && !visible(q('.tcClock')), 'not on My tasks');
+  dockItem.click();   // a second click returns Home
+  await sleep(80);
+  ok(visible(q('.tcClock')) && w.vf.timeClock.ticking, 'Today shows it again');
+});
+
+test('Clock out during a break ends it; totals and focus are right', async () => {
+  window.__now = at(15, 10, 50);
+  q('.tcSecond').click();   // Start break
+  await settle();
+  window.__now = at(15, 11);
+  const out = q('.tcSecond');
+  out.focus();
+  eq(out.textContent, 'Clock out', 'clock out is offered on a break');
+  out.click();
+  await settle();
+  eq(window.__tc.events.map(e => e.type), ['in', 'break', 'resume', 'break', 'out'], 'one clock-out');
+  eq(label(), 'Clocked out', 'quiet word');
+  eq(timeText(), 'Today 1h 35m', '09:00–11:00, less 15 + 10 minutes of break');
+  eq(d.activeElement, q('.tcPrimary'), 'focus moves to Clock in, not lost');
+  await until(() => /Clocked out, break ended/.test(q('.tcClock [aria-live]').textContent), 'announced');
+  ok(!w.vf.timeClock.ticking, 'no ticker off the clock');
+});
+
+test('A second shift the same day; totals in the summary', async () => {
+  window.__now = at(15, 13);
+  q('.tcPrimary').click();
+  await settle();
+  window.__now = at(15, 14);
+  q('.tcPrimary').click();
+  await settle();
+  eq(timeText(), 'Today 2h 35m', 'two shifts');
+  q('.tcMore').click();
+  eq(q('.tcSummary').querySelectorAll('.tcEntries li').length, 2, 'two entries today');
+  key('Escape', q('.tcMore'));
+});
+
+test('Compact: totals move into the summary, the state and main action stay', async () => {
+  window.__now = at(15, 15);
+  await boot(760, 620);
+  ok(visible(q('.tcLabel')) && visible(q('.tcPrimary')) && visible(q('.tcMore')), 'state, action and qualifier');
+  ok(!visible(q('.tcTime')), 'off the clock, today’s total is in the summary');
+  q('.tcPrimary').click();
+  await settle();
+  ok(visible(q('.tcTime')) && !visible(q('.tcSecond')), 'working: the live time shows; Start break moves to the summary');
+  q('.tcMore').click();
+  const extra = q('.tcSummary .tcExtra');
+  ok(visible(extra) && extra.textContent === 'Start break', 'Start break in the summary');
+  const head = q('#hubHead').getBoundingClientRect(), clock = q('.tcClock').getBoundingClientRect();
+  ok(clock.top >= q('#hubTitle').getBoundingClientRect().bottom - 1 && clock.bottom <= head.bottom + 1, 'below the heading, inside the header');
+  key('Escape', q('.tcMore'));
+  q('.tcPrimary').click();   // clock out again
+  await settle();
+});
+
+test('No Jibble or other outside time-tracking requests, and time stays out of tasks and calendars', () => {
+  const outside = window.__requests.filter(u => !/^\/[a-z]/.test(u) || /jibble|slack|https?:/i.test(u));
+  eq(outside, [], 'every request goes to the app itself');
+  ok(window.__requests.filter(u => u === '/timeclock').length >= 10, 'the clock used its own store');
+  eq(window.__writes, [], 'no planner, calendar or other writes from the clock');
+  ok(window.__tc.events.every(e => Object.keys(e).join() === 'type,at'), 'only type and time are stored');
+});
+
+(async () => {
+  let passed = 0;
+  const results = document.getElementById('results');
+  for (const [name, fn] of tests) {
+    const li = document.createElement('li');
+    try { await fn(); li.className = 'pass'; li.textContent = name; passed++; }
+    catch (e) { li.className = 'fail'; li.textContent = name + ': ' + (e?.message || e); }
+    results.append(li);
+  }
+  frame?.remove();
+  document.getElementById('summary').textContent = `${passed} of ${tests.length} passed`;
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,76 @@
+/* Home's time clock (clockview.js): one quiet row in the header, the same type, colours and focus as the rest. */
+.tcClock { position: relative; display: inline-flex; align-items: center; gap: 6px; text-align: left; }
+.tcClock[hidden] { display: none; }
+.tcAnchor { position: relative; display: inline-flex; }
+/* In Home's header: its own line under the actions, on the line of Today (the header's bottoms align). */
+.hubActions:has(> .tcClock:not([hidden])) {
+  display: grid; grid-template-columns: 1fr auto auto; justify-items: end; align-items: center; gap: 6px 8px;
+}
+.hubActions > .tcClock { grid-row: 2; grid-column: 1 / -1; justify-self: end; }
+#homeTab.homeView #hubContent:has(.hubWork.withAside) #hubHead:has(.tcClock:not([hidden])) { align-items: flex-end; }
+/* Room for the longest state, so nothing beside it moves as seconds, or the state, change. */
+.tcStatus {
+  display: inline-flex; align-items: baseline; justify-content: flex-end; gap: 7px; min-width: 15.4em;
+  font-size: 13px; white-space: nowrap;
+}
+.tcDot { align-self: center; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--muted); flex: none; }
+.tcClock[data-mode=working] .tcDot { background: var(--accent); border-color: var(--accent); }
+.tcClock[data-mode=break] .tcDot { background: var(--warning); border-color: var(--warning); }
+.tcLabel { font-weight: 600; color: var(--ink); }
+.tcClock[data-mode=off] .tcLabel { color: var(--muted); font-weight: 500; }
+.tcTime, .tcNum { font-variant-numeric: tabular-nums; }
+.tcTime { color: var(--ink); min-width: 8.2ch; }
+.tcClock[data-mode=off] .tcTime { color: var(--muted); }
+.tcClock button { min-height: 30px; padding: 4px 10px; font-size: 13px; }
+.tcClock .tcPrimary { min-width: 6.4em; }
+.tcClock .tcSecond { min-width: 7em; }
+.tcClock button[aria-disabled=true] { cursor: default; opacity: .7; }
+.tcClock .tcMore { gap: 3px; padding-inline: 8px 6px; font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.tcMore svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+  transition: transform .16s ease; }
+.tcMore[aria-expanded=true] svg { transform: rotate(180deg); }
+
+/* The summary, anchored under the control's right edge. */
+.tcSummary {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: min(320px, calc(100vw - 16px));
+  padding: 14px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--card);
+  box-shadow: 0 12px 32px -18px #000c; display: grid; gap: 10px; font-size: 13px; line-height: 1.4;
+  animation: hubPopIn .13s ease-out;
+}
+.tcSummary[hidden] { display: none; }
+.tcLocal { color: var(--muted); }
+.tcTotals { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 14px; align-items: baseline; margin: 0; }
+.tcTotals dd { margin: 0; white-space: nowrap; }
+.tcTotals dt { color: var(--muted); }
+.tcSession { color: var(--ink); }
+.tcHead { font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.tcEntries { list-style: none; display: grid; gap: 4px; margin: 0; padding: 0; }
+.tcEntries li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
+.tcRange, .tcEntries .tcNum { white-space: nowrap; }
+/* The second action, when the header is too narrow to show it. */
+.tcPanelActions { display: none; gap: 6px; }
+.tcMuted, .tcEmpty { color: var(--muted); }
+
+/* A failed save: the last saved state stays, with a way to try again. */
+.tcNote {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 39; display: flex; align-items: center; gap: 8px;
+  padding: 4px 4px 4px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--card);
+  color: var(--danger); font-size: 12.5px; white-space: nowrap;
+}
+.tcNote[hidden] { display: none; }
+.tcClock .tcRetry { min-height: 26px; padding: 2px 8px; color: var(--ink); }
+
+/* Compact Home (one column, header centred): the day's total moves into the summary first, then the clock takes
+   its own line under the heading. The state and the main action always stay. */
+#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .hubActions {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 8px;
+}
+#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .tcClock .tcSecond { display: none; }
+#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .tcPanelActions { display: flex; }
+#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .tcClock[data-mode=off] .tcTime { display: none; }
+#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .tcStatus { min-width: 9.6em; }
+#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .tcClock[data-mode=off] .tcStatus { min-width: 0; }
+#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .tcClock { gap: 4px; }
+#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .tcClock button { padding-inline: 8px; }
+#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .tcClock .tcPrimary { min-width: 0; }
+#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .tcClock .tcMore { padding-inline: 6px 4px; }

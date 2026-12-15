@@ -160,9 +160,16 @@
     const sameYear = due.slice(0, 4) === today.slice(0, 4);
     return date.toLocaleDateString(locale, sameYear ? {month: 'short', day: 'numeric'} : {month: 'short', day: 'numeric', year: 'numeric'});
   }
+  // One formatter per locale: Calendar labels every day it draws, and building a formatter per call (what
+  // toLocaleDateString does) made a month cost several ms more. Same text as toLocaleDateString.
+  const fullFormats = new Map();
   const fullDate = (due, locale) => {
     const date = dayDate(due);
-    return date ? date.toLocaleDateString(locale, {weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'}) : '';
+    if (!date) return '';
+    const key = String(locale ?? '');
+    let format = fullFormats.get(key);
+    if (!format) fullFormats.set(key, format = new Intl.DateTimeFormat(locale, {weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'}));
+    return format.format(date);
   };
 
   /* How many rows fit: entries are [{head, row}] heights in pixels in list order (head is the group heading

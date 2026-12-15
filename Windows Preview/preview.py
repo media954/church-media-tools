@@ -20,6 +20,7 @@ sys.path.insert(0, str(APP.parent / 'Lyric Tools'))
 import caption_groups  # noqa: E402
 sys.path.insert(0, str(APP))
 import work_sources  # noqa: E402
+import timeclock  # noqa: E402
 import caption_tracks  # noqa: E402
 import transcript_export  # noqa: E402
 FIXTURES = APP / 'fixtures'
@@ -95,6 +96,21 @@ def preview_planner(n=12, done=False):
 
 
 PLANNER = preview_planner()
+
+
+def preview_timeclock(state='off'):
+    """Home's time clock with made-up times around now: off (a finished shift today), working (an earlier shift,
+    then the current one with a short break) or break (on a break now). Kept in memory only."""
+    now = int(time.time() * 1000)
+    m = 60000
+    earlier = [('in', now - 330 * m), ('break', now - 270 * m), ('resume', now - 255 * m), ('out', now - 200 * m)]
+    events = {'off': earlier,
+              'working': earlier + [('in', now - 94 * m - 8000), ('break', now - 60 * m), ('resume', now - 50 * m)],
+              'break': earlier + [('in', now - 120 * m), ('break', now - 5 * m - 12000)]}.get(state, [])
+    return {'revision': 0, 'events': [{'type': t, 'at': at} for t, at in events]}
+
+
+TIMECLOCK = timeclock.fresh()
 
 
 def preview_remote():
@@ -305,6 +321,10 @@ class Handler(BaseHTTPRequestHandler):
             q = parse_qs(p.query)
             PLANNER = preview_planner(int(q.get('n', ['12'])[0]), q.get('done') == ['1'])
             return self.reply({'ok': True, 'tasks': len(PLANNER['tasks'])})
+        if p.path == '/preview-timeclock':
+            global TIMECLOCK
+            TIMECLOCK = preview_timeclock(parse_qs(p.query).get('state', ['off'])[0])
+            return self.reply({'ok': True})
         if p.path == '/job':
             return self.reply(job_state(parse_qs(p.query).get('id', [''])[0]))
         self.reply({'error': 'Not found'}, 404)
@@ -343,6 +363,14 @@ class Handler(BaseHTTPRequestHandler):
                            chaserLink=str(req.get('chaserLink', PLANNER.get('chaserLink', '')))[:300],
                            revision=PLANNER['revision'] + 1)
             return self.reply(reply(PLANNER))
+        if path == '/timeclock':
+            global TIMECLOCK
+            try:
+                if req:
+                    TIMECLOCK = timeclock.apply(TIMECLOCK, req)
+            except ValueError as error:
+                return self.reply({'error': str(error)}, 400)
+            return self.reply(TIMECLOCK)
         if path == '/dashboard/destination':
             return self.reply({'ok': True})
         if path == '/download-batch':

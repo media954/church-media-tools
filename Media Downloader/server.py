@@ -3,7 +3,7 @@
 import hashlib, json, os, re, secrets, signal, subprocess, sys, threading, time, uuid, webbrowser, shutil, math, platform, unicodedata
 from collections import deque
 from pathlib import Path
-import lyrics, updater, progress, engine, work_sources
+import lyrics, updater, progress, engine, work_sources, timeclock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 ROOT=Path(__file__).resolve().parent
@@ -15,7 +15,10 @@ INSPECTION_TTL = 300
 ASSET_TYPES = {
     'dashboard.js': 'text/javascript; charset=utf-8',
     'work.js': 'text/javascript; charset=utf-8',
+    'timeclock.js': 'text/javascript; charset=utf-8',
+    'clockview.js': 'text/javascript; charset=utf-8',
     'dashboard.css': 'text/css; charset=utf-8',
+    'timeclock.css': 'text/css; charset=utf-8',
     'interface.js': 'text/javascript; charset=utf-8',
     'tools.js': 'text/javascript; charset=utf-8',
     'login.js': 'text/javascript; charset=utf-8',
@@ -1466,6 +1469,14 @@ def build_summary():
 
 DASHBOARD = STORAGE / 'dashboard.json'
 DASHBOARD_LOCK = threading.Lock()
+# Home's time clock (timeclock.py): clock-in, break and clock-out times, on this Mac only. Never sent anywhere.
+TIMECLOCK = STORAGE / 'timeclock.json'
+TIMECLOCK_LOCK = threading.Lock()
+
+
+def time_clock(change):
+    with TIMECLOCK_LOCK:
+        return timeclock.handle(TIMECLOCK, change, write_json_atomic, damaged_aside)
 
 
 def _write_dashboard(state):
@@ -1871,6 +1882,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('No tasks from this Mac are kept aside.')
                 subprocess.run(['open', '-R', str(kept)], check=True)
                 result = {'ok': True}
+            elif self.path == '/timeclock':
+                result = time_clock(req)
             elif self.path == '/calendar/review':
                 result = calendar_review(req)
             elif self.path == '/dashboard/destination':

@@ -46,6 +46,14 @@ import Security
             precondition(change.method == action && change.body as? [String:String] == ["task_id":"t1"])
         }
         precondition(Chaser.mutation("delete", id:"t1", due:nil) == nil)
+        for other in ["connect", "refresh", "restore", "disconnect", "Complete", ""] {
+            precondition(Chaser.mutation(other, id:"t1", due:"2026-12-14") == nil)
+        }
+        // One deliberate action: the change carries only the request, with no confirmation text to show.
+        let labels = Mirror(reflecting:Chaser.mutation("acknowledge", id:"t1", due:nil)!).children.map { $0.label ?? "" }
+        precondition(labels == ["method", "body"])
+        let moveLabels = Mirror(reflecting:move).children.map { $0.label ?? "" }
+        precondition(moveLabels == ["method", "body"])
         // A missing acknowledgment is unknown, never "waiting".
         let unknown: Chaser.Row = ["id":"t9", "summary":"Made-up task", "assignees":[["id":"U1"] as Chaser.Row]]
         precondition(Chaser.project(unknown,member:"U1") != nil)

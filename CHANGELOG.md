@@ -2,6 +2,16 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.38.0: Time clock on Home, one-click Chaser, quieter titles
+
+- Home has a time clock (clock in, breaks, clock out) with today's and this week's hours, saved only on this Mac.
+- It never contacts Jibble: record your hours there yourself.
+- Acknowledge, complete and new due dates in Chaser take one click, with no extra confirmation window.
+- A double click can't send the same Chaser update twice, and a failed update stays on screen with Refresh.
+- Page titles settle sooner and move less, so the content leads.
+- Page changes do less work on click, which removes most of the occasional catch.
+- Calendar also resizes on the window's own resize event.
+
 ## 1.37.0: New Home, My tasks and Calendar, brighter look, softer motion
 
 - Home and My tasks show only Chaser tasks assigned to you, self-assigned ones included.
