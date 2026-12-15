@@ -12,3 +12,4 @@ Lyric Tools/Transcripts/*
 Media Downloader/vendor/
 Media Downloader/bin/
 dist/
+.claude/check-state.json
