@@ -86,6 +86,9 @@ def run_page(exe, port, name, budget_ms):
     profile = tempfile.mkdtemp(prefix='mt-tests-')
     try:
         out = subprocess.run([exe, '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+                             # The pages fake reduced motion where a test needs it; the machine's own setting
+                             # (GitHub's Mac runners have it on) mustn't switch every animation off.
+                             '--force-prefers-no-reduced-motion',
                               f'--user-data-dir={profile}', f'--virtual-time-budget={budget_ms}', '--dump-dom', url],
                              capture_output=True, timeout=600)
     finally:
