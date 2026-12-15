@@ -1,7 +1,7 @@
 """Runs the project's tests from one command and prints a short result for each set.
 
     python scripts/run_tests.py            panel and core (the Premiere plugin's browser tests)
-    python scripts/run_tests.py panel      just one set: panel, core, home, nav, connect, login or downloader
+    python scripts/run_tests.py panel      just one set: panel, core, home, nav, connect, login, calendar or downloader
     python scripts/run_tests.py all        all four: the panel's, Home's (Media Downloader/test) and Media Downloader's Python tests
 
 The Premiere tests are web pages (Premiere Importer/test/*.test.html) run against a pretend Premiere. This
@@ -32,6 +32,7 @@ PAGES = {
     'nav': 'Media%20Downloader/test/nav.test.html',
     'connect': 'Media%20Downloader/test/connect.test.html',
     'login': 'Media%20Downloader/test/login.test.html',
+    'calendar': 'Media%20Downloader/test/calendar.test.html',
 }
 BROWSERS = [
     r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
@@ -125,10 +126,10 @@ def main(argv):
         sys.stdout.reconfigure(encoding='utf-8')   # test names use curly quotes
     wanted = argv or ['panel', 'core']
     if wanted == ['all']:
-        wanted = ['panel', 'core', 'home', 'nav', 'connect', 'login', 'downloader']
+        wanted = ['panel', 'core', 'home', 'nav', 'connect', 'login', 'calendar', 'downloader']
     unknown = [w for w in wanted if w not in PAGES and w != 'downloader']
     if unknown:
-        sys.exit(f'Unknown test set: {", ".join(unknown)}. Use panel, core, home, nav, connect, login, downloader or all.')
+        sys.exit(f'Unknown test set: {", ".join(unknown)}. Use panel, core, home, nav, connect, login, calendar, downloader or all.')
     all_ok = True
     server = exe = None
     for name in wanted:

@@ -380,23 +380,45 @@
       </div>
       <h3 class="section-label">Appearance</h3>
       <div class="card appearance-card">
+       <div class="lookFrame">
+        <!-- A live miniature of the app in the current colours (the real variables, so it follows every slider). -->
+        <div class="lookPreview" role="img" aria-label="Preview of the current colours">
+          <div class="pvBar"><i class="pvLogo"></i><span class="pvTab">Download</span><span class="pvTab pvOn">Home</span><span class="pvTab">Captions</span></div>
+          <div class="pvBody">
+            <div class="pvHead"><span><b>Welcome</b><small>Tuesday, December 15</small></span><span class="pvButton">+ New task</span></div>
+            <div class="pvRow"><span>Check the stage lights</span><em class="pvOverdue">Overdue · Dec 12</em></div>
+            <div class="pvRow"><span>Export the Sunday reel</span><em class="pvToday">Today</em></div>
+            <div class="pvRow"><span>Send lyrics to projection</span><em class="pvDone">Done</em></div>
+            <div class="pvFoot"><span class="pvFocus">Focused</span><span class="pvLink">View all</span><i class="pvSwitch"></i></div>
+          </div>
+        </div>
+        <div class="lookControls">
         <button id="paletteToggle" type="button" class="lookToggle" aria-controls="paletteDetails"
                 aria-expanded="true" aria-disabled="true">Palette</button>
         <div class="lookBody" id="paletteDetails" role="region" aria-labelledby="paletteToggle">
           <div class="appearance-row">
-            <label for="palette">Preset</label>
-            <div class="paletteTools">
-              <select id="palette"><option>Original</option><option>Graphite</option><option>Midnight</option><option>Frost</option><option value="Custom">Custom</option></select>
-              <button class="ghost" id="resetLook" type="button">Reset appearance</button>
+            <span class="rowLabel" id="presetLabel">Preset</span>
+            <div class="presetChips" id="palette" role="radiogroup" aria-labelledby="presetLabel">
+              <label class="preset" data-preset="Mint" title="Mint"><input type="radio" name="preset" value="Mint"><span class="sr-only">Mint</span></label>
+              <label class="preset" data-preset="Classic" title="Classic"><input type="radio" name="preset" value="Classic"><span class="sr-only">Classic</span></label>
+              <label class="preset" data-preset="Graphite" title="Graphite"><input type="radio" name="preset" value="Graphite"><span class="sr-only">Graphite</span></label>
+              <label class="preset" data-preset="Midnight" title="Midnight"><input type="radio" name="preset" value="Midnight"><span class="sr-only">Midnight</span></label>
+              <label class="preset" data-preset="Frost" title="Frost"><input type="radio" name="preset" value="Frost"><span class="sr-only">Frost</span></label>
+              <label class="preset" data-preset="Custom" title="Custom"><input type="radio" name="preset" value="Custom"><span class="sr-only">Custom</span></label>
+              <span id="presetName" aria-hidden="true"></span>
             </div>
           </div>
           <div class="appearance-row">
-            <label for="accentHue">Accent colour</label>
+            <label for="accentHue">Accent</label>
             <div class="hue-control">
               <div class="tone-control"><input id="accentHue" type="range" min="0" max="359" step="1" value="__ACCENT_HUE__"></div>
               <button type="button" id="accentReset" class="ghost">Reset</button>
             </div>
           </div>
+        </div>
+        <button id="backgroundToggle" type="button" class="lookToggle" aria-controls="backgroundDetails"
+                aria-expanded="false" aria-disabled="false">Background</button>
+        <div class="lookBody" id="backgroundDetails" role="region" aria-labelledby="backgroundToggle" inert>
           <div class="appearance-row">
             <label for="greyHue">Grey tone</label>
             <div class="hue-control">
@@ -416,25 +438,25 @@
           </div>
         </div>
         <button id="colourToggle" type="button" class="lookToggle" aria-controls="colourDetails"
-                aria-expanded="false" aria-disabled="false">Fine-tune colours</button>
+                aria-expanded="false" aria-disabled="false">Fine-tune</button>
         <div class="lookBody" id="colourDetails" role="region" aria-labelledby="colourToggle" inert>
           <div class="appearance-row">
             <label for="accentHex">Base colour</label>
             <div class="paletteTools">
               <input id="accentWell" aria-label="Choose base colour" type="color">
-              <input id="accentHex" maxlength="7" spellcheck="false" aria-describedby="hexError" autocomplete="off">
-              <small id="hexError" hidden>Enter six hex digits, like #AFBCF7.</small>
+              <input id="accentHex" maxlength="7" spellcheck="false" aria-describedby="hexError hexNote" autocomplete="off">
+              <small id="hexError" hidden>Enter six hex digits, like #64EAB7.</small>
+              <small id="hexNote" class="sr-only">Dark colours are lightened for readability.</small>
             </div>
           </div>
-          <p class="muted">Dark accents are lightened for readability.</p>
         </div>
-        <button id="motionToggle" type="button" class="lookToggle" aria-controls="motionDetails"
-                aria-expanded="false" aria-disabled="false">Motion</button>
-        <div class="lookBody" id="motionDetails" role="region" aria-labelledby="motionToggle" inert>
-          <label class="motionChoice"><input type="checkbox" id="lessMotion">Reduce motion</label>
-          <p class="muted">Also follows Reduce Motion on your Mac.</p>
+        </div>
+        <div class="lookFoot">
+          <label class="switch-tile switch-row lookMotion"><input type="checkbox" id="lessMotion" role="switch" aria-describedby="lessMotionNote"><span>Reduce motion <small id="lessMotionNote">Also follows your Mac’s setting</small></span></label>
+          <button class="ghost" id="resetLook" type="button">Reset appearance</button>
         </div>
         <p id="appearanceStatus" role="status"></p>
+       </div>
       </div>
       <h3 class="section-label">About</h3>
       <div class="card about-card">

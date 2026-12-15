@@ -270,6 +270,54 @@ test('Opening Upcoming clears a stale day, search, acknowledgment and other narr
   ok(Object.keys(W.FILTER).every(k => k in W.UPCOMING_FILTER), 'a whole filter, every field set');
 });
 
+// ---- 1.37 Home: one visible Today slot, no repeated featured task, friendly sources, the greeting ----
+test('Fitting keeps one due-today row visible when overdue work would fill the list', () => {
+  const e = n => Array.from({length: n}, () => ({head: 0, row: 46}));
+  const buckets = [...Array(10).fill('overdue'), 'today'];
+  // Room for three rows and the footer: two overdue, then today (its heading counted in its own height).
+  const rows = [...e(10), {head: 0, row: 76}];
+  eq(W.fitVisible(rows, 3 * 46 + 40 + 30, 40, buckets), [0, 1, 10], 'two overdue and the today row');
+  eq(W.fitVisible(rows, 80 + 40, 40, buckets), [10], 'room for one: the today row');
+  eq(W.fitVisible(e(4), 1000, 40, ['overdue', 'overdue', 'today', 'today']), [0, 1, 2, 3], 'all fit: all of them');
+  eq(W.fitVisible(e(10), 3 * 46 + 40, 40, Array(10).fill('overdue')), [0, 1, 2], 'no today work: plain fitting');
+  eq(W.fitVisible(e(10), 3 * 46 + 40, 40, ['today', ...Array(9).fill('overdue')]), [0, 1, 2], 'today already shows');
+});
+
+test('Upcoming preview: one pass, the featured task left out before the date is picked', () => {
+  const tomorrow = '2030-01-10';
+  const q = W.queue(W.rows([], [assigned('ack', tomorrow, 1), {key: 'slack:x', source: 'Slack', title: 'Other tomorrow', due: tomorrow},
+    {key: 'slack:y', source: 'Slack', title: 'Later', due: '2030-01-20'}, {key: 'slack:t', source: 'Slack', title: 'Today', due: WED}]), WED);
+  eq(W.nextUpcoming(q, WED).rows.map(r => r.key), ['chaser:ack', 'slack:x'], 'both tomorrow');
+  eq(W.nextUpcoming(q, WED, 'chaser:ack').rows.map(r => r.key), ['slack:x'], 'the featured one is not repeated');
+  const only = W.queue(W.rows([], [assigned('ack', tomorrow, 1)]), WED);
+  eq(W.nextUpcoming(only, WED, new Set(['chaser:ack'])), null, 'only the featured task ahead: no Upcoming around “Nothing else is open”');
+  const later = W.queue(W.rows([], [assigned('ack', tomorrow, 1), {key: 'slack:y', source: 'Slack', title: 'Later', due: '2030-01-20'}]), WED);
+  eq(W.nextUpcoming(later, WED, 'chaser:ack').due, '2030-01-20', 'the next date after it instead');
+  eq(W.nextUpcoming(W.queue(futureRows(), WED), WED).rows.map(r => r.title), W.upcoming(W.queue(futureRows(), WED), WED, 1)[0].rows.map(r => r.title), 'the same as upcoming()');
+});
+
+test('Sources read as words: Chaser, Slack, this Mac; never a raw Slack ID', () => {
+  const label = r => W.sourceLabel(r);
+  const remote = W.rows([], [{key: 'chaser:1', source: 'Chaser', title: 'A', channel: 'C0123ABCD9'},
+    {key: 'chaser:4', source: 'Chaser', title: 'D', link: 'https://example.slack.com/archives/C0123ABCD9/p1700000000000100'}]);
+  ok(!JSON.stringify(remote.map(label)).includes('C0123'), 'no raw channel ID: ' + JSON.stringify(remote.map(label)));
+  eq(label(remote[0]).source, 'Chaser', 'Chaser stays the source');
+  eq(label({readOnly: true, source: 'C0123ABCD9'}).source, 'Slack', 'an ID-only source reads Slack');
+  eq(label(W.rows([], [{key: 'slack:3', source: 'Slack', title: 'C', channel: 'media-team'}])[0]), {source: 'Slack', channel: '#media-team'}, 'a named channel');
+  eq(label(W.rows([task('l', 'Local', '')], [])[0]).source, 'On this Mac', 'local work');
+  eq(label({readOnly: true, source: 'Slack', place: 'Slack'}).channel, '', 'Slack is not repeated as its own place');
+});
+
+test('Greeting and counts: first name from the profile, neutral without one; open work only', () => {
+  eq(W.firstName('Sam Example'), 'Sam', 'first word');
+  eq(W.firstName('  '), '', 'blank');
+  eq(W.firstName(undefined), '', 'none');
+  const q = W.queue(W.rows([task('a', 'A', '2030-01-01'), task('b', 'B', WED), task('c', 'C', WED), task('d', 'D', WED, true)], []), WED);
+  eq(W.counts(q), {overdue: 1, today: 2}, 'overdue and today, completed left out');
+  eq(W.SEGMENTS.map(s => s[1]), ['All', 'Overdue', 'Today', 'Upcoming'], 'My tasks’ quick filters');
+  ok(W.SEGMENTS.every(([k]) => k === 'any' || W.filterRows(W.rows([], []), {...W.FILTER, due: k}, WED, []).length === 0), 'each is a due filter');
+});
+
 test('Chaser background reads: 5 minutes healthy, 2 on return when stale, then 5, 10, 20 after failures', () => {
   const M = 60000, at = (minutes, extra = {}) => W.chaserRefreshDue({now: minutes * M, lastTry: 0, lastGood: 0, fails: 0, ...extra});
   ok(!at(4.9) && at(5), 'foreground poll every five minutes');
@@ -277,6 +325,78 @@ test('Chaser background reads: 5 minutes healthy, 2 on return when stale, then 5
   ok(!at(3, {returning: true, lastGood: 2 * M}), 'a recent good read: no read on return');
   eq([1, 2, 3, 4, 9].map(W.chaserWait).map(ms => ms / M), [5, 10, 20, 20, 20], 'backoff');
   ok(!at(9.9, {fails: 2, returning: true}) && at(10, {fails: 2}), 'returning doesn’t skip the backoff');
+});
+
+// ---- My tasks scope (VFWork.mine): only checked assignments, before any count, filter, preview or search ----
+const mineRow = (id, extra = {}) => ({key: 'chaser:' + id, source: 'Chaser', assigned: true, title: 'Made-up ' + id, due: '', ...extra});
+
+test('Scope: assigned and self-assigned stay; unassigned, reassigned, local, mentions and arbitrary sources never show', () => {
+  const chaser = [
+    mineRow('assigned', {due: '2030-01-07'}),
+    mineRow('self', {due: WED}),                                        // self-assigned: Chaser.swift marks it like any other
+    mineRow('undated'),
+    {key: 'chaser:unassigned', source: 'Chaser', title: 'Made-up unassigned', due: WED},   // no assignment mark
+  ];
+  const remote = [
+    {key: 'slack:C1:1', source: 'Slack', title: 'Made-up mention only', due: WED, mentions: ['U-me']},
+    {key: 'chaser:x', source: 'Slack', assigned: true, title: 'Made-up wrong prefix', due: WED},   // a key from another source
+    {key: 'whatever:1', source: 'Chaser ', assigned: true, title: 'Made-up odd source', due: WED},
+    {key: 'local:aaaaaa1', source: '', assigned: true, title: 'Made-up kept on this Mac', due: WED},
+    {key: 'VF-MEDIA-TASK:c1', source: 'Slack', title: 'Made-up calendar deadline', due: WED},
+    {key: 'slack:T1:2', source: 'Slack', assigned: 'yes', title: 'Made-up truthy mark', due: WED},
+  ];
+  const all = W.mine(chaser, remote);
+  eq(all.map(r => r.key), ['chaser:assigned', 'chaser:self', 'chaser:undated'], 'only checked assignments');
+  ok(all.every(r => r.readOnly && r.source === 'Chaser' && r.key === r.id), 'source and a stable key on every row');
+  const q = W.queue(all, WED);
+  eq(q.map(r => r.bucket), ['overdue', 'today', 'none'], 'undated work stays, last');
+  eq(W.counts(q), {overdue: 1, today: 1}, 'counts come from the scope');
+  eq(W.filterRows(all, {...W.FILTER, text: 'unassigned'}, WED, []).length, 0, 'search never finds out-of-scope work');
+  eq(W.filterRows(all, {...W.FILTER, status: 'done'}, WED, []).length, 0, 'nor does completion history');
+  // Reassigned: the next read no longer has it, so it's gone everywhere at once.
+  eq(W.mine(chaser.filter(r => r.key !== 'chaser:assigned')).map(r => r.key), ['chaser:self', 'chaser:undated'], 'reassigned away');
+  eq(W.mine([], []), [], 'nothing assigned: an empty scope, not local work');
+  eq(W.mine(undefined, null), [], 'missing lists are empty');
+});
+
+test('Scope: mirrored assignments collapse by stable linked IDs, never by title', () => {
+  const link = 'https://example.slack.com/archives/C0123ABCD/p1700000000000100';
+  eq(W.linkRef(link), 'slack:C0123ABCD:1700000000.000100', 'a Slack message link as a reference');
+  eq(W.linkRef('https://slack.com.example.org/archives/C1/p1700000000000100'), '', 'not Slack');
+  const chaser = [mineRow('t1', {link, due: WED}), mineRow('t1', {link, due: WED}),   // the same key twice
+                  mineRow('t2', {link, due: WED}),                                    // another task from the same message
+                  mineRow('t3', {title: 'Made-up t1', due: WED})];                    // same title as t1, different task
+  const remote = [
+    {key: 'slack:C0123ABCD:1700000000.000100', source: 'Slack', assigned: true, title: 'Made-up mirror', due: '2030-01-01'},
+    {key: 'slack:W:9', source: 'Slack', assigned: true, title: 'Made-up mirror by ref', refs: ['slack:C0123ABCD:1700000000.000100']},
+    {key: 'slack:W:10', source: 'Slack', assigned: true, title: 'Made-up t1', due: WED},   // same title, own task
+  ];
+  eq(W.mine(chaser, remote).map(r => r.key), ['chaser:t1', 'chaser:t2', 'chaser:t3', 'slack:W:10'], 'one row per task; Chaser wins');
+  eq(W.mine(chaser, remote).find(r => r.key === 'chaser:t1').due, WED, 'the current (Chaser) assignment’s date, not the stale mirror’s');
+});
+
+test('Scope: a null or malformed sibling never takes the valid rows down (Mac review recovery case)', () => {
+  const list = [mineRow('ok', {due: WED}), null, undefined, 7, 'x', {}, {key: 'chaser:nt', source: 'Chaser', assigned: true},
+                {key: 'chaser:blank', source: 'Chaser', assigned: true, title: '   '}];
+  eq(W.mine(list).map(r => r.key), ['chaser:ok'], 'the valid row, alone');
+  eq(W.rows([{id: 'aaaaaa1', title: 'Made-up local'}, null, {title: 'no id'}, {id: 'aaaaaa1', title: 'repeat'}], [null, {key: 'k'}]).map(r => r.key),
+    ['local:aaaaaa1'], 'rows() skips bad records one by one');
+  eq(W.queue(W.mine(list), WED).length, 1, 'and the queue draws');
+});
+
+test('Source labels: real source apart from project and channel; raw Slack IDs never shown', () => {
+  const [a, b, c, d] = W.mine([
+    mineRow('a', {channel: 'vf-media', project: 'Sunday'}),
+    mineRow('b', {channel: 'C0123ABC', link: 'https://example.slack.com/archives/C0123ABC/p1700000000000100'}),
+    mineRow('c', {channel: '#G01234567'}),
+    mineRow('d', {title: 'Check <#C0123ABC|production> and <#C0999ZZZ> with <@U0123ABC|sam>'}),
+  ]);
+  eq([a.source, a.project, a.channel, a.place], ['Chaser', 'Sunday', 'vf-media', '#vf-media'], 'a readable channel');
+  eq([b.channel, b.place], ['', 'Slack'], 'an ID channel falls back to Slack');
+  eq([c.channel, c.place], ['', ''], 'an ID and no link: nothing invented');
+  eq(d.title, 'Check #production and a Slack channel with @sam', 'Slack markup in a title reads as words');
+  ok(![a, b, c, d].some(r => /\b[CG]0\d{3}[A-Z0-9]+\b/.test(r.title + r.channel + r.place)), 'no raw IDs anywhere');
+  eq(W.channelName('  #prod-team '), 'prod-team', 'names keep their words');
 });
 
 (async () => {

@@ -65,16 +65,62 @@ class AccentTests(unittest.TestCase):
         palette = dict(accent_hue=274, grey_hue=286, lightness=-20, hex='#abcdEF',
                        saturation=100, brightness=100, tint=100, contrast=100, highlight=90, glow=100)
         visual = {k:v for k,v in palette.items() if k not in ('accent_hue','grey_hue','lightness')}
-        visual.update(speed=100, stretch=65, distance=18, lift=14, drift=3, reduced=False)
+        visual.update(reduced=True)
         with tempfile.TemporaryDirectory() as folder, patch.object(server, 'PREFERENCES', Path(folder)/'prefs.json'):
             server.save_preferences(dict(visual=visual, custom_palette=palette))
             server.save_preferences({'level': True})
+            self.assertEqual(server.preferences()['look_version'], server.LOOK_VERSION)
             self.assertEqual(server.client_preferences()['visual'], visual)
             self.assertEqual(server.client_preferences()['custom_palette'], palette)
-            for bad in [dict(speed=0), dict(stretch=101), dict(reduced=1), dict(hex='red'), dict(drift=True)]:
+            # Motion has no sliders since 1.37, and Brightness and Saturation keep readable bounds.
+            for bad in [dict(speed=100), dict(saturation=39), dict(saturation=161), dict(brightness=79),
+                        dict(brightness=121), dict(reduced=1), dict(hex='red'), dict(glow=True)]:
                 with self.assertRaises(ValueError):
                     server.save_preferences(dict(visual=dict(visual, **bad)))
             self.assertEqual(server.client_preferences()['visual'], visual)
+
+    def test_appearance_from_before_1_37_moves_safely(self):
+        import tempfile, pathlib
+        from unittest import mock
+        motion = dict(speed=140, stretch=65, distance=18, lift=14, drift=3)
+        old_visual = dict(hex='', saturation=100, brightness=100, tint=100, contrast=100, highlight=100, glow=100,
+                          reduced=True, **motion)
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / 'preferences.json'
+            with mock.patch.object(server, 'PREFERENCES', path):
+                # Nothing saved, and the untouched old default (blue on cool grey): the new mint on charcoal.
+                for saved in ({}, {'accent_hue': 274, 'grey_hue': 286, 'lightness': 0},
+                              {'accent_hue': 274, 'grey_hue': 286, 'lightness': 0, 'visual': old_visual}):
+                    path.write_text(json.dumps(saved))
+                    prefs = server.client_preferences()
+                    self.assertEqual((prefs['accent_hue'], prefs['grey_hue'], prefs['lightness']), (165, 250, 0), saved)
+                    self.assertEqual({k: v for k, v in prefs['visual'].items() if k != 'reduced'},
+                                     {k: v for k, v in server.LOOK_DEFAULTS.items() if k not in server.HUES})
+                    self.assertEqual(prefs['visual']['reduced'], 'visual' in saved)   # Reduce motion is kept
+                # A look of your own keeps its colours: the brighter 100% is offset, motion sliders go.
+                path.write_text(json.dumps({'accent_hue': 200, 'grey_hue': 286, 'lightness': -20,
+                                            'visual': dict(old_visual, saturation=85, brightness=75, tint=150)}))
+                prefs = server.client_preferences()
+                self.assertEqual((prefs['accent_hue'], prefs['lightness']), (200, -20))
+                self.assertEqual(prefs['visual'], dict(hex='', saturation=52, brightness=89, tint=150, contrast=100,
+                                                       highlight=100, glow=100, reduced=True))
+                self.assertTrue(server.valid_look(prefs['visual']))
+                # A hex base colour was used as is: only bounds apply. A grey accent (Saturation 0) gains colour.
+                path.write_text(json.dumps({'accent_hue': 274, 'visual': dict(old_visual, hex='#123456', saturation=0),
+                                            'custom_palette': dict(accent_hue=30, grey_hue=286, lightness=0, hex='',
+                                                                   saturation=100, brightness=100, tint=100,
+                                                                   contrast=100, highlight=100, glow=100)}))
+                prefs = server.client_preferences()
+                self.assertEqual((prefs['visual']['hex'], prefs['visual']['saturation'], prefs['visual']['brightness']),
+                                 ('#123456', 40, 100))
+                self.assertEqual((prefs['custom_palette']['saturation'], prefs['custom_palette']['brightness']), (61, 95))
+                self.assertTrue(server.valid_look(prefs['custom_palette'], True))
+                # Saving from 1.37 marks the file, so its own choices (even the old default) are kept as they are.
+                server.save_preferences({'accent_hue': 274, 'grey_hue': 286, 'lightness': 0, 'custom_palette': None,
+                                         'visual': {k: v for k, v in prefs['visual'].items()}})
+                prefs = server.client_preferences()
+                self.assertEqual((prefs['accent_hue'], prefs['grey_hue']), (274, 286))
+                self.assertNotIn('speed', json.dumps(server.preferences()))
 
     def test_appearance_keeps_core_sliders_with_hue_tokens(self):
         import pathlib, re
@@ -98,11 +144,12 @@ class AccentTests(unittest.TestCase):
             path = pathlib.Path(folder) / 'preferences.json'
             with mock.patch.object(server, 'PREFERENCES', path):
                 saved = server.client_preferences()
-                self.assertEqual((saved['accent_hue'], saved['grey_hue']), (274, 286))   # the original blue and cool grey
+                self.assertEqual((saved['accent_hue'], saved['grey_hue']), (165, 250))   # mint on charcoal (1.37)
+                # The old named accents keep their hue; blue on the cool grey was the untouched default.
                 for accent, hue in server.ACCENT_HUES.items():
                     path.write_text(json.dumps({'accent': accent}))
-                    self.assertEqual(server.client_preferences()['accent_hue'], hue, accent)
-                for warmth, hue in ((0, 265), (50, 286), (100, 75)):
+                    self.assertEqual(server.client_preferences()['accent_hue'], 165 if accent == 'blue' else hue, accent)
+                for warmth, hue in ((0, 265), (50, 250), (100, 75)):
                     path.write_text(json.dumps({'warmth': warmth, 'tone_scale': server.TONE_SCALE}))
                     self.assertEqual(server.client_preferences()['grey_hue'], hue, warmth)
                 server.save_preferences({'accent_hue': 0, 'grey_hue': 359})

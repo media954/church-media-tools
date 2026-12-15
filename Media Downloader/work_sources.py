@@ -61,6 +61,7 @@ def normalize(record, source, me):
     if not (isinstance(rid, str) and rid and isinstance(workspace, str) and workspace and isinstance(title, str) and title.strip()):
         return None
     assignees = [a for a in record.get('assignees') or [] if isinstance(a, str)]
+    # A task you own with nobody assigned is a self-assignment (the brief counts those as yours).
     personal = not assignees and record.get('owner') == me
     if me not in assignees and not personal:
         return None
@@ -79,6 +80,7 @@ def normalize(record, source, me):
         'link': _link(record.get('link')),
         'refs': sorted({r for r in record.get('refs') or [] if isinstance(r, str) and r}),
         'readOnly': True,
+        'assigned': True,   # checked here by stable ID: the mark Home and My tasks require
     }
 
 

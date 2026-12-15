@@ -40,23 +40,78 @@
   }
   const RANK = {overdue: 0, today: 1, upcoming: 2, none: 3};
 
+  // ---- Where a task comes from, in words a person can read ----
+  // Slack channel names are lowercase, so an uppercase token such as C0123ABC is a raw conversation ID.
+  const RAW_SLACK_ID = /^[A-Z][A-Z0-9]{6,}$/;
+  const channelName = raw => {
+    const name = typeof raw === 'string' ? raw.trim().replace(/^#/, '') : '';
+    return name && !RAW_SLACK_ID.test(name) ? name : '';
+  };
+  // Slack's markup in a title: <#C123|name> reads "#name", a bare <#C123> "a Slack channel", <@U123|name> "@name".
+  const plainTitle = text => String(text).replace(/<#[A-Z0-9]+\|([^>]+)>/g, '#$1').replace(/<#[A-Z0-9]+>/g, 'a Slack channel')
+    .replace(/<@[A-Z0-9]+\|([^>]+)>/g, '@$1');
+  // A Slack message link as a stable reference ("slack:C1:1700000000.000100"), or ''.
+  function linkRef(link) {
+    const m = /^https:\/\/(?:[a-z0-9-]+\.)?slack\.com\/archives\/([A-Z0-9]+)\/p(\d{7,})(?:[?#].*)?$/.exec(typeof link === 'string' ? link : '');
+    return m ? `slack:${m[1]}:${m[2].slice(0, -6)}.${m[2].slice(-6)}` : '';
+  }
+  /* What a row says about where it lives: "#vf-media" from a readable channel name, else "Slack" when the task
+     links to a Slack message, else ''. Kept apart from source (Chaser, Slack) and project. */
+  const placeOf = (channel, link) => channel ? '#' + channel
+    : (linkRef(link) || /^https:\/\/([a-z0-9-]+\.)?slack\.com\//.test(link || '')) ? 'Slack' : '';
+
   /* Local tasks and remote work as one list of rows: {key, title, project, due, done, source, readOnly, task}.
-     Local tasks keep their own object (task) so a row always edits the task it shows, whatever the sort. */
+     Local tasks keep their own object (task) so a row always edits the task it shows, whatever the sort.
+     A null or malformed record (no id or key, no title) is skipped on its own, never fatal to its siblings. */
   function rows(tasks, remote) {
-    const out = (tasks || []).map(t => ({key: 'local:' + t.id, id: t.id, title: t.title, project: t.project || '',
-      due: dueKey(t), done: !!t.done, source: '', readOnly: false, task: t}));
-    const seen = new Set(out.map(r => r.key));
-    for (const r of remote || []) {
-      if (!r || seen.has(r.key)) continue;
+    const out = [], seen = new Set();
+    for (const t of Array.isArray(tasks) ? tasks : []) {
+      if (!t || typeof t !== 'object' || typeof t.id !== 'string' || !t.id || typeof t.title !== 'string' || seen.has('local:' + t.id)) continue;
+      seen.add('local:' + t.id);
+      out.push({key: 'local:' + t.id, id: t.id, title: t.title, project: typeof t.project === 'string' ? t.project : '',
+        due: dueKey(t), done: !!t.done, source: '', place: '', readOnly: false, task: t});
+    }
+    for (const r of Array.isArray(remote) ? remote : []) {
+      if (!r || typeof r !== 'object' || typeof r.key !== 'string' || !r.key || typeof r.title !== 'string' || seen.has(r.key)) continue;
       seen.add(r.key);
-      out.push({key: r.key, id: r.key, title: r.title, project: r.project || '', due: dueKey(r), done: !!r.done,
-        channel: r.channel || '', source: r.source || '', readOnly: true, link: r.link || '', task: null,
+      const channel = channelName(r.channel), link = typeof r.link === 'string' ? r.link : '';
+      out.push({key: r.key, id: r.key, title: plainTitle(r.title), project: typeof r.project === 'string' ? r.project : '',
+        due: dueKey(r), done: !!r.done, channel, place: placeOf(channel, link),
+        source: typeof r.source === 'string' ? r.source : '', readOnly: true, link, task: null,
         // Shown only when the source supplies it. Acknowledged never means done.
         acknowledged: typeof r.acknowledged === 'boolean' ? r.acknowledged : null,
         // First-seen order from Chaser.swift (0 = already open on the first read). Never shown.
         seq: Number.isFinite(r.seq) ? r.seq : null});
     }
     return out;
+  }
+
+  /* ---- My tasks scope: the one rule Home, My tasks, counts, filters, search, previews and completion history
+     all start from ----
+     Only work an integration checked as assigned to the signed-in member: Chaser.swift (Slack member ID among
+     the task's assignees, self-assignments included) or work_sources.py (stable ID). That check is the
+     `assigned: true` mark on a row whose key belongs to its source (chaser:…, slack:…). A display name, a
+     mention, channel membership, a source label alone, a calendar deadline or a task kept on this Mac never
+     qualifies. Mirrors collapse by stable linked IDs, never by title: the same key, or (across sources) a Slack
+     row whose key or reference matches a Chaser task's linked Slack message. Within one source only the key
+     counts, so two Chaser tasks made from one message both stay. Pass Chaser first: its live, actionable
+     assignment wins. Returns rows (see rows()) with source and a stable key. */
+  const SOURCE_KEY = {Chaser: 'chaser:', Slack: 'slack:'};
+  const trusted = r => !!r && typeof r === 'object' && r.assigned === true && typeof r.key === 'string'
+    && Object.hasOwn(SOURCE_KEY, r.source) && r.key.startsWith(SOURCE_KEY[r.source]) && r.key.length > SOURCE_KEY[r.source].length
+    && typeof r.title === 'string' && !!r.title.trim();
+  function mine(...lists) {
+    const keep = [], keys = new Set(), linked = new Map();   // linked reference -> the source that claimed it
+    for (const r of lists.flat()) {
+      if (!trusted(r) || keys.has(r.key)) continue;
+      const refs = [...(Array.isArray(r.refs) ? r.refs.filter(x => typeof x === 'string' && x) : []), linkRef(r.link)].filter(Boolean);
+      const marks = [r.key, ...refs];
+      if (marks.some(m => linked.has(m) && linked.get(m) !== r.source)) continue;
+      keys.add(r.key);
+      for (const m of marks) if (!linked.has(m)) linked.set(m, r.source);
+      keep.push(r);
+    }
+    return rows([], keep);
   }
 
   // Open work in order: overdue (oldest first), today, upcoming (soonest first), then undated. Equal dates keep
@@ -128,15 +183,15 @@
      the whole queue (never just what didn't fit): [{due, label, count, first, rows}]. rows are that day's open
      tasks in the order they came in; label is short: "Tue 15" within two weeks, else "Feb 12". */
   function upcoming(queueRows, today, days, locale) {
-    const now = dayNumber(today), out = [];
+    const now = dayNumber(today), byDate = new Map();
     for (const row of queueRows) {
       const d = dayNumber(row.due);
       if (d === null || d <= now || row.done) continue;
-      const hit = out.find(x => x.due === row.due);
-      if (hit) { hit.rows.push(row); continue; }
-      out.push({due: row.due, d, rows: [row]});
+      const hit = byDate.get(row.due);
+      if (hit) hit.rows.push(row);
+      else byDate.set(row.due, {due: row.due, d, rows: [row]});
     }
-    out.sort((a, b) => a.d - b.d);
+    const out = [...byDate.values()].sort((a, b) => a.d - b.d);
     return out.slice(0, days ?? out.length).map(({due, d, rows}) => {
       const date = dayDate(due);
       const label = d - now < 14
@@ -145,6 +200,55 @@
       return {due, label, count: rows.length, first: rows[0].title, rows};
     });
   }
+
+  /* Home's one-date Upcoming preview in a single pass: the nearest date after today with open work, and every
+     task that day in the order they came, leaving out `skip` (keys already on Home, such as the featured "To
+     acknowledge" task, so it never shows twice). null when nothing is ahead. */
+  function nextUpcoming(queueRows, today, skip) {
+    const now = dayNumber(today), leave = skip instanceof Set ? skip : new Set(skip ? [].concat(skip) : []);
+    let best = null, rows = [];
+    for (const row of queueRows || []) {
+      if (!row || row.done || leave.has(row.key)) continue;
+      const d = dayNumber(row.due);
+      if (d === null || d <= now) continue;
+      if (best === null || d < best) { best = d; rows = [row]; }
+      else if (d === best) rows.push(row);
+    }
+    return best === null ? null : {due: rows[0].due, rows};
+  }
+
+  /* Which rows of Today's list show (indexes, in order). fitCount's rows, except that when the list holds work
+     due today and none of it would fit, the first due-today row keeps a slot: as many earlier (overdue) rows as
+     still fit beside it and the footer, then that row. Today is never hidden behind View all by older work. */
+  function fitVisible(entries, space, footer, buckets) {
+    const n = fitCount(entries, space, footer);
+    const first = Array.from({length: n}, (_, i) => i);
+    const t = (buckets || []).indexOf('today');
+    if (n >= entries.length || t < 0 || t < n) return first;
+    let used = entries[t].head + entries[t].row + footer, k = 0;
+    while (k < t && used + entries[k].head + entries[k].row <= space) { used += entries[k].head + entries[k].row; k++; }
+    return [...first.slice(0, k), t];
+  }
+
+  /* Where a task comes from, for the eye: the source (Chaser, Slack, or this Mac) and where it lives (rows()'s
+     place: "#vf-media", or "Slack" when only a Slack link is known). A raw Slack ID (C0123ABCD) is never shown: a
+     source that is only an ID reads "Slack", and "Slack" isn't repeated as its own place. */
+  function sourceLabel(row) {
+    const raw = String(row?.source || '').trim();
+    const source = !row?.readOnly ? 'On this Mac' : !raw ? 'Synced' : RAW_SLACK_ID.test(raw.replace(/^#/, '')) ? 'Slack' : raw;
+    const place = typeof row?.place === 'string' ? row.place : (channelName(row?.channel) ? '#' + channelName(row.channel) : '');
+    return {source, channel: place === source ? '' : place};
+  }
+
+  // The first word of the profile's display name ('' when none), for Home's "Welcome, …".
+  const firstName = name => String(name || '').trim().split(/\s+/)[0].slice(0, 30);
+
+  // Overdue and due-today counts for Home's summary (from the open queue, so completed work never counts).
+  const counts = list => (list || []).reduce((c, r) => {
+    if (!r || r.done) return c;
+    if (r.bucket === 'overdue') c.overdue++; else if (r.bucket === 'today') c.today++;
+    return c;
+  }, {overdue: 0, today: 0});
 
   // ---- Calendar arithmetic: date keys only, so daylight saving and time zones never move a day ----
   const keyOf = n => { const d = new Date(n * 86400000); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`; };
@@ -219,9 +323,12 @@
      (queue order). A whole filter, so a day, search, acknowledgment or other choice left from before never
      narrows it. Today, overdue, completed and undated work stay out. */
   const UPCOMING_FILTER = {...FILTER, due: 'upcoming'};
+  // My tasks' quick filters: due ranges shown as one row of choices, each with its count under the other filters.
+  const SEGMENTS = [['any', 'All'], ['overdue', 'Overdue'], ['today', 'Today'], ['upcoming', 'Upcoming']];
 
-  root.VFWork = {dayNumber, localKey, dueKey, bucket, rows, queue, completed, toAcknowledge, ACK_FILTER, UPCOMING_FILTER,
-    chaserWait, chaserRefreshDue, dueLabel, fullDate, fitCount, upcoming,
+  root.VFWork = {dayNumber, localKey, dueKey, bucket, rows, mine, channelName, linkRef, plainTitle, queue, completed, toAcknowledge, ACK_FILTER, UPCOMING_FILTER,
+    chaserWait, chaserRefreshDue, dueLabel, fullDate, fitCount, fitVisible, upcoming, nextUpcoming, sourceLabel, firstName, counts,
+    SEGMENTS,
     addDays, addMonths, weekday, weekStart, weekDays, monthWeeks, sameMonth, calendarItems, byDay, cellFit,
     FILTER, filterRows, isDefault, WEEK_START};
 })(typeof window !== 'undefined' ? window : globalThis);

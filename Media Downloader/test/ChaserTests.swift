@@ -73,6 +73,44 @@ import Security
         precondition(Chaser.seenRows(third.seen).allSatisfy { Set($0.keys) == ["key", "seq"] })
         let empty = Chaser.seal(Chaser.seenRows([:]), token:"test", member:"U1")!
         precondition(Chaser.unseal(empty, token:"test", member:"U1").map(Chaser.seenMap) == [:])
+
+        // Only assignments checked against the member ID carry the mark Home and My tasks require.
+        precondition(row["assigned"] as? Bool == true)
+        precondition(Chaser.project(task, member:"") == nil)
+        // A raw channel ID is never a display name; a real name keeps its words.
+        precondition(Chaser.channelName(["name":"C0123ABC"]) == nil)
+        precondition(Chaser.channelName(["name":"#vf-media"]) == "vf-media")
+        precondition(Chaser.channelName(["id":"C0123ABC"]) == nil && Chaser.channelName(["name":"  "]) == nil)
+        var raw = waiting
+        raw["channel"] = ["id":"C0123ABC", "name":"C0123ABC"] as Chaser.Row
+        precondition(Chaser.project(raw, member:"U1")?["channel"] == nil)
+
+        // One read: assigned, self-assigned, a mirrored repeat, a null sibling, malformed and unassigned records.
+        let person = { (id:String) -> Chaser.Row in ["id":id, "completed_at":NSNull()] }
+        let made2 = { (id:String, people:[Any]) -> Chaser.Row in ["id":id, "summary":"Made-up "+id, "assignees":people] }
+        let page:[Any] = [
+            made2("self", [person("U1")]),                       // self-assigned: the only assignee
+            NSNull(),                                             // a null sibling
+            made2("shared", [person("U2"), person("U1")]),        // assigned with someone else
+            made2("self", [person("U1")]),                        // the same task again (mirrored)
+            ["summary":"No ID", "assignees":[person("U1")]] as Chaser.Row,
+            made2("nobody", []),                                  // unassigned: skipped, not fatal
+            made2("odd", [NSNull(), person("U1")]),               // a null assignee beside me
+            made2("theirs-done", [person("U1"), ["id":"U2","completed_at":"2030-01-01"] as Chaser.Row]),
+        ]
+        let read = try! Chaser.assignments(page, member:"")
+        precondition(read.member == "U1")
+        precondition(read.rows.map { $0["key"] as? String ?? "" } == ["chaser:self", "chaser:shared", "chaser:odd", "chaser:theirs-done"])
+        precondition(read.rows.allSatisfy { $0["assigned"] as? Bool == true && $0["source"] as? String == "Chaser" })
+        precondition((try? Chaser.assignments(page, member:"U1"))?.rows.count == 4)
+        // Reassigned to someone else: a wrong or stale member never borrows another person's work.
+        var wrong = false
+        do { _ = try Chaser.assignments([made2("moved", [person("U2")])], member:"U1") } catch { wrong = true }
+        precondition(wrong)
+        precondition((try? Chaser.assignments([], member:"U1"))?.rows.isEmpty == true)
+        // Snapshot rows keep their mark; anything else is dropped.
+        let back = Chaser.restored([["key":"chaser:a","title":"Made-up"], ["key":"local:b","title":"Local"], ["key":"chaser:","title":"x"], ["title":"No key"]])
+        precondition(back.count == 1 && back[0]["assigned"] as? Bool == true)
         print("Chaser projection and mutation checks passed")
     }
 }

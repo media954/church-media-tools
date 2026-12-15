@@ -2,6 +2,28 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.37.0: New Home, My tasks and Calendar, brighter look, softer motion
+
+- Home and My tasks show only Chaser tasks assigned to you, self-assigned ones included.
+- Tasks kept on this Mac move to a separate file you can view, copy or show in Finder; nothing is deleted.
+- New task opens Chaser or Slack.
+- Home greets you, counts what's overdue and due today, and keeps a today task in view.
+- In a wide window, Home adds a side column with Upcoming, the next service and recent media.
+- Each task has one complete button; date choices moved into its ⋯ menu.
+- My tasks is an aligned table with All, Overdue, Today and Upcoming, and search.
+- Calendar shows your task deadlines next to church events, overdue ones included.
+- Full-screen Calendar has square days with the chosen day's agenda beside them.
+- Calendar's month arrows sit beside the month name, and the Today button is gone.
+- Calendar remembers the 31st across shorter months.
+- A private "For review" list is ready for dated Slack mentions, once Slack is connected.
+- Titles settle letter by letter, and page changes are smoother.
+- The link bar grows slightly on hover, and menus and titles no longer get selected by accident.
+- New charcoal and mint look, with a live preview and brightness and saturation settings.
+- The Motion and Speed settings are gone; Reduce motion stays.
+- Fixed: one damaged task could blank the task list.
+- Fixed: a pending acknowledgement showed twice on Home.
+- Fixed: raw Slack channel IDs showed as the source.
+
 ## 1.36.0: Swaying navigation, moving letters, full Upcoming titles
 
 - Today and the bottom buttons now hand off in one motion: up on the way out, down on the way back.

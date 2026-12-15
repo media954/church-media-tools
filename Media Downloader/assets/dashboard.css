@@ -134,9 +134,6 @@ button.hubProjectRow:hover:not(:disabled) { background: var(--control); transfor
   .hubGroup { padding-top: 10px; }
 }
 
-#hubContent:has(.hubWork:not(.withAside), .hub-my-tasks, .hub-projects, .hub-home > .hubEmpty) #hubHead {
-  max-width: 860px; margin-inline:auto;
-}
 #hubGrid { grid-template-columns: minmax(0,1fr); }
 #hubGrid .hubService { border:0; padding-inline:4px; }
 .hubService strong { overflow-wrap:anywhere; }
@@ -184,10 +181,6 @@ button.hubProjectRow:hover:not(:disabled) { background: var(--control); transfor
   #homeTab { padding-block:12px 2px; gap:6px; }
   #hubNav .hubNavItem { height:58px; }
   #hubNav .hubFace svg { width:20px; height:20px; }
-}
-@media(max-width:950px) {
-  .hubWork.withAside { grid-template-columns:minmax(0,1fr); }
-  .hubAside { display:none; }
 }
 @media(prefers-reduced-motion:reduce) {
   #hubNav button,.hubFace,.hubMore { transition:none; }
@@ -259,16 +252,24 @@ button.hubMenuItem:hover:not(:disabled) { transform:none; }
 button.mineChip { min-height:26px; padding:2px 10px; border:1px solid var(--line-strong); border-radius:13px; font-size:12.5px; color:var(--ink); }
 .mineCount { padding:8px 4px 6px; }
 
-/* Calendar: one toolbar above one continuous grid that fills the space above the dock. */
+/* Calendar: one toolbar (the arrows flank the month and year) above the month. Where there's room the days are
+   square tiles with the selected day's agenda beside them (dashboard.js sizeMonth sets --cal-cell); smaller
+   windows fill the space. Today is a filled date, the selection a ring and tint, so both show when they coincide. */
+#homeTab.calView { max-width:min(1680px, 100%); }
 #homeTab.calView #hubHead { display:none; }
 #homeTab.calView #hubContent { display:flex; flex-direction:column; }
 #hubGrid.hub-calendar {
-  --cal-row-min:58px; flex:1; min-height:0; display:grid; grid-template-rows:auto minmax(0,1fr); gap:10px; align-content:stretch;
+  --cal-row-min:58px; flex:1; min-height:0; display:grid; grid-template-rows:auto minmax(0,1fr); gap:12px; align-content:stretch;
 }
 .calBar { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; min-width:0; }
-.calPeriod { font-size:clamp(21px, 1.9vw, 24px); font-weight:600; letter-spacing:-.01em; margin-right:4px; white-space:nowrap; }
-.calSteps { display:flex; align-items:center; gap:2px; }
-.calSteps button { font-size:13.5px; }
+.calSteps { display:flex; align-items:center; gap:2px; min-width:0; }
+.calPeriod {
+  font-size:clamp(21px, 1.9vw, 24px); font-weight:600; letter-spacing:-.01em; white-space:nowrap;
+  min-width:9em; text-align:center; padding-inline:4px;
+}
+.calPeriod.week { min-width:0; }
+#homeTab button.calArrow { width:34px; min-width:34px; height:34px; min-height:34px; padding:0; border-radius:17px; }
+#homeTab button.calArrow svg { width:19px; height:19px; stroke-width:2; }
 .calEnd { display:flex; align-items:center; gap:6px; margin-left:auto; flex-wrap:wrap; justify-content:flex-end; }
 .calEnd button { font-size:13.5px; }
 button.calStatus { color:var(--muted); gap:6px; }
@@ -277,43 +278,89 @@ button.calStatus.stale { color:var(--danger); }
 .calProblem { max-width:36ch; }
 #homeTab .calEnd button.primary svg { stroke:currentColor; stroke-width:2.2; }
 
-.calMonth { display:grid; grid-template-rows:auto minmax(0,1fr); min-height:0; border:1px solid var(--line); border-radius:10px; overflow:hidden; }
-.calWeekdays { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); border-bottom:1px solid var(--line); }
-.calWeekdays span { padding:6px 8px; font-size:12.5px; font-weight:600; color:var(--muted); }
-.calWeeks { display:grid; min-height:0; }
-.calWeek { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); min-height:0; border-top:1px solid var(--line); }
-.calWeek:first-child { border-top:0; }
+.calBody { display:flex; justify-content:center; align-items:flex-start; gap:var(--cal-side,24px); min-width:0; min-height:0; }
+.calMonth {
+  flex:1 1 auto; align-self:stretch; display:grid; grid-template-rows:auto minmax(0,1fr); row-gap:var(--cal-gap,4px);
+  min-width:0; min-height:0;
+}
+.calBody.square .calMonth { flex:none; align-self:flex-start; width:calc(var(--cal-cell) * 7 + var(--cal-gap) * 6); }
+.calWeekdays { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); column-gap:var(--cal-gap,4px); }
+.calWeekdays span { padding:2px 6px 0; font-size:12.5px; font-weight:600; color:var(--muted); }
+.calWeeks { display:grid; row-gap:var(--cal-gap,4px); min-height:0; }
+.calWeek { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); column-gap:var(--cal-gap,4px); min-height:0; }
+.calBody.square :is(.calWeekdays, .calWeek) { grid-template-columns:repeat(7, var(--cal-cell)); }
 .calCell {
   position:relative; display:flex; flex-direction:column; gap:2px; min-width:0; min-height:0; overflow:hidden;
-  padding:4px 4px 4px; border-left:1px solid var(--line); cursor:default;
+  padding:4px; border-radius:8px; background:var(--control); cursor:default;
 }
-.calCell:first-child { border-left:0; }
-.calCell.outside { background:color-mix(in srgb, var(--control) 35%, transparent); }
+.calCell.outside { background:transparent; box-shadow:inset 0 0 0 1px var(--line); }
 .calCell.outside .calNum { color:var(--muted); }
-.calCell.selected { box-shadow:inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent); }
+.calCell.selected { background:var(--accent-surface); box-shadow:inset 0 0 0 1.5px var(--accent); }
 button.calNum {
   align-self:flex-start; flex:none; min-width:24px; min-height:24px; height:24px; padding:0 6px; border-radius:12px;
   font-size:13px; font-weight:600; font-variant-numeric:tabular-nums; background:transparent; color:var(--ink);
 }
-button.calNum:hover:not(:disabled) { background:var(--control); transform:none; }
-.calCell.today button.calNum { background:var(--accent); color:var(--primary-ink); }
+button.calNum:hover:not(:disabled) { background:var(--line); transform:none; }
+.calCell.today button.calNum, .calCell.today button.calNum:hover:not(:disabled) { background:var(--accent); color:var(--primary-ink); }
 .calItems { flex:1; min-height:0; display:flex; flex-direction:column; gap:2px; overflow:hidden; }
 button.calItem {
   display:flex; align-items:center; gap:5px; justify-content:flex-start; width:100%; min-height:20px; height:20px; padding:0 4px;
   border:0; border-radius:4px; background:transparent; font-size:12.5px; font-weight:500; text-align:left;
 }
-button.calItem:hover:not(:disabled) { background:var(--control); transform:none; }
+button.calItem:hover:not(:disabled) { background:var(--line); transform:none; }
 button.calItem.task::before { content:''; flex:none; width:2px; height:11px; border-radius:1px; background:var(--accent); }
 button.calItem.overdue::before { background:var(--danger); }
+/* A church event: a small hollow square. A mention for review: dashed and quieter, with "?" (tentative). */
+button.calItem.event::before { content:''; flex:none; width:5px; height:5px; border-radius:1.5px; border:1.5px solid var(--muted); }
+button.calItem.review { border:1px dashed var(--muted); color:var(--muted); padding-block:0; }
 .calFlag { flex:none; color:var(--danger); font-weight:700; font-size:11px; }
+.calFlag.tentative { color:var(--muted); }
 .calTime { flex:none; color:var(--muted); font-variant-numeric:tabular-nums; font-size:12px; }
 .calTitle { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+button.calItem.two { height:auto; min-height:20px; padding-block:2px; align-items:flex-start; }
+button.calItem.two .calTitle { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; white-space:normal; overflow-wrap:anywhere; line-height:1.25; }
+button.calItem.two:is(.task,.event)::before { margin-top:3px; }
 button.calItem.wrap, button.calItem.wide { height:auto; min-height:24px; padding:3px 4px; align-items:flex-start; }
 button.calItem.wrap .calTitle, button.calItem.wide .calTitle { white-space:normal; overflow-wrap:break-word; word-break:normal; hyphens:auto; }
-button.calItem.wrap.task::before, button.calItem.wide.task::before { margin-top:3px; }
+button.calItem:is(.wrap,.wide):is(.task,.event)::before { margin-top:4px; }
+.calText { display:grid; gap:1px; min-width:0; }
+.calContext { font-size:12px; font-weight:400; color:var(--muted); white-space:normal; overflow-wrap:break-word; }
 button.calMore { justify-content:flex-start; min-height:20px; height:20px; padding:0 4px; border:0; background:transparent; color:var(--accent); font-size:12px; font-weight:600; }
 button.calMore:hover:not(:disabled) { background:var(--accent-surface); transform:none; }
+/* Tight cells: one small marker per item (up to three) and the count. */
+button.calMarks { gap:3px; align-items:center; margin-top:auto; color:var(--muted); }
+.calMark { flex:none; width:7px; height:7px; border-radius:50%; background:var(--accent); }
+.calMark.overdue { background:var(--danger); }
+.calMark.event { border-radius:2px; background:transparent; box-shadow:inset 0 0 0 1.5px var(--muted); }
+.calMark.review { background:transparent; border:1.5px dashed var(--muted); }
+.calMark.service { background:var(--muted); }
+.calMarkCount { margin-left:2px; font-size:11px; font-variant-numeric:tabular-nums; color:var(--ink); }
 :is(button.calNum, button.calItem, button.calMore, button.calDayHead):focus-visible { outline:2px solid var(--ink); outline-offset:1px; }
+
+/* The selected day beside the square grid: full titles, what each is and where it comes from, then the sources. */
+.calAgenda { display:none; }
+.calBody.square .calAgenda {
+  display:flex; flex-direction:column; gap:10px; flex:1 1 340px; min-width:260px; max-width:540px;
+  align-self:stretch; min-height:0; overflow-y:auto; padding:0 2px 6px;
+}
+.calAgendaHead { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:2px 4px 0; }
+.calAgendaDate { font-size:17px; font-weight:600; }
+.calTodayTag { padding:1px 8px; border-radius:9px; background:var(--accent); color:var(--primary-ink); font-size:12px; font-weight:600; }
+.calAgendaList { display:grid; gap:4px; }
+.calAgendaEmpty { padding:4px; }
+.calEntry { display:grid; gap:4px; }
+.calAgenda button.calItem.wide { gap:8px; padding:6px; font-size:14.5px; border-radius:6px; }
+.calAgenda button.calItem.wide.review { padding:5px; }
+.calAgenda button.calItem.wide:is(.task,.event)::before { margin-top:5px; }
+.calAgenda button.calItem.task::before { height:13px; width:3px; }
+.calEntryActions { display:flex; flex-wrap:wrap; gap:6px; padding-left:6px; }
+.calEntryActions button { min-height:26px; padding:2px 10px; font-size:12.5px; }
+.calScope { display:grid; gap:3px; margin-top:auto; padding:10px 4px 0; font-size:12px; color:var(--muted); }
+.calScopeLead { color:var(--muted); }
+.calScopeLine.bad, .dayPop .calScopeLine.bad { color:var(--danger); }
+.dayPop .calScopeLine { font-size:12px; color:var(--muted); }
+.calStatusPop .calScope { margin-top:2px; padding:8px 0 0; border-top:1px solid var(--line); }
+.calReviewTag { font-size:12px; font-weight:600; color:var(--muted); }
 
 .dayPop .dayPopList { display:grid; gap:2px; }
 
@@ -321,7 +368,7 @@ button.calMore:hover:not(:disabled) { background:var(--accent-surface); transfor
 .calWeekCols { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); min-height:100%; }
 .calDay { display:flex; flex-direction:column; gap:4px; min-width:0; padding:6px 6px 10px; border-left:1px solid var(--line); }
 .calDay:first-child { border-left:0; }
-.calDay.selected { box-shadow:inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent); }
+.calDay.selected { background:var(--accent-surface); box-shadow:inset 0 0 0 1.5px var(--accent); }
 button.calDayHead {
   display:flex; align-items:center; gap:6px; justify-content:flex-start; min-height:30px; padding:2px 4px; margin-bottom:2px;
   border:0; background:transparent; color:var(--muted); font-size:12.5px; font-weight:600;
@@ -352,11 +399,9 @@ button.calDayHead:hover:not(:disabled) { background:var(--control); transform:no
 #hubNav .hubFace svg { transition:transform 80ms ease-out, scale var(--hover-time,.18s) cubic-bezier(.2,.8,.3,1.12); }
 @media (prefers-reduced-motion:reduce) { #hubNav .hubNavItem:is(:hover,:focus-visible,:active) .hubFace svg { scale:none; } }
 .quietMotion #hubNav .hubFace svg { scale:none !important; }
-/* Selection outline for Safari before 16.2 (no color-mix): the plain accent first, the softer mix after. */
-.calCell.selected, .calDay.selected { box-shadow:inset 0 0 0 1.5px var(--accent); }
-.calCell.selected, .calDay.selected { box-shadow:inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent); }
 /* Very short windows: the weeks scroll inside the grid rather than the last one being cut off. */
 .calWeeks { overflow-y:auto; }
+.calBody.square .calWeeks { overflow:visible; }
 .hubPopDueLine { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
 .hubPopDueLine input { flex:1 1 140px; min-width:0; }
 .hubPopProblem { color:var(--danger); font-size:12px; }
@@ -381,47 +426,204 @@ button.mineChaser.failed { color:var(--danger); border-color:var(--danger); }
 button.actionToggle.ghost { display:flex; width:100%; align-items:center; justify-content:flex-start; padding:6px 4px; font-size:14px; }
 .actionHint { margin-left:auto; font-size:12px; color:var(--muted); }
 
+/* ---- Home and My tasks (1.37): one row design, aligned columns, hairlines instead of boxes ----
+   Rows: [completion] [title over source · channel · project] [due] [primary action] [more]. The due and action
+   columns have fixed widths so dates and buttons line up down the list and across To acknowledge. */
 #hubGrid .hubRow, #hubGrid .hubRow button { font-family: -apple-system, system-ui, sans-serif; letter-spacing: normal; }
-#hubGrid .hubRow button.hubTitle { font-size: 16px; line-height: 1.32; font-weight: 600; }
-#hubGrid .hubRow .hubMeta, #hubGrid .hubRow .hubDue { font-size: 13.5px; line-height: 1.4; }
-/* WebKit can inflate a baseline-aligned grid row by thousands of pixels with wrapped button text. */
-.chaserRow button.hubTitle { display: block; max-height: calc(2.64em + 2px); }
-/* My tasks shows every title whole, wrapping at any width (Home's Today list keeps the two-line bound above).
-   Still block-level and top-aligned for Chaser rows; a Chaser brief stays in the detail. */
-.hubMine button.hubTitle, .hubMine .chaserRow button.hubTitle { display: block; -webkit-line-clamp: none; max-height: none; overflow: visible; }
-.hubRow.chaserRow { grid-template-columns: minmax(0,1fr) auto; gap: 7px 12px; padding-block: 11px; align-items: start; padding-left: 36px; }
-.hubRenderError { display: block; max-width: 60ch; margin-top: 6px; overflow-wrap: anywhere; font-size: 12px; }
-.chaserActions { grid-column: 1/-1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-#hubGrid .chaserActions button { min-height: 29px; padding: 4px 8px; font-size: 13px; font-weight: 500; border-radius: 4px; }
-.chaserActions button.ghost { color: var(--ink); border-color: transparent; }
-.chaserActions button.slackOpen { color: var(--accent); margin-left: auto; }
-.chaserActions [aria-disabled=true] { opacity: .55; cursor: default; }
-/* Readable at the default scale: titles 16 px, supporting text and actions 13.5 px; actions wrap before shrinking. */
-#hubGrid .chaserActions button { font-size: 13.5px; }
-.hubSource, .chaserLine button.ghost { font-size: 13px; }
-/* To acknowledge on Home: one quiet, bounded section above Today's list. A thin accent edge, no banner. */
-.hubAck { display: grid; margin-bottom: 18px; min-width: 0; }
-.hubAckHead { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 4px 4px 6px; }
+#hubGrid .hubList { border-top: 0; }
+#hubGrid .hubGroup { border-bottom: 0; padding: 16px 4px 4px; font-size: 12px; }
+#hubGrid .hubList > .hubGroup:first-child { padding-top: 4px; }
+#hubGrid .hubGroup.today { color: var(--accent); }
+#hubGrid .hubGroup.overdue { color: var(--overdue, var(--danger)); }
+#hubGrid .hubRow {
+  grid-template-columns: 22px minmax(0, 1fr) var(--due-w, 9.5em) 28px; gap: 4px 12px; align-items: center;
+  min-height: 48px; padding: 7px 4px; border-bottom: 1px solid var(--line);
+  border-bottom-color: color-mix(in srgb, var(--line) 55%, transparent);
+}
+#hubGrid .hubList > .hubRow:last-child { border-bottom-color: transparent; }
+#hubGrid .withActs .hubRow { grid-template-columns: 22px minmax(0, 1fr) var(--due-w, 9.5em) var(--act-w, 8.2em) 28px; }
+#hubGrid .hubRow:not(.tableRow) > .hubAct:empty, #hubGrid .hubMain:not(.withActs) .hubRow:not(.tableRow) > .hubAct { display: none; }
+#hubGrid .hubRow button.hubTitle {
+  display: block; max-height: calc(2.64em + 2px); overflow: hidden; -webkit-line-clamp: none;
+  font-size: 15.5px; line-height: 1.32; font-weight: 600;
+}
+#hubGrid .hubRow.lead button.hubTitle { font-size: 16.5px; }
+#hubGrid .hubRow .hubMeta, #hubGrid .hubRow .hubDue { font-size: 13px; line-height: 1.4; }
+.hubMeta > span + span::before { content: '·'; margin: 0 6px; color: var(--muted); }
+.hubMeta > .hubStar + span::before { content: none; }
+.hubSrcName { color: var(--ink); opacity: .78; font-weight: 500; }
+.hubAcked { color: var(--accent); font-weight: 500; }
+#hubGrid .hubRow .hubDue { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#hubGrid .hubDue.overdue { color: var(--overdue, var(--danger)); }
+.hubAct { display: flex; justify-content: flex-end; align-items: center; min-width: 0; }
+.chaserActions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; }
+#hubGrid .hubAct button { min-height: 28px; padding: 3px 11px; font-size: 13px; font-weight: 600; border-radius: 6px; white-space: nowrap; }
+#hubGrid .hubAct button.slackOpen { color: var(--accent); border-color: transparent; }
+#hubGrid .hubAct button.slackOpen:hover:not(:disabled) { background: var(--accent-surface); transform: none; }
+#hubGrid [data-chaser][aria-disabled=true] { opacity: .5; cursor: default; }
+#hubGrid button.hubRowMore { opacity: .7; }
+.hubMenu button.hubMenuItem[aria-disabled=true] { opacity: .5; cursor: default; }
+
+/* One completion control: a round check (a checkbox for tasks on this Mac, a button for Chaser). */
+#hubGrid .hubCheck {
+  -webkit-appearance: none; appearance: none; display: grid; place-items: center; box-sizing: border-box;
+  width: 20px; height: 20px; min-width: 20px; min-height: 20px; margin: 0; padding: 0; border-radius: 50%;
+  border: 1.6px solid var(--muted); background: transparent; color: var(--accent); cursor: pointer; transform: none;
+}
+#hubGrid .hubCheck:hover:not(:disabled):not([aria-disabled=true]) { border-color: var(--accent); background: var(--accent-surface); transform: none; }
+#hubGrid input.hubCheck:checked { border-color: var(--accent); background: var(--accent); }
+#hubGrid input.hubCheck:checked::after { content: ''; width: 5px; height: 9px; margin-top: -2px; border: solid var(--primary-ink); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+#homeTab .hubCheckButton svg { width: 14px; height: 14px; stroke-width: 2.4; opacity: 0; }
+#hubGrid .hubCheckButton:is(:hover, :focus-visible):not([aria-disabled=true]) svg { opacity: 1; }
+#hubGrid .hubCheck:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* To acknowledge: prominent but quiet, an accent label and edge, no box. */
+.hubAck { display: grid; margin-bottom: 14px; min-width: 0; }
+.hubAckHead { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 2px 4px 4px; }
 .hubAckTitle { font-size: 12.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); }
 .hubAckHead .hubCount { margin-left: 0; font-size: 13px; }
 #hubGrid button.hubAckAll { margin-left: auto; min-height: 28px; padding: 3px 8px; border-color: transparent; background: transparent; color: var(--accent); font-size: 13.5px; font-weight: 600; }
 #hubGrid button.hubAckAll:hover:not(:disabled) { background: var(--accent-surface); transform: none; }
-.hubAck .hubList { border-top-color: var(--accent); border-top-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
-.hubAck .hubRow.featured { box-shadow: inset 2px 0 0 var(--accent); border-bottom-color: var(--line); }
+#hubGrid .hubAck .hubRow.featured { box-shadow: inset 2px 0 0 var(--accent); padding-left: 10px; border-bottom-color: transparent;
+  background: color-mix(in srgb, var(--accent-surface) 40%, transparent); border-radius: 0 8px 8px 0; }
 .hubAck ~ .hubEmpty.hubQuiet { justify-self: start; text-align: left; justify-items: start; padding: 10px 4px; }
 #homeTab .hubAck ~ .hubEmpty.hubQuiet strong { font-size: 15px; }
 .hubAck ~ p.hubQuiet { padding: 8px 4px; }
+.hubSource, .chaserLine button.ghost { font-size: 13px; }
+.hubRenderError { display: block; max-width: 60ch; margin-top: 6px; overflow-wrap: anywhere; font-size: 12px; }
+
+/* Home: a broad priority column and, from about 880 px of canvas, a narrower one (about 62 / 38). */
+#homeTab { max-width: 1280px; }
+.hubWork { display: grid; justify-content: center; grid-template-columns: minmax(0, 860px); gap: 22px clamp(28px, 3.6vw, 60px); align-items: start; }
+.hubWork.withAside { justify-content: stretch; grid-template-columns: minmax(0, 62fr) minmax(250px, 38fr); }
+.hubAside { display: grid; align-content: start; gap: 22px; padding-top: 2px; min-width: 0; }
+#hubGrid .hubWork:not(.withAside) .hubAside > :not(.hubUpcoming), #hubGrid .hubWork.short .hubRecent { display: none; }
+.hubWork:not(.withAside) .hubAside:not(:has(.hubUpcoming)) { display: none; }
+.hubAside .hubUpcoming { margin-top: 0; }
+.hubWork:not(.withAside) .hubAside .hubUpcoming { border-top: 1px solid var(--line); border-top-color: color-mix(in srgb, var(--line) 55%, transparent); padding-top: 8px; }
+#hubGrid .hubAside .hubService { display: grid; justify-items: start; justify-content: stretch; width: 100%; padding: 6px 4px; border-radius: 6px; text-align: left; }
+.hubRecent { display: grid; gap: 2px; min-width: 0; }
+.hubRecentHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px; }
+.hubRecentHead .hubLabel { margin: 0; }
+#hubGrid button.hubRecentAll, #hubGrid button.hubRecentGo { min-height: 26px; padding: 2px 8px; font-size: 13px; color: var(--accent); }
+#hubGrid button.hubRecentGo { justify-self: start; margin-top: 2px; }
+.hubRecent > p.hubMuted { padding: 2px 4px; }
+#hubGrid button.hubMedia {
+  display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: center; gap: 10px; width: 100%; min-height: 0;
+  padding: 6px 4px; border: 0; border-radius: 8px; background: transparent; text-align: left; white-space: normal; font-weight: 400;
+}
+#hubGrid button.hubMedia:hover:not(:disabled):not([aria-disabled=true]) { background: var(--control); transform: none; }
+#hubGrid button.hubMedia[aria-disabled=true] { cursor: default; opacity: .7; }
+.hubMediaIcon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 8px; background: var(--control); color: var(--muted); }
+.hubMediaIcon.audio, .hubMediaIcon.video { color: var(--accent); }
+#homeTab .hubMediaIcon svg { width: 18px; height: 18px; }
+.hubMediaText { display: grid; min-width: 0; }
+.hubMediaText strong { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hubMediaText .hubMuted { font-size: 12.5px; }
+
+/* Home's heading: a small welcome, Today and the date, then the overdue and due-today counts. */
+.hubWelcome { order: -1; flex-basis: 100%; font-size: 13.5px; font-weight: 500; color: var(--muted); }
+.hubSummary { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+#hubHead button.hubStat {
+  min-height: 0; padding: 0; border: 0; background: transparent; font-size: 13px; font-weight: 600; color: var(--ink);
+  text-underline-offset: 3px;
+}
+#hubHead button.hubStat:hover:not(:disabled) { background: transparent; transform: none; text-decoration: underline; }
+#hubHead button.hubStat.overdue { color: var(--overdue, var(--danger)); }
+#hubHead button.hubStat.today { color: var(--accent); }
+.hubStatNone { font-size: 13px; color: var(--muted); }
+#hubContent:has(.hubWork:not(.withAside), .hub-projects) #hubHead { max-width: 860px; margin-inline: auto; }
+#hubContent:has(.hub-my-tasks) #hubHead { max-width: 1120px; margin-inline: auto; }
+/* Compact Home: the greeting, date, counts and actions centred over one left-aligned list. */
+#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) #hubHead { flex-direction: column; align-items: center; text-align: center; gap: 8px; }
+#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .hubHeading { justify-content: center; }
+#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .hubActions { margin-left: 0; }
+@media (max-height: 700px) {
+  /* Short windows: the greeting gives up its own line first, sitting small before Today. */
+  .hubWelcome { flex-basis: auto; font-size: 13px; }
+  .hubWork:not(.withAside) { row-gap: 12px; }
+  .hubAck { margin-bottom: 8px; }
+  #hubGrid .hubFooter { margin-top: 4px; }
+  #hubGrid .hubMore { min-height: 30px; padding-block: 4px; }
+  #homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) #hubHead { gap: 4px; }
+  #homeTab.homeView #hubTitle { font-size: 20px; }
+  #hubGrid .hubRow { min-height: 42px; padding-block: 5px; }
+  #hubGrid .hubGroup { padding-top: 10px; }
+}
+
+/* Empty, waiting and failed states: one next step, centred. */
+.hubEmptyActions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; }
+.hubAck ~ .hubEmpty .hubEmptyActions { justify-content: flex-start; }
+.hubEmpty .hubEmptyActions button { margin-top: 0; }
+
+/* My tasks: a left heading, quick due filters with search on the right, then a dense aligned table. */
+#hubGrid > .hubMine { max-width: 1120px; }
+.mineBar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 6px; }
+.mineSegs { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: 10px; background: var(--control); }
+#hubGrid button.mineSeg {
+  display: inline-flex; align-items: baseline; gap: 6px; min-height: 30px; padding: 4px 12px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--muted); font-size: 13.5px; font-weight: 500; transform: none;
+}
+#hubGrid button.mineSeg:hover:not(:disabled) { color: var(--ink); background: transparent; transform: none; }
+#hubGrid button.mineSeg[aria-pressed=true] { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px #0003; }
+.mineSegCount { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.mineTools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-left: auto; flex: 1 1 320px; }
+.mineTools input[type=search] { flex: 0 1 260px; min-width: 150px; }
+.mineHead, #hubGrid .tableRow { grid-template-columns: 22px minmax(0, 1fr) minmax(6.5em, 10em) 9.5em 9em 28px; }
+.mineHead { display: grid; gap: 12px; padding: 4px 4px 6px; border-bottom: 1px solid var(--line); font-size: 11.5px; font-weight: 600;
+  letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.mineHead span:nth-child(4) { text-align: right; }
+.mineHead span:nth-child(5) { text-align: right; }
+#hubGrid .tableRow { min-height: 44px; padding-block: 6px; }
+#hubGrid .tableRow > .hubAct { display: flex; }
+#hubGrid .tableRow > .hubDue.none { color: var(--muted); }
+.hubSrc { min-width: 0; font-size: 13px; color: var(--ink); opacity: .85; overflow-wrap: anywhere; }
+.hubSrc .hubChannel { display: block; color: var(--muted); font-size: 12.5px; }
+.tableRow .hubSrcName.inline { display: none; }
+.hubStatusText { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.hubMine button.hubTitle, .hubMine .chaserRow button.hubTitle, #hubGrid .hubMine .hubRow button.hubTitle {
+  display: block; -webkit-line-clamp: none; max-height: none; overflow: visible;
+}
+.mineCount { padding: 6px 4px 4px; }
+/* Narrower windows: the Source column folds under the title first, then the status narrows. */
+@media (max-width: 900px) {
+  .mineHead, #hubGrid .tableRow { grid-template-columns: 22px minmax(0, 1fr) 8.5em 8.5em 28px; }
+  .mineHead span:nth-child(3), .tableRow > .hubSrc { display: none; }
+  .tableRow .hubSrcName.inline { display: inline; }
+  .mineTools { flex-basis: 100%; justify-content: flex-start; margin-left: 0; }
+  .mineTools input[type=search] { flex: 1 1 200px; }
+}
 @media (max-width: 720px) {
-  .hubRow.chaserRow { grid-template-columns: minmax(0,1fr); row-gap: 4px; }
-  .chaserRow .hubDue { text-align: left; }
-  .chaserActions button.slackOpen { margin-left: 0; }
+  #hubGrid .hubRow, #hubGrid .withActs .hubRow, #hubGrid .tableRow { grid-template-columns: 22px minmax(0, 1fr) auto 28px; }
+  #hubGrid .hubRow > .hubAct { grid-column: 2 / -2; justify-content: flex-start; }
+  #hubGrid .hubRow > .hubAct:empty, #hubGrid .tableRow > .hubAct:has(> .hubStatusText:only-child) { display: none; }
+  .chaserActions { justify-content: flex-start; }
+  .mineHead { display: none; }
 }
 
 /* Motion: bottom navigation. Between destinations the dock mark slides on the same time and curve as the view's
-   sideways sway (interface.js, enter(); --view-time follows Speed), so selection and page move together.
-   Reduced motion: no slide. */
+   sideways sway (interface.js GESTURE.sway: 540 ms, a gentle start and a long deceleration), so selection and
+   page move together. Hover and focus: the face lifts and the icon grows on a smooth deceleration, no overshoot.
+   Fixed times: nothing here follows a speed setting. Reduced motion: no slide, no lift. */
 .hubDockMark.on {
-  transition:transform var(--view-time,.42s) cubic-bezier(.3,.1,.12,1),
-             opacity calc(var(--hover-time,.18s) * .75) ease;
+  transition:transform .54s cubic-bezier(.32,.08,.14,1), opacity .14s ease;
 }
-@media (prefers-reduced-motion:reduce) { .hubDockMark.on { transition:none; } }
+.hubDockMark { transition:transform .2s cubic-bezier(.22,.85,.28,1), opacity .14s ease; }
+#hubNav .hubFace { transition:transform .22s cubic-bezier(.2,.7,.2,1), color .14s ease; }
+#hubNav .hubFace svg { transition:transform 80ms ease-out, scale .22s cubic-bezier(.2,.7,.2,1); }
+#hubNav .hubNavItem:active .hubFace svg { transition-duration:80ms, 80ms; }
+@media (prefers-reduced-motion:reduce) {
+  .hubDockMark, .hubDockMark.on, #hubNav .hubFace, #hubNav .hubFace svg { transition:none; }
+}
+/* The dock is chrome: its labels never highlight as text. */
+#hubNav, .hubFace { -webkit-user-select:none; user-select:none; }
+/* Services and Projects at full size (1.37): the heading lines up with the content under it, cards never stretch
+   wider than a readable checklist, and the project list uses quiet hairlines instead of a strong line per row. */
+#hubContent:has(.hub-services) #hubHead, #hubGrid.hub-services { width:100%; max-width:1120px; margin-inline:auto; }
+#hubGrid.hub-services { align-items:start; }
+.hub-projects .hubProjectRow { border-bottom-color:var(--hairline); }
+/* A service's checklist rows are labels also named .hubCheck: keep them full rows, not the task's round check. */
+#hubGrid .hubPanel label.hubCheck, #hubGrid .hubPanel label.hubCheck:hover:not(:disabled):not([aria-disabled=true]) {
+  display:flex; place-items:normal; width:auto; height:auto; min-width:0; min-height:34px; padding:0;
+  border:0; border-radius:0; background:transparent; color:var(--ink);
+}

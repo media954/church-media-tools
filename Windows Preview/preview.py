@@ -98,14 +98,17 @@ PLANNER = preview_planner()
 
 
 def preview_remote():
-    """Made-up synced deadlines, as the church calendar would give them (example.invalid links only)."""
+    """Made-up assigned tasks (example.invalid links only)."""
     import datetime
     today = datetime.date.today()
     names = [(-5, 'Confirm baptism slides'), (0, 'Send the livestream rundown'), (0, 'Approve youth night graphic'),
              (3, 'Record the announcement video'), (3, 'Check the offering slide'), (3, 'Upload the podcast'),
              (3, 'Proof the bulletin'), (12, 'Plan the Easter series bumper')]
-    return [{'key': f'VF-MEDIA-TASK:preview-{i}', 'title': t, 'due': (today + datetime.timedelta(days=d)).isoformat(),
-             'source': 'Slack', 'link': f'https://example.invalid/archives/preview-{i}'} for i, (d, t) in enumerate(names)]
+    # Home and My tasks only show tasks a source confirms are assigned to you, so these look like Chaser's.
+    return [{'key': f'chaser:preview-{i}', 'id': f'chaser:preview-{i}', 'title': t, 'assigned': True,
+             'due': (today + datetime.timedelta(days=d)).isoformat(), 'source': 'Chaser', 'channel': 'media-team',
+             'acknowledged': i != 3, 'link': f'https://example.invalid/archives/preview-{i}'}
+            for i, (d, t) in enumerate(names)]
 LOCK = threading.Lock()
 lyrics_ready = False
 ENGINE = {'version': '2026.10.26', 'source': 'bundled', 'bundled': '2026.10.26', 'checked': time.time() - 3 * 86400,
@@ -269,8 +272,8 @@ class Handler(BaseHTTPRequestHandler):
                        'build': {'version': '1.8.1', 'commit': '15565de', 'built': '2026-12-07T18:00:00Z', 'bundled': True}}
             page = (APP / 'index.html').read_text(encoding='utf-8')
             page = page.replace('__BOOTSTRAP__', json.dumps(initial).replace('<', '\\u003c'))
-            page = page.replace('__ACCENT_HUE__', str(PREFERENCES.get('accent_hue', 274)))
-            page = page.replace('__GREY_HUE__', str(PREFERENCES.get('grey_hue', 286)))
+            page = page.replace('__ACCENT_HUE__', str(PREFERENCES.get('accent_hue', 165)))
+            page = page.replace('__GREY_HUE__', str(PREFERENCES.get('grey_hue', 250)))
             page = page.replace('__LIGHTNESS__', str(PREFERENCES.get('lightness', 0)))
             page = page.replace('</body>', BADGE + '</body>')
             return self.send(200, page.encode(), 'text/html; charset=utf-8')
@@ -318,7 +321,8 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as error:
                     return self.reply({'error': str(error)}, 400)
             PREFERENCES.update({k: v for k, v in req.items() if k in ('kind', 'destination', 'cookies', 'level', 'accent', 'warmth',
-                                                                       'caption_words', 'lightness')})
+                                                                       'caption_words', 'lightness', 'accent_hue', 'grey_hue',
+                                                                       'visual', 'custom_palette')})
             return self.reply(PREFERENCES)
         if path == '/dashboard':
             reply = lambda state: {**state, 'remote': preview_remote(), 'sources': work_sources.status()}

@@ -19,6 +19,11 @@
     back: 'm15 6-6 6 6 6',
     next: 'm9 6 6 6-6 6',
     status: 'M12 8v5 M12 16.5h.01 M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0',
+    // Home's Recent media: a type icon for each file (no thumbnail to load, so Home never waits on one).
+    audio: 'M9 18V5l11-2v13 M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M20 16a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+    video: 'M3 5h18v14H3Z M10 9.2v5.6l4.8-2.8Z',
+    file: 'M6 2h8l5 5v15H6Z M14 2v5h5',
+    check: 'm7 12.5 3.2 3.2L17 9',
   };
   const GROUPS = {overdue: 'Overdue', today: 'Today', upcoming: 'Upcoming', none: 'No date'};
   const steps = ['Confirm the service order', 'Check slides and lyrics', 'Test audio', 'Check cameras and stream', 'Confirm recording is ready'];
@@ -78,6 +83,15 @@
     el('span', box, e.message || String(e));
     button(box, 'Reload', () => { box.replaceChildren(); load(); }, 'ghost');
   }
+  /* The planner as the page keeps it: lists are always lists, and it holds no tasks (Home and My tasks come from
+     Chaser; tasks once made on this Mac are kept aside by the server, see keptTasks). A damaged reply never
+     reaches the drawing code as nulls. */
+  const planner = p => {
+    const s = p && typeof p === 'object' ? p : {};
+    return {...s, tasks: [], services: Array.isArray(s.services) ? s.services.filter(x => x && typeof x === 'object') : [],
+      stars: Array.isArray(s.stars) ? s.stars.filter(k => typeof k === 'string') : [],
+      remote: Array.isArray(s.remote) ? s.remote : [], sources: Array.isArray(s.sources) ? s.sources.filter(x => x && typeof x === 'object') : []};
+  };
   let reading = false;
   async function load() {
     if (reading || saving) return;
@@ -88,7 +102,7 @@
     try {
       const incoming = await api('/dashboard', {}, controller.signal);
       if (saving || before !== state) return;
-      state = incoming;
+      state = planner(incoming);
       loadError = '';
       error(null);
     } catch (e) {
@@ -109,7 +123,7 @@
     change(next);
     let ok = false;
     try {
-      state = await api('/dashboard', next);
+      state = planner(await api('/dashboard', next));
       error(null);
       ok = true;
       dialog.close();
@@ -141,9 +155,11 @@
   // ---- The task, service and profile dialog ----
   const projects = (rows = state?.tasks || []) => [...new Set(rows.map(t => t.project).filter(Boolean))];
   function edit(key, item, project = '') {
+    // Tasks are made and changed in Chaser, never kept on this Mac: no local fallback.
+    if (key === 'tasks') { newTask(); return; }
     closePops(false);
     const profile = key === 'displayName', service = key === 'services';
-    const id = item?.id, index = service && item ? state.services.indexOf(item) : -1;
+    const index = service && item ? state.services.indexOf(item) : -1;
     $('hubFormError').textContent = '';
     $('hubNameLabel').textContent = profile ? 'Display name on this Mac' : 'Title';
     $('hubName').maxLength = profile ? 40 : 100;
@@ -162,10 +178,7 @@
     $('hubDelete').onclick = () => {
       // WKWebView has no native confirm handler. Confirm inside this dialog.
       $('hubDelete').textContent = 'Confirm delete';
-      $('hubDelete').onclick = () => save(next => {
-        if (service) next.services.splice(index, 1);
-        else next.tasks = next.tasks.filter(t => t.id !== id);
-      });
+      $('hubDelete').onclick = () => save(next => { if (service) next.services.splice(index, 1); });
     };
     $('hubCancel').onclick = () => dialog.close();
     $('hubForm').onsubmit = event => {
@@ -177,22 +190,24 @@
         const record = {title, when: $('hubTime').value, checks: item?.checks || steps.map(() => false)};
         return save(next => { if (item) next.services[index] = record; else next.services.push(record); });
       }
-      const fields = {title, project: $('hubProject').value.trim(), due: $('hubDue').value || ''};
-      save(next => {
-        // Edits find the task by its id and keep everything else it holds.
-        const task = id && next.tasks.find(t => t.id === id);
-        if (task) Object.assign(task, fields);
-        else next.tasks.unshift(Object.assign({done: false}, fields));
-      });
     };
     dialog.showModal();
     $('hubName').focus();
   }
   $('hubDueClear').onclick = () => { $('hubDue').value = ''; $('hubDue').focus(); };
   dialog.addEventListener('close', () => { if (pendingRender) render(); });
-  function newTask(day = '') {
-    edit('tasks', null, view === 'Projects' ? selectedProject : '');
-    $('hubDue').value = day;
+  /* New task: Chaser makes tasks (from Slack messages; its API here can only list, acknowledge, complete and
+     reschedule), so this opens Chaser or Slack. Nothing is created on this Mac. A new assignment appears in Home
+     and My tasks with the next Chaser read. day is kept for callers (Calendar's add menu); Chaser asks for it. */
+  const CHASER_APP = 'https://app.trychaser.com/';
+  function newTask(day = '', anchor) {
+    const shown = node => node?.isConnected && node !== document.body && !node.closest('[hidden]') && node.getClientRects().length;
+    const from = [anchor, document.activeElement, $('hubNew')].find(shown);
+    if (!from || (anchor && !opening(anchor))) return;
+    menu(from, 'New task', [
+      {label: 'New task in Chaser ↗', run: () => window.open(state?.chaserLink || CHASER_APP, '_blank', 'noopener')},
+      {label: 'Open Slack ↗', run: () => window.open('slack://open', '_blank', 'noopener')},
+    ]);
   }
   function newService(day) {
     edit('services');
@@ -259,8 +274,11 @@
     const box = pop(anchor, 'hubMenu', label);
     box.setAttribute('role', 'menu');
     items.forEach((item, i) => {
-      const b = button(box, item.label, () => { closeTop(); item.run(); }, 'hubMenuItem');
+      // A disabled item stays listed (and focusable) so the menu doesn't change shape while Chaser refreshes.
+      const b = button(box, item.label, () => { if (item.disabled) return; closeTop(); item.run(); }, 'hubMenuItem' + (item.sep ? ' sep' : ''));
       b.setAttribute('role', 'menuitem');
+      if (item.disabled) b.setAttribute('aria-disabled', 'true');
+      if (item.title) b.title = item.title;
       if (!i) b.dataset.first = '';
     });
     box.addEventListener('keydown', e => {
@@ -277,7 +295,7 @@
 
   // ---- What a task offers: one primary action, the rest secondary. Never a fake completion for synced work. ----
   const slackLink = link => { try { const u = new URL(link); return u.protocol === 'https:' && (u.hostname === 'slack.com' || u.hostname.endsWith('.slack.com')); } catch { return false; } };
-  async function copyText(text, anchor) {
+  async function copyText(text, anchor, note = 'Link copied') {
     try { await navigator.clipboard.writeText(text); }
     catch {
       const area = el('textarea', document.body, text);
@@ -285,7 +303,7 @@
       document.execCommand('copy');
       area.remove();
     }
-    toast(anchor, 'Link copied');
+    toast(anchor, note);
   }
   function toast(anchor, text) {
     const note = el('div', home, text, 'hubToast');
@@ -297,6 +315,7 @@
   let chaser = {rows: [], connected: false, valid: false, message: ''};
   const sendChaser = (action, key = '', due) => window.webkit?.messageHandlers?.chaser?.postMessage(due ? {action, key, due} : {action, key});
   let chaserKeys = new Set();
+  const liveSeen = new Set();
   const liveTask = row => row.source === 'Chaser' && chaserKeys.has(row.key);
   const chaserBusy = () => (chaser.message || '').endsWith('…');
   let restoring = !!window.webkit?.messageHandlers?.chaser;
@@ -312,20 +331,32 @@
   const chaserClock = {lastTry: Date.now(), lastGood: 0, fails: 0};
   // The featured "To acknowledge" task, from the rows alone: changing it (or any acknowledgment) changes the rows'
   // signature, so chaserQuick never keeps a stale section. Checked again here so that stays true.
-  const featuredKey = rows => W.toAcknowledge(W.rows([], rows), today)[0]?.key || '';
+  const featuredKey = rows => W.toAcknowledge(W.mine(rows), today)[0]?.key || '';
   window.vfChaserResult = result => {
     const waiting = waitingForTasks(), failed = taskProblem(), wasBusy = chaserBusy();
     restoring = false;
     const sig = signature(result?.rows || []);
     const sameRows = sig === chaserRowsSig && featuredKey(result?.rows || []) === featuredKey(chaser.rows);
     chaser = {rows: [], connected: false, valid: false, message: '', ...result};
+    if (!Array.isArray(chaser.rows)) chaser.rows = [];
     chaserRowsSig = sig;
-    chaserKeys = new Set(chaser.rows.map(r => r.key));
+    // Live (actionable) only when the bridge checked the assignment: the same scope Home and My tasks use.
+    chaserKeys = new Set(W.mine(chaser.rows).map(r => r.key));
+    // Calendar: every task this session has seen live, so a completed or reassigned one's stale mirror stays hidden.
+    // Disconnected, nothing is live any more: the church calendar's copies show again.
+    if (!chaser.connected) liveSeen.clear();
+    for (const r of W.mine(chaser.rows)) for (const id of linkedIds(r)) liveSeen.add(id);
     // A finished read: a good one resets the backoff; a failed one (after "Refreshing…") lengthens it.
     if (chaser.valid && !chaserBusy()) { chaserClock.lastGood = Date.now(); chaserClock.fails = 0; }
     else if (wasBusy && chaser.connected && !chaserBusy()) chaserClock.fails++;
-    if (!state || view === 'Calendar' || page !== 'home' || saving) return;
+    if (!state || page !== 'home' || saving) return;
     if (dialog.open) { pendingRender = true; return; }
+    // Calendar projects the same live deadlines: a changed read redraws it (never under an open detail).
+    if (view === 'Calendar') {
+      if (sameRows && failed === taskProblem() && waiting === waitingForTasks()) { paintScope(); return; }
+      if (pops.length) pendingRender = true; else render();
+      return;
+    }
     // "Refreshing…" and an unchanged result only change the status: update that in place instead of rebuilding
     // every row (which cost a full layout twice per refresh and moved focus and scroll).
     if (sameRows && !pops.length && waiting === waitingForTasks() &&
@@ -340,7 +371,7 @@
     const line = fresh.firstChild;
     if (!old && line) return false;
     if (old && line) old.replaceWith(line); else if (old) old.remove();
-    for (const b of grid.querySelectorAll('.chaserActions button:not(.slackOpen)')) b.setAttribute('aria-disabled', String(!chaser.valid));
+    for (const b of grid.querySelectorAll('[data-chaser]')) b.setAttribute('aria-disabled', String(!chaser.valid));
     grid.querySelector('.mineChaser')?.classList.toggle('failed', chaser.connected && !chaser.valid && !chaserBusy());
     if (view === 'Home') scheduleFit();
     return true;
@@ -366,7 +397,41 @@
       {label: 'Connect Chaser…', run: () => sendChaser('connect')},
       {label: 'API keys ↗', run: () => window.open('https://app.trychaser.com/integrations', '_blank', 'noopener')},
     ];
+    const kept = keptCount();
+    if (kept) items.push({label: `Tasks from this Mac (${kept})…`, run: () => keptTasks(anchor)});
     menu(anchor, 'Chaser', items);
+  }
+  /* Tasks made on this Mac before tasks moved to Chaser. The server kept them aside, exactly as stored, in
+     local-tasks.json; they never return to Home or My tasks and are never uploaded or turned into Chaser tasks.
+     Here they can be read, copied as text (to recreate any that still matter in Chaser) or shown in Finder. */
+  const keptCount = () => (state?.localTasks?.count || 0) + (state?.localTasks?.skipped || 0);
+  // My tasks says once, quietly, where they went, with the way to them. Nothing kept: nothing said.
+  function keptNote(parent) {
+    const n = keptCount();
+    if (!n) return;
+    const line = el('p', parent, null, 'hubSource keptNote');
+    el('span', line, `${n === 1 ? '1 task' : n + ' tasks'} made on this Mac before tasks moved to Chaser ${n === 1 ? 'is' : 'are'} kept aside.`);
+    const show = focusKey(button(line, 'View', e => { if (opening(e.currentTarget)) keptTasks(e.currentTarget); }, 'ghost'), 'mine:kept');
+    show.setAttribute('aria-haspopup', 'dialog');
+  }
+  async function keptTasks(anchor) {
+    let kept;
+    try { kept = await api('/dashboard/local', {}); }
+    catch (e) { error(new Error('Tasks from this Mac couldn’t be read. ' + (e.message || ''))); return; }
+    if (!anchor?.isConnected || pops.length) return;
+    const tasks = Array.isArray(kept?.tasks) ? kept.tasks.filter(t => t && typeof t.title === 'string') : [];
+    const box = pop(anchor, 'taskPop keptPop', 'Tasks from this Mac');
+    el('h3', box, 'Tasks from this Mac', 'hubPopTitle');
+    el('p', box, 'Made in Media Tools before tasks moved to Chaser. They stay on this Mac only and aren’t shown in Home or My tasks.', 'hubMuted');
+    const line = t => (t.done ? '[done] ' : '') + t.title + (t.due ? ' · due ' + W.fullDate(t.due) : '') + (t.project ? ' · ' + t.project : '');
+    const list = el('ul', box, null, 'keptList');
+    for (const t of tasks) el('li', list, line(t));
+    const skipped = +kept?.skipped || 0;
+    if (skipped) el('p', box, `${skipped === 1 ? '1 damaged record is' : skipped + ' damaged records are'} kept in the file as it was.`, 'hubMuted');
+    const actions = el('div', box, null, 'hubPopActions');
+    if (tasks.length) button(actions, 'Copy as text', () => copyText(tasks.map(line).join('\n'), anchor, 'Copied'), 'primary').dataset.first = '';
+    button(actions, 'Show in Finder', () => { closePops(); api('/dashboard/local/reveal', {}).catch(error); }, 'ghost');
+    place(box, anchor);
   }
   function chaserActions(row) {
     if (!liveTask(row) || !chaser.valid) return [];
@@ -393,12 +458,13 @@
     const fact = (name, value) => { if (!value) return; el('dt', facts, name); el('dd', facts, value); };
     const b = row.due ? W.bucket(row, today) : 'none';
     fact('Due', row.due ? W.fullDate(row.due) + (row.done ? '' : ' (' + W.dueLabel(row.due, today) + ')') : 'No date');
+    const src = W.sourceLabel(row);
+    fact('Source', src.source + (src.channel ? ' · ' + src.channel : ''));
     fact('Project', row.project);
-    fact('Source', row.readOnly ? row.source || 'Synced' : 'On this Mac');
     fact('Status', (row.done ? 'Completed' : b === 'overdue' ? 'Open, overdue' : 'Open')
       + (row.acknowledged === true ? ' · Acknowledged' : row.acknowledged === false ? ' · Not acknowledged' : ''));
     if (row.readOnly) el('p', box, liveTask(row) ? 'Actions update your own assignment in Chaser. For approvals, open the original task in Slack.'
-      : `This deadline comes from ${row.source || 'another app'}${row.origin === 'calendar' ? ' through your church calendar' : ''}. Media Tools only reads it: complete, acknowledge or reschedule it in ${row.source || 'that app'}.`, 'hubMuted hubOwner');
+      : `This deadline comes from ${row.source ? src.source : 'another app'}${row.origin === 'calendar' ? ' through your church calendar' : ''}. Media Tools only reads it: complete, acknowledge or reschedule it in ${row.source ? src.source : 'that app'}.`, 'hubMuted hubOwner');
     if (!row.readOnly && !row.done) {
       // Reschedule (or give an undated task a day) right here.
       // WebKit's date field reports every typed segment as a change (year "2" is 0002), so nothing is saved
@@ -502,6 +568,30 @@
   // Home's direct route to this week, even when the list is empty or compact.
   const weekButton = button($('hubTools').parentElement, 'View the week', () => open('Calendar', {day: today, mode: 'week'}), 'ghost hubWeekButton');
   $('hubTools').after(weekButton);
+  // Home's greeting and summary, in the heading beside "Today": "Welcome, [first name]" from the display name saved
+  // on this Mac (plain "Welcome" without one), then the overdue and due-today counts, each opening My tasks on it.
+  const heading = $('hubTitle').parentElement;
+  const welcome = el('span', heading, '', 'hubWelcome');
+  welcome.id = 'hubWelcome';
+  heading.prepend(welcome);
+  const summary = el('span', heading, null, 'hubSummary');
+  summary.id = 'hubSummary';
+  function paintSummary(isHome) {
+    welcome.hidden = summary.hidden = !isHome || !state;
+    summary.replaceChildren();
+    if (welcome.hidden) return;
+    const first = W.firstName(state.displayName);
+    welcome.textContent = first ? 'Welcome, ' + first : 'Welcome';
+    if (waitingForTasks() && !allRows.length) return;
+    const c = W.counts(lastQueue);
+    const stat = (n, text, due, cls) => {
+      const b = focusKey(button(summary, n + ' ' + text, () => open('My tasks', {filter: {due}}), 'hubStat ' + cls), 'stat:' + due);
+      b.setAttribute('aria-label', `${n} ${text}: show in My tasks`);
+    };
+    if (c.overdue) stat(c.overdue, 'overdue', 'overdue', 'overdue');
+    if (c.today) stat(c.today, 'due today', 'today', 'today');
+    if (!c.overdue && !c.today) el('span', summary, allRows.length ? 'Nothing due today' : '', 'hubStatNone');
+  }
 
   // Keep the anchor stationary. Sample once per frame and move only the icon,
   // without restarting the label's hover transition on every mouse event.
@@ -541,16 +631,17 @@
     const fromView = view, wasHome = page === 'home', fromProject = selectedProject;
     closePops(false);
     selectedProject = name === 'Projects' && typeof target === 'string' ? target : '';
-    // Within Home, one gesture (interface.js enter()): from Today the view rises as Today lifts away, back to
-    // Today the reverse, and between views (or into and out of a project) it sways sideways in the dock's order.
+    // Within Home, one gesture (interface.js enter()): from Today the view rises a few px as Today lifts away, back
+    // to Today the reverse, and between views (or into and out of a project) it sways sideways in the dock's order.
     // The view being left is taken now, before anything redraws. From another page tab() sweeps Home in instead.
     const kind = !wasHome ? '' : fromView === name ? (name === 'Projects' && fromProject !== selectedProject ? 'sway' : '')
       : fromView === 'Home' ? 'rise' : name === 'Home' ? 'back' : 'sway';
     const direction = fromView === name ? (selectedProject ? 1 : -1) : ORDER.indexOf(name) > ORDER.indexOf(fromView) ? 1 : -1;
     if (kind) window.vf.leaveView?.();
     if (name === 'Calendar') {
-      if (target?.day) { selectedDay = target.day; calMode = target.mode || 'month'; }
-      else if (fromView !== 'Calendar') { selectedDay = today; calMode = 'month'; }
+      if (target?.day) { choose(target.day); calMode = target.mode || 'month'; }
+      else if (fromView !== 'Calendar') { choose(today); calMode = 'month'; }
+      if (fromView !== 'Calendar') loadReview();
     }
     if (name === 'My tasks' && (target?.filter || fromView !== 'My tasks')) {
       filter = {...W.FILTER, ...(target?.filter || {})};
@@ -560,7 +651,9 @@
     canvas.scrollTop = 0;
     // tab calls renderHome even when already inside the planner.
     tab('home');
-    if (kind) window.vf.enterView?.({kind, direction});
+    // Buttons farther apart along the dock take a little longer (span); into or out of a project is one step.
+    const span = Math.abs(ORDER.indexOf(name) - ORDER.indexOf(fromView)) || 1;
+    if (kind) window.vf.enterView?.({kind, direction, span});
   }
   $('brandHome').onclick = $('homeNav').onclick = () => open('Home');
 
@@ -583,94 +676,137 @@
   // A task's own words, whole. Chaser summaries can include the full brief and a Slack URL after the headline
   // line: those stay in the detail.
   const headline = row => liveTask(row) ? row.title.trim().split(/\r?\n/, 1)[0] : row.title;
-  function taskRow(parent, row) {
-    const item = el('div', parent, null, 'hubRow' + (row.readOnly ? ' synced' : ''));
+  function taskRow(parent, row, table = false) {
+    /* One row per task, the same parts everywhere: [completion] [title over source · channel · project] [due]
+       [primary action] [more]. One completion control (a round check), never a checkbox plus a Complete button;
+       Acknowledge stays a visible button; date changes and the rest live in the row's menu. table: My tasks' dense
+       table, where Source and Status get their own aligned columns (the source still shows under the title when
+       the window is too narrow for that column). */
+    const live = liveTask(row), src = W.sourceLabel(row);
+    const item = el('div', parent, null, 'hubRow' + (row.readOnly ? ' synced' : '') + (live ? ' chaserRow' : '') + (table ? ' tableRow' : ''));
     item.setAttribute('role', 'listitem');
     item.dataset.key = row.key;
+    if (row.bucket) item.dataset.bucket = row.bucket;
+    const chaserControl = (node, run) => {
+      node.dataset.chaser = '';
+      node.setAttribute('aria-disabled', String(!chaser.valid));
+      node.onclick = e => { if (chaser.valid && liveTask(row)) run(e.currentTarget); };
+      return node;
+    };
     if (!row.readOnly) {
-      const box = focusKey(el('input', item), 'done:' + row.key);
+      const box = focusKey(el('input', item, null, 'hubCheck'), 'done:' + row.key);
       box.type = 'checkbox';
       box.checked = row.done;
       box.disabled = saving;
       box.setAttribute('aria-label', (row.done ? 'Reopen: ' : 'Complete: ') + row.title);
       box.onchange = () => complete(row);
-    } else if (!liveTask(row)) {
+    } else if (live) {
+      // Completing goes through Chaser: the check is a button, and the row only changes once Chaser confirms.
+      const check = focusKey(icon(button(item, '', null, 'hubCheck hubCheckButton'), ICONS.check), 'Complete:' + row.key);
+      check.setAttribute('aria-label', 'Complete in Chaser: ' + headline(row));
+      check.title = 'Complete in Chaser';
+      chaserControl(check, () => sendChaser('complete', row.key));
+    } else {
       // No disabled checkbox: a quiet mark says this one is synced. Its detail says where to change it.
       const mark = icon(el('span', item, null, 'hubSyncMark'), ICONS.synced);
-      mark.title = 'From ' + (row.source || 'another app');
+      mark.title = 'From ' + src.source;
     }
     const text = el('div', item, null, 'hubText');
     const title = focusKey(button(text, headline(row), e => detail(row, e.currentTarget), 'hubTitle'), 'task:' + row.key);
     title.title = row.title;
     title.setAttribute('aria-haspopup', 'dialog');
     if (row.done) title.classList.add('hubDone');
-    const meta = [row.project, row.readOnly && row.source, row.channel && '#' + row.channel].filter(Boolean);
-    const starred = !liveTask(row) && stars().includes(row.key);
-    if (liveTask(row) && row.acknowledged) meta.unshift('Acknowledged');
-    if (meta.length || starred) {
-      const line = el('div', text, meta.join(' · '), 'hubMeta');
-      if (starred) { const s = icon(el('span', line, null, 'hubStar'), ICONS.star); s.title = 'Starred'; line.prepend(s); }
+    // The source by name (never a raw Slack ID), kept apart from the project or category.
+    const starred = !live && stars().includes(row.key);
+    const line = el('div', text, null, 'hubMeta');
+    if (table) {
+      // The table's own Source column; under the title only when that column is folded away (narrow windows).
+      if (row.project) el('span', line, row.project, 'hubProject');
+      el('span', line, src.source + (src.channel ? ' · ' + src.channel : ''), 'hubSrcName inline');
+      const cell = el('span', item, null, 'hubSrc');
+      el('span', cell, src.source, 'hubSrcName');
+      if (src.channel) el('span', cell, src.channel, 'hubChannel');
+    } else {
+      // Acknowledged is the usual state: only the exception (Acknowledge) shows on Home; the table has a Status column.
+      el('span', line, src.source, 'hubSrcName');
+      for (const part of [src.channel, row.project]) if (part) el('span', line, part, part === row.project ? 'hubProject' : 'hubChannel');
     }
+    if (starred) { const s = icon(el('span', line, null, 'hubStar'), ICONS.star); s.title = 'Starred'; line.prepend(s); }
     if (row.due && !row.done) {
       const b = W.bucket(row, today);
       const due = el('span', item, W.dueLabel(row.due, today), 'hubDue' + (b === 'overdue' ? ' overdue' : b === 'today' ? ' today' : ''));
       due.title = 'Due ' + W.fullDate(row.due);
       title.setAttribute('aria-description', 'Due ' + W.fullDate(row.due) + (b === 'overdue' ? ', overdue' : ''));
-    } else el('span', item, '', 'hubDue');
-    if (liveTask(row)) {
-      item.classList.add('chaserRow');
-      const bar = el('div', item, null, 'chaserActions');
+    } else el('span', item, table && !row.due ? 'No date' : '', 'hubDue none');
+    // The primary action, visible without hovering: Acknowledge, or Open in Slack for a Slack deadline. In the
+    // table a row without one shows its status in the same column.
+    const act = el('div', item, null, 'hubAct');
+    if (live) {
+      const bar = el('div', act, null, 'chaserActions');
       bar.setAttribute('role', 'group');
-      bar.setAttribute('aria-label', 'Actions for ' + row.title);
-      const action = (label, run, cls = 'ghost') => {
-        const control = focusKey(button(bar, label, e => {
-          if (chaser.valid && liveTask(row)) run(e.currentTarget);
-        }, cls), label + ':' + row.key);
-        control.setAttribute('aria-disabled', String(!chaser.valid));
-        return control;
-      };
-      if (!row.acknowledged) action('Acknowledge', () => sendChaser('acknowledge', row.key), 'primary');
-      action('Complete', () => sendChaser('complete', row.key), row.acknowledged ? 'primary' : 'ghost');
-      for (const [label, offset] of [['Today', 0], ['Tomorrow', 1], ['Friday', (5 - W.weekday(today) + 7) % 7 || 7]]) {
-        const due = W.addDays(today, offset);
-        const quick = action(label, () => sendChaser('reschedule', row.key, due));
-        quick.title = 'Set due date to ' + W.fullDate(due);
-        quick.setAttribute('aria-label', quick.title);
-      }
-      action('Pick date', anchor => {
-        if (!opening(anchor)) return;
-        const box = pop(anchor, 'taskPop', 'Change due date');
-        el('h3', box, row.title, 'hubPopTitle');
-        const form = el('form', box, null, 'hubPopDueLine');
-        const input = el('input', form);
-        input.type = 'date';
-        input.required = true;
-        input.min = '2000-01-01';
-        input.max = '2100-12-31';
-        input.value = row.due || today;
-        input.dataset.first = '';
-        input.setAttribute('aria-label', 'Due date');
-        button(form, 'Set date', null, 'primary').type = 'submit';
-        form.onsubmit = e => {
-          e.preventDefault();
-          closePops();
-          if (chaser.valid && liveTask(row)) sendChaser('reschedule', row.key, input.value);
-        };
-        place(box, anchor);
-      }).setAttribute('aria-haspopup', 'dialog');
-      if (row.link && slackLink(row.link)) button(bar, 'Open in Slack', () => window.open(row.link, '_blank', 'noopener'), 'ghost slackOpen');
-      return item;
+      bar.setAttribute('aria-label', 'Actions for ' + headline(row));
+      if (!row.acknowledged && !row.done) {
+        const ack = focusKey(button(bar, 'Acknowledge', null, 'primary'), 'Acknowledge:' + row.key);
+        chaserControl(ack, () => sendChaser('acknowledge', row.key));
+      } else if (table) el('span', bar, row.done ? 'Completed' : 'Acknowledged', 'hubStatusText');
+    } else if (row.readOnly && row.link && slackLink(row.link) && !row.done) {
+      const open = focusKey(button(act, 'Open in Slack', () => window.open(row.link, '_blank', 'noopener'), 'ghost slackOpen'), 'slack:' + row.key);
+      open.setAttribute('aria-label', 'Open in Slack: ' + headline(row));
+    } else if (table) {
+      el('span', act, row.done ? 'Completed' : row.readOnly ? (row.acknowledged === false ? 'Not acknowledged' : row.acknowledged ? 'Acknowledged' : 'Synced') : 'Open', 'hubStatusText');
     }
-    const more = iconButton(item, ICONS.more, 'More for ' + row.title, e => {
-      if (opening(e.currentTarget)) menu(e.currentTarget, 'Actions for ' + row.title, actionsFor(row, e.currentTarget));
+    const more = iconButton(item, ICONS.more, 'More for ' + headline(row), e => {
+      if (opening(e.currentTarget)) menu(e.currentTarget, 'Actions for ' + headline(row), rowMenu(row, e.currentTarget));
     }, 'ghost hubRowMore');
     focusKey(more, 'more:' + row.key);
     more.setAttribute('aria-haspopup', 'menu');
     return item;
   }
+  // A row's menu: what isn't on the row itself. Chaser rows get Acknowledge (when waiting), the quick due dates and
+  // any date (all greyed while Chaser is refreshing), then Slack and the detail. Never a second Complete.
+  function rowMenu(row, anchor) {
+    const items = [];
+    if (liveTask(row)) {
+      const off = !chaser.valid;
+      const run = fn => () => { if (chaser.valid && liveTask(row)) fn(); };
+      if (!row.acknowledged) items.push({label: 'Acknowledge', disabled: off, run: run(() => sendChaser('acknowledge', row.key))});
+      for (const [label, n] of [['today', 0], ['tomorrow', 1], ['Friday', (5 - W.weekday(today) + 7) % 7 || 7]]) {
+        const due = W.addDays(today, n);
+        items.push({label: 'Due ' + label, title: 'Set due date to ' + W.fullDate(due), disabled: off, run: run(() => sendChaser('reschedule', row.key, due))});
+      }
+      items.push({label: 'Pick a date…', disabled: off, run: () => pickDate(row, anchor)});
+      if (row.link && slackLink(row.link)) items.push({label: 'Open in Slack', run: () => window.open(row.link, '_blank', 'noopener')});
+    } else if (!row.readOnly) {
+      items.push({label: 'Edit…', run: () => edit('tasks', row.task)});
+    } else items.push(...actionsFor(row, anchor).filter(a => a.label !== 'Open in Slack' || !row.link || !slackLink(row.link)));
+    items.push({label: row.readOnly || row.done ? 'Details' : 'Details and date', run: () => detail(row, anchor)});
+    return items;
+  }
+  // Any date for a Chaser assignment: one small form, sent only on Set date (or Enter).
+  function pickDate(row, anchor) {
+    if (!anchor?.isConnected || !opening(anchor)) return;
+    const box = pop(anchor, 'taskPop', 'Change due date');
+    el('h3', box, headline(row), 'hubPopTitle');
+    const form = el('form', box, null, 'hubPopDueLine');
+    const input = el('input', form);
+    input.type = 'date';
+    input.required = true;
+    input.min = '2000-01-01';
+    input.max = '2100-12-31';
+    input.value = row.due || today;
+    input.dataset.first = '';
+    input.setAttribute('aria-label', 'Due date');
+    button(form, 'Set date', null, 'primary').type = 'submit';
+    form.onsubmit = e => {
+      e.preventDefault();
+      closePops();
+      if (chaser.valid && liveTask(row)) sendChaser('reschedule', row.key, input.value);
+    };
+    place(box, anchor);
+  }
   // Open rows under short headings with counts (only when there is more than one kind), in queue order.
   // countFrom: the rows the heading counts describe (Home counts the featured "To acknowledge" task it moved out).
-  function groupedRows(parent, list, groupOf = r => r.bucket, names = GROUPS, force = false, countFrom = list) {
+  function groupedRows(parent, list, groupOf = r => r.bucket, names = GROUPS, force = false, countFrom = list, table = false) {
     const holder = el('div', parent, null, 'hubList');
     holder.setAttribute('role', 'list');
     const counts = countFrom.reduce((m, r) => (m[groupOf(r)] = (m[groupOf(r)] || 0) + 1, m), {});
@@ -680,21 +816,26 @@
       let head = null;
       const g = groupOf(row);
       if (several && g !== last) {
-        head = el('h2', holder, names[g] || g, 'hubGroup' + (g === 'overdue' ? ' overdue' : ''));
+        head = el('h2', holder, names[g] || g, 'hubGroup' + (g === 'overdue' ? ' overdue' : g === 'today' ? ' today' : ''));
         el('span', head, String(counts[g]), 'hubCount');
         head.setAttribute('aria-label', `${names[g] || g}, ${counts[g] === 1 ? '1 task' : counts[g] + ' tasks'}`);
       }
       last = g;
-      const node = taskRow(holder, row);
+      const node = taskRow(holder, row, table);
       node.hubHead = head;
     }
     return holder;
   }
-  function emptyNote(parent, title, hint, action, label) {
+  // An empty, waiting or failed state always says what to do next: one button (and optionally a quieter second).
+  function emptyNote(parent, title, hint, action, label, second) {
     const block = el('div', parent, null, 'hubEmpty');
     el('strong', block, title);
     if (hint) el('p', block, hint);
-    if (action) button(block, label, action, 'primary');
+    if (action || second) {
+      const row = el('div', block, null, 'hubEmptyActions');
+      if (action) button(row, label, action, 'primary');
+      if (second) button(row, second.label, second.run, 'ghost');
+    }
     return block;
   }
 
@@ -761,10 +902,15 @@
     const active = document.activeElement, keep = home.contains(active) ? active.dataset?.focus : '';
     const caret = keep && active.selectionStart != null ? [active.selectionStart, active.selectionEnd] : null;
     const fromAck = !!(keep && active.closest?.('.hubAck .chaserActions'));
+    // Where in the list focus was, so a row that leaves (completed in Chaser) hands focus to the one in its place.
+    const sameView = lastView === view;
+    const rowAt = keep && !fromAck ? [...grid.querySelectorAll('.hubRow:not([hidden])')].findIndex(r => r.contains(active)) : -1;
     const scroll = lastView === view ? canvas.scrollTop : 0;
     $('hubDate').textContent = now.toLocaleDateString(undefined, {weekday: 'long', month: 'long', day: 'numeric'});
     $('hubTitle').textContent = isHome ? 'Today' : view === 'Projects' && selectedProject ? selectedProject : view;
     home.classList.toggle('calView', isCalendar);
+    home.classList.toggle('homeView', isHome);
+    paintSummary(false);
     profileButton.title = state?.displayName || 'Set your name';
     profileButton.setAttribute('aria-label', 'Profile: ' + profileButton.title);
     profileButton.disabled = !state || saving;
@@ -780,7 +926,7 @@
     const service = view === 'Services';
     const create = $('hubNew');
     create.textContent = service ? '+ Add service' : '+ New task';
-    create.onclick = () => service ? newService(today) : newTask();
+    create.onclick = e => service ? newService(today) : newTask('', e.currentTarget);
     create.disabled = !state || saving;
     grid.replaceChildren();
     listNode = footNode = moreButton = asideNode = null;
@@ -792,19 +938,15 @@
       lastView = view;
       return;
     }
-    // Church calendar deadlines belong to Calendar alone, by where they came from (never by title or source
-    // label): Home, Upcoming, My tasks, search and Projects only see local tasks and other task sources.
-    allRows = W.rows(state.tasks, [...chaser.rows, ...(state.remote || [])]);
+    // The My tasks scope (VFWork.mine), before counts, filters, previews, search and completion history: only
+    // Chaser (or Slack) work an integration checked as assigned to this member, mirrors collapsed by linked ID,
+    // Chaser first. Tasks kept from this Mac (keptTasks) and church calendar deadlines never enter it.
+    allRows = W.mine(chaser.rows, state.remote);
     const queue = W.queue(allRows, today);
     allOpen = queue;
-    if (isCalendar) {
-      const scheduled = allRows.filter(r => !liveTask(r));
-      const taken = new Set(scheduled.map(r => r.key));
-      const fromCalendar = W.rows([], calendarRows).filter(r => !taken.has(r.key)).map(r => Object.assign(r, {origin: 'calendar'}));
-      items = W.calendarItems(W.queue([...scheduled, ...fromCalendar], today), state.services);
-      itemsByDay = W.byDay(items);
-    }
+    if (isCalendar) calendarModel();
     lastQueue = isHome ? queue.filter(t => t.bucket === 'overdue' || t.bucket === 'today') : [];
+    paintSummary(isHome);
     create.hidden = (isHome && !allRows.length) || isCalendar;
     if (isHome) renderHome(allRows, lastQueue, now);
     else if (view === 'My tasks') renderMine();
@@ -828,6 +970,9 @@
       if (target) {
         target.focus({preventScroll: true});
         if (caret) try { target.setSelectionRange(...caret); } catch {}
+      } else if (rowAt >= 0 && sameView) {
+        const rows = [...grid.querySelectorAll('.hubRow:not([hidden])')];
+        rows[Math.min(rowAt, rows.length - 1)]?.querySelector('.hubTitle')?.focus({preventScroll: true});
       }
     }
     restoreFocus();
@@ -883,25 +1028,30 @@
         act('Connect calendar', 'connect', 'connect');
     }
   }
+  /* Home answers "What needs me today?". A broad priority column (To acknowledge, then overdue and due today, with
+     View all) and, when the window is wide enough, a narrower column for Upcoming, the next service and Recent
+     media. Narrower windows keep one column: Upcoming follows Today, and the extras step aside before urgent work
+     does. Every state has a next step: loading, offline and empty never leave a blank Home. */
+  const wideHome = () => canvas.clientWidth >= 880;
   function renderHome(all, queue, now) {
-    if (!all.length) {
-      if (waitingForTasks()) {
-        el('p', grid, 'Loading your tasks…', 'hubMuted hubLoading').setAttribute('role', 'status');
-        return;
-      }
-      if (taskProblem()) {
-        emptyNote(grid, 'Chaser tasks unavailable', '');
-        sourceLine(grid);
-        return;
-      }
-      emptyNote(grid, 'Nothing on your list yet', 'Add a task with a due date to see what’s next.',
-        () => edit('tasks'), 'Add your first task');
-      sourceLine(grid);
-      return;
-    }
     const work = el('div', grid, null, 'hubWork');
+    work.classList.toggle('withAside', wideHome());
     const main = el('section', work, null, 'hubMain');
     main.setAttribute('aria-label', 'Today');
+    asideNode = el('aside', work, null, 'hubAside');
+    asideNode.setAttribute('aria-label', 'Coming up and recent media');
+    if (!all.length) {
+      if (waitingForTasks()) el('p', main, 'Loading your tasks…', 'hubMuted hubLoading').setAttribute('role', 'status');
+      else if (taskProblem()) {
+        emptyNote(main, 'Chaser tasks unavailable', '');
+        sourceLine(main);
+      } else {
+        emptyNote(main, 'Nothing on your list yet', 'Assignments for you from Chaser and Slack appear here with their due dates.', e => newTask('', e.currentTarget), 'New task');
+        sourceLine(main);
+      }
+      asideBlocks(now, null);
+      return;
+    }
     // The newest assignment waiting for acknowledgment leads, whatever its date; Today's list skips it but its
     // headings and View all still count it.
     const featured = acknowledgeSection(main);
@@ -923,17 +1073,66 @@
       footNode = el('div', main, null, 'hubFooter');
       moreButton = button(footNode, '', () => open('My tasks', {filter: {due: 'attention'}}), 'hubMore');
     }
-    upcomingLine(main);
     sourceLine(main);
-    asideNode = el('aside', work, null, 'hubAside');
-    asideNode.setAttribute('aria-label', 'Next service');
+    // Dates and actions line up across To acknowledge and the list: the action column only exists when used.
+    main.classList.toggle('withActs', !!main.querySelector('.hubAct > *'));
+    asideBlocks(now, featured?.key);
+  }
+  function asideBlocks(now, skip) {
+    upcomingLine(asideNode, skip);
     const next = upcomingServices(now)[0];
     if (next) {
-      work.classList.add('withAside');
       const line = button(asideNode, '', () => open('Services'), 'hubService');
       el('span', line, 'Next service', 'hubLabel');
       el('strong', line, next.title);
       el('span', line, `${date(next).toLocaleDateString(undefined, {weekday: 'short', month: 'short', day: 'numeric'})} · ${hour(next)} · ${next.checks.filter(Boolean).length} of ${steps.length} ready`, 'hubMuted');
+    }
+    recentMedia(asideNode);
+  }
+
+  /* Recent media: the two newest saved files from download History, which the page already holds (no request,
+     nothing for Home to wait on), each with a type icon. A press shows the file in Finder; History lists the rest. */
+  const AUDIO = /^(mp3|m4a|aac|wav|aiff?|flac|ogg|opus)$/, VIDEO = /^(mp4|m4v|mov|webm|mkv|avi)$/;
+  function mediaKind(record) {
+    const ext = String(record.file || '').split('.').pop().toLowerCase();
+    const kind = String(record.request?.kind || '').toLowerCase();
+    return AUDIO.test(ext) || AUDIO.test(kind) ? 'audio' : VIDEO.test(ext) || VIDEO.test(kind) ? 'video' : 'file';
+  }
+  const savedOn = text => {
+    const m = /^(\d{4}-\d{2}-\d{2})/.exec(text || '');
+    if (!m || W.dayNumber(m[1]) === null) return '';
+    const ago = W.dayNumber(today) - W.dayNumber(m[1]);
+    return ago === 0 ? 'Today' : ago === 1 ? 'Yesterday' : dateOf(m[1]).toLocaleDateString(undefined,
+      m[1].slice(0, 4) === today.slice(0, 4) ? {month: 'short', day: 'numeric'} : {month: 'short', day: 'numeric', year: 'numeric'});
+  };
+  function recentMedia(parent) {
+    // historyRows belongs to interface.js (the same page); read, never changed here.
+    const saved = typeof historyRows !== 'undefined' && Array.isArray(historyRows) ? historyRows : [];
+    const list = saved.filter(r => r && typeof r.file === 'string').slice(0, 2);
+    const box = el('section', parent, null, 'hubRecent');
+    box.setAttribute('aria-label', 'Recent media');
+    const head = el('div', box, null, 'hubRecentHead');
+    el('h2', head, 'Recent media', 'hubLabel');
+    if (!list.length) {
+      el('p', box, 'Files you download appear here.', 'hubMuted');
+      focusKey(button(box, 'Download a video', () => tab('download'), 'ghost hubRecentGo'), 'recent:download');
+      return;
+    }
+    focusKey(button(head, 'History', () => tab('history'), 'ghost hubRecentAll'), 'recent:all').setAttribute('aria-label', 'Download history');
+    for (const record of list) {
+      const kind = mediaKind(record), name = record.title || String(record.file).split('/').pop() || 'Download';
+      const item = focusKey(button(box, '', e => {
+        if (record.missing || typeof window.reveal !== 'function') return;
+        const anchor = e.currentTarget;
+        Promise.resolve(window.reveal(record.file)).catch(err => toast(anchor, err?.message || 'Couldn’t show it in Finder'));
+      }, 'hubMedia'), 'media:' + record.file);
+      icon(el('span', item, null, 'hubMediaIcon ' + kind), ICONS[kind]);
+      const text = el('span', item, null, 'hubMediaText');
+      el('strong', text, name);
+      el('span', text, record.missing ? 'Moved or deleted' : [kind === 'audio' ? 'Audio' : kind === 'video' ? 'Video' : 'File', savedOn(record.date)].filter(Boolean).join(' · '), 'hubMuted');
+      item.setAttribute('aria-label', record.missing ? name + ': moved or deleted' : 'Show in Finder: ' + name);
+      item.title = record.missing ? 'This file has been moved or deleted' : 'Show in Finder';
+      if (record.missing) item.setAttribute('aria-disabled', 'true');
     }
   }
 
@@ -963,10 +1162,11 @@
 
   /* Upcoming: the nearest date after today with open work, from the whole future queue (never just what didn't
      fit), with every task that day in its own words, wrapping in full under a plain date. Nothing else: no
-     counts or badges. The whole block is one control that opens My tasks on Upcoming (every open future task,
-     earliest first). Nothing ahead: no section at all. */
-  function upcomingLine(parent) {
-    const [next] = W.upcoming(allOpen, today, 1);
+     counts or badges. The featured "To acknowledge" task (skip) is already on Home, so it is left out before the
+     date is picked: it never shows twice. The whole block is one control that opens My tasks on Upcoming (every
+     open future task, earliest first, the featured one included). Nothing ahead: no section at all. */
+  function upcomingLine(parent, skip) {
+    const next = W.nextUpcoming(allOpen, today, skip);
     if (!next) return;
     const box = el('section', parent, null, 'hubUpcoming');
     box.setAttribute('aria-label', 'Upcoming');
@@ -978,39 +1178,58 @@
     link.setAttribute('aria-label', `Upcoming, ${W.fullDate(next.due)}: ${titles.join('; ')}. Show all upcoming tasks`);
   }
 
-  // ---- My tasks: search, one Filter menu, grouping, and Reset ----
+  // ---- My tasks: the complete working list. Quick due filters and search in one bar, the rest in Filter ----
   const SOURCE_LOCAL = 'On this Mac';
   const DUE_NAMES = {any: 'Any date', attention: 'Overdue and today', overdue: 'Overdue', today: 'Today', week: 'This week', upcoming: 'Upcoming', none: 'No date'};
   const STATUS_NAMES = {open: 'Open', done: 'Completed', all: 'Open and completed'};
-  let mineResults = null, mineChips = null, mineFilterButton = null, mineReset = null;
+  const SEGMENT_KEYS = W.SEGMENTS.map(([k]) => k);
+  let mineResults = null, mineChips = null, mineFilterButton = null, mineReset = null, mineSegs = [];
   function renderMine() {
     const main = el('section', grid, null, 'hubMain hubMine');
     main.setAttribute('aria-label', 'My tasks');
     const bar = el('div', main, null, 'mineBar');
-    const search = focusKey(el('input', bar), 'mine:search');
+    // All / Overdue / Today / Upcoming: one choice at a time, each with its count under the other filters.
+    const segs = el('div', bar, null, 'mineSegs');
+    segs.setAttribute('role', 'group');
+    segs.setAttribute('aria-label', 'Show');
+    mineSegs = W.SEGMENTS.map(([value, label]) => {
+      const b = focusKey(button(segs, '', () => {
+        const changed = filter.due !== value || filter.day;
+        filter.due = value; filter.day = ''; hideAction = false;
+        mineUpdate();
+        if (changed) window.vf?.settleIn?.(mineResults);
+        b.focus({preventScroll: true});
+      }, 'mineSeg'), 'mine:seg:' + value);
+      el('span', b, label, 'mineSegName');
+      el('span', b, '', 'mineSegCount');
+      b.dataset.due = value;
+      return b;
+    });
+    const tools = el('div', bar, null, 'mineTools');
+    const search = focusKey(el('input', tools), 'mine:search');
     search.type = 'search';
     search.placeholder = 'Search my tasks';
     search.setAttribute('aria-label', 'Search my tasks');
     search.value = filter.text;
     search.oninput = () => { filter.text = search.value; hideAction = false; mineUpdate(); };
-    mineFilterButton = focusKey(button(bar, 'Filter', e => { if (opening(e.currentTarget)) filterMenu(e.currentTarget); }, 'ghost'), 'mine:filter');
+    mineFilterButton = focusKey(button(tools, 'Filter', e => { if (opening(e.currentTarget)) filterMenu(e.currentTarget); }, 'ghost'), 'mine:filter');
     mineFilterButton.setAttribute('aria-haspopup', 'dialog');
-    const group = focusKey(el('select', bar), 'mine:group');
+    const group = focusKey(el('select', tools), 'mine:group');
     group.setAttribute('aria-label', 'Group by');
     const groupings = [['due', 'Group by due date'], ['project', 'Group by project']];
     if (chaser.rows?.length || groupBy === 'ack') groupings.push(['ack', 'Group by status']);
     for (const [value, label] of groupings) group.append(new Option(label, value));
     if (!groupings.some(([v]) => v === groupBy)) groupBy = 'due';
     group.value = groupBy;
-    group.onchange = () => { groupBy = group.value; mineUpdate(); };
-    mineReset = focusKey(button(bar, 'Reset', () => {
+    group.onchange = () => { groupBy = group.value; mineUpdate(); window.vf?.settleIn?.(mineResults); };
+    mineReset = focusKey(button(tools, 'Reset', () => {
       filter = {...W.FILTER};
       groupBy = 'due'; hideAction = false;
       render();
       home.querySelector('[data-focus="mine:search"]')?.focus();
     }, 'ghost'), 'mine:reset');
     if (window.webkit?.messageHandlers?.chaser) {
-      const menuButton = focusKey(button(bar, 'Chaser', e => { if (opening(e.currentTarget)) chaserMenu(e.currentTarget); }, 'ghost mineChaser'), 'mine:chaser');
+      const menuButton = focusKey(button(tools, 'Chaser', e => { if (opening(e.currentTarget)) chaserMenu(e.currentTarget); }, 'ghost mineChaser'), 'mine:chaser');
       menuButton.setAttribute('aria-haspopup', 'menu');
       if (chaser.connected && !chaser.valid && !chaserBusy()) menuButton.classList.add('failed');
     }
@@ -1022,10 +1241,18 @@
   function mineUpdate() {
     if (!mineResults?.isConnected) return;
     const list = W.filterRows(allRows, filter, today, stars());
-    const active = Object.keys(W.FILTER).filter(k => k !== 'text' && filter[k] !== W.FILTER[k]);
+    const active = Object.keys(W.FILTER).filter(k => k !== 'text' && k !== 'due' && filter[k] !== W.FILTER[k]);
+    if (!SEGMENT_KEYS.includes(filter.due)) active.push('due');
     mineFilterButton.textContent = active.length ? `Filter · ${active.length}` : 'Filter';
     mineReset.hidden = W.isDefault(filter) && groupBy === 'due';
-    // Every active filter shows, and each can be taken off on its own.
+    for (const b of mineSegs) {
+      const on = b.dataset.due === filter.due;
+      b.setAttribute('aria-pressed', String(on));
+      const n = W.filterRows(allRows, {...filter, due: b.dataset.due, day: ''}, today, stars()).length;
+      b.querySelector('.mineSegCount').textContent = String(n);
+      b.setAttribute('aria-label', `${b.querySelector('.mineSegName').textContent}, ${n === 1 ? '1 task' : n + ' tasks'}`);
+    }
+    // Every other active filter shows, and each can be taken off on its own.
     mineChips.replaceChildren();
     const chip = (text, key) => {
       const b = button(mineChips, text + ' ×', () => { filter[key] = W.FILTER[key]; mineUpdate(); mineFilterButton.focus(); }, 'ghost mineChip');
@@ -1033,22 +1260,33 @@
     };
     if (filter.ack !== 'any') chip(filter.ack === 'yes' ? 'Acknowledged' : 'Needs acknowledgment', 'ack');
     if (filter.status !== 'open') chip(STATUS_NAMES[filter.status], 'status');
-    if (filter.due !== 'any') chip(DUE_NAMES[filter.due], 'due');
+    if (!SEGMENT_KEYS.includes(filter.due)) chip(DUE_NAMES[filter.due], 'due');
     if (filter.day) chip('Due ' + dateOf(filter.day).toLocaleDateString(undefined, {weekday: 'short', month: 'short', day: 'numeric'}), 'day');
     if (filter.source !== 'any') chip(filter.source === 'local' ? SOURCE_LOCAL : filter.source, 'source');
     if (filter.project) chip('Project: ' + filter.project, 'project');
     if (filter.starred) chip('Starred', 'starred');
     mineResults.replaceChildren();
     if (!allRows.length && (waitingForTasks() || taskProblem())) {
-      el('p', mineResults, waitingForTasks() ? 'Loading your tasks…' : 'Chaser tasks unavailable', 'hubMuted mineCount');
+      if (waitingForTasks()) el('p', mineResults, 'Loading your tasks…', 'hubMuted mineCount hubLoading').setAttribute('role', 'status');
+      else {
+        el('p', mineResults, 'Chaser tasks unavailable', 'hubMuted mineCount');
+        emptyNote(mineResults, 'Your assignments couldn’t be read', chaser.message || '',
+          () => sendChaser(chaser.connected ? 'refresh' : 'connect'), chaser.connected ? 'Try again' : 'Connect Chaser');
+      }
       return;
     }
     el('p', mineResults, list.length === 1 ? '1 task' : list.length + ' tasks', 'hubMuted mineCount');
     if (!list.length) {
-      emptyNote(mineResults, 'No tasks match', W.isDefault(filter) ? 'Use New task to add one.' : 'Change or reset the filters.',
-        W.isDefault(filter) ? null : () => mineReset.click(), 'Reset filters');
+      const plain = W.isDefault(filter);
+      emptyNote(mineResults, plain ? 'Nothing assigned to you' : 'No tasks match', plain ? 'New assignments appear here as they arrive.' : 'Change or reset the filters.',
+        plain ? e => newTask('', e.currentTarget) : () => mineReset.click(), plain ? 'New task' : 'Reset filters');
       return;
     }
+    // The table's column names, for the eye (each row's cells carry their own words for VoiceOver).
+    const head = el('div', mineResults, null, 'mineHead');
+    head.setAttribute('aria-hidden', 'true');
+    for (const name of ['', 'Task', 'Source', 'Due', 'Status', '']) el('span', head, name);
+    const table = (rowsIn, ...rest) => groupedRows(mineResults, rowsIn, rest[0], rest[1] || GROUPS, rest[2] || false, rowsIn, true);
     const openRows = W.queue(list, today), done = W.completed(list);
     if (groupBy === 'due') {
       const attention = r => r.bucket === 'overdue' || r.bucket === 'today' || (liveTask(r) && !r.acknowledged);
@@ -1064,11 +1302,11 @@
         el('span', toggle, 'Action needed');
         el('span', toggle, String(urgent.length), 'hubCount');
         el('span', toggle, hideAction ? 'Show' : 'Hide', 'actionHint');
-        if (!hideAction) groupedRows(mineResults, urgent);
+        if (!hideAction) table(urgent);
         const later = openRows.filter(r => !attention(r));
-        if (later.length) groupedRows(mineResults, later, undefined, GROUPS, true);
-      } else if (openRows.length) groupedRows(mineResults, openRows);
-      if (done.length) groupedRows(mineResults, done, () => 'done', {done: 'Completed'}, true).classList.add('hubSection');
+        if (later.length) table(later, undefined, GROUPS, true);
+      } else if (openRows.length) table(openRows);
+      if (done.length) table(done, () => 'done', {done: 'Completed'}, true).classList.add('hubSection');
     } else {
       // A fixed order for status; projects by name with "No project" and Completed last. Stable within a group.
       const ACK = ['Needs acknowledgment', 'Acknowledged', 'Open', 'Completed'];
@@ -1077,7 +1315,7 @@
       const rank = g => groupBy === 'ack' ? ACK.indexOf(g) : g === 'Completed' ? 2 : g === 'No project' ? 1 : 0;
       const sorted = [...openRows, ...done].map((r, i) => ({r, i, g: of(r)}))
         .sort((a, b) => rank(a.g) - rank(b.g) || a.g.localeCompare(b.g) || a.i - b.i).map(x => x.r);
-      groupedRows(mineResults, sorted, of, {});
+      table(sorted, of, {});
     }
   }
   function filterMenu(anchor) {
@@ -1100,7 +1338,7 @@
     if (chaser.rows.length || filter.ack !== 'any') radios('Chaser status', 'ack', [['any','Any status'],['no','Needs acknowledgment'],['yes','Acknowledged']]);
     radios('Due', 'due', Object.entries(DUE_NAMES));
     const sources = [...new Set(allRows.filter(r => r.readOnly).map(r => r.source).filter(Boolean))];
-    if (sources.length) radios('Source', 'source', [['any', 'Any source'], ['local', SOURCE_LOCAL], ...sources.map(s => [s, s])]);
+    if (sources.length) radios('Source', 'source', [['any', 'Any source'], ...sources.map(s => [s, s])]);
     const names = [...new Set(allRows.map(r => r.project).filter(Boolean))];
     if (names.length) radios('Project', 'project', [['', 'Any project'], ...names.map(n => [n, n])]);
     const line = el('label', el('fieldset', box));
@@ -1228,6 +1466,162 @@
     calendarFlags = {disconnected: !!payload.disconnected, dismissed: !!payload.dismissed || status === 'cancelled'};
     calendarPaint();
   };
+  /* ---- What Calendar shows: church events, the person's own task deadlines and private "For review" mentions ----
+     Deadlines come straight from the live task rows Home uses (allRows: local tasks, Chaser and other task
+     sources, already scoped to this person), so a due date shows here as soon as it shows in My tasks, overdue
+     included, whatever the calendar sync is doing. A tagged church-calendar event that mirrors one of those tasks
+     (the same stable id after its prefix, or the same original link, never a similar title) is the same deadline:
+     the current assignment wins, so a moved date or a completion hides the stale mirror. Unrelated events keep
+     their place even with the same name. Nothing here ever writes to Google Calendar, Chaser or Slack. */
+  function linkedIds(row) {
+    const ids = [];
+    const m = /^(?:chaser|slack|VF-MEDIA-TASK):(.+)$/i.exec(row.key || '');
+    if (m) ids.push('id:' + m[1]);
+    try {
+      const u = new URL(row.link || '');
+      if (u.protocol === 'https:') ids.push('link:' + u.hostname.toLowerCase() + u.pathname.replace(/\/+$/, ''));
+    } catch {}
+    return ids;
+  }
+  function calendarProjection(tasks, events, live = () => false, retired = new Set()) {
+    const all = [...(tasks || []).map(row => ({row, task: true})), ...(events || []).map(row => ({row, task: false}))];
+    const parent = all.map((_, i) => i), seen = new Map();
+    const find = i => parent[i] === i ? i : (parent[i] = find(parent[i]));
+    all.forEach((x, i) => {
+      for (const id of linkedIds(x.row)) {
+        if (seen.has(id)) parent[find(i)] = find(seen.get(id)); else seen.set(id, i);
+      }
+    });
+    const groups = new Map();
+    all.forEach((x, i) => { const g = find(i); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(x); });
+    const out = [];
+    for (const members of groups.values()) {
+      const tasksIn = members.filter(x => x.task).map(x => x.row);
+      if (!tasksIn.length) {
+        // A mirror of a task seen live earlier that is gone now (completed or reassigned) stays hidden.
+        if (members.some(x => linkedIds(x.row).some(id => retired.has(id)))) continue;
+        // Church calendar copies of one event (the same id or link) show once.
+        const first = members.find(x => !x.row.done && x.row.due);
+        if (first) out.push({row: first.row, kind: 'event'});
+        continue;
+      }
+      // The current assignment: every live Chaser row (distinct tasks can share one Slack message), else the first
+      // other synced copy, else the local task. Its own date and state decide; mirrors never add a second deadline.
+      const current = tasksIn.filter(live);
+      const chosen = current.length ? current : [tasksIn.find(r => r.readOnly) || tasksIn[0]];
+      for (const row of chosen) if (!row.done && row.due) out.push({row, kind: 'task'});
+    }
+    return out;
+  }
+  const KIND_RANK = {task: 0, event: 1, review: 2, service: 3};
+  function calendarModel() {
+    const events = W.rows([], calendarRows).map(r => Object.assign(r, {origin: 'calendar'}));
+    const projected = calendarProjection(allRows, events, liveTask, liveSeen);
+    const kinds = new Map(projected.map(p => [p.row, p.kind]));
+    const open = W.queue(projected.map(p => p.row), today);
+    items = W.calendarItems(open, state.services).map(i => i.row && kinds.get(i.row) === 'event' ? {...i, kind: 'event'} : i);
+    for (const m of reviewItems()) items.push({id: 'review:' + m.id, day: m.day, time: '', title: m.text, kind: 'review', mention: m});
+    items.sort((a, b) => a.day.localeCompare(b.day) || KIND_RANK[a.kind] - KIND_RANK[b.kind]
+      || a.time.localeCompare(b.time) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    itemsByDay = W.byDay(items);
+  }
+
+  /* ---- For review: dated Slack mentions outside formal tasks, private to this Mac ----
+     The server reads them (none connected in this build: it says so, and the coverage gap shows) and keeps only
+     what was dismissed, by message id, so an edited mention updates in place and a dismissed one never comes back.
+     Never a task, never counted, never sent or published anywhere. */
+  let review = {connected: false, source: 'Slack', items: [], read: false, error: ''};
+  function reviewItems() {
+    const byId = new Map();
+    for (const m of review.items || []) {
+      if (!m || typeof m.id !== 'string' || W.dayNumber(m.day) === null || !m.text) continue;   // undated: not on the calendar
+      byId.delete(m.id);   // an edit replaces the earlier revision, never adds a second item
+      byId.set(m.id, m);
+    }
+    return [...byId.values()];
+  }
+  function applyReview(reply) {
+    review = {connected: !!reply?.connected, source: reply?.source || 'Slack',
+      items: Array.isArray(reply?.items) ? reply.items : [], read: true, error: ''};
+  }
+  let reviewSeq = 0;
+  async function loadReview() {
+    const ask = ++reviewSeq;
+    let reply = null, problem = '';
+    try { reply = await api('/calendar/review', {}); }
+    catch (e) { problem = e.message || 'Couldn’t read mentions.'; }
+    if (ask !== reviewSeq) return;
+    const before = JSON.stringify(review);
+    if (reply) applyReview(reply); else review = {...review, read: true, error: problem};
+    if (JSON.stringify(review) === before) return;
+    if (page === 'home' && view === 'Calendar' && !saving) { if (pops.length || dialog.open) pendingRender = true; else render(); }
+  }
+  async function dismissReview(m, anchor) {
+    const before = review.items;
+    ++reviewSeq;   // an older read answering now never brings it back
+    review = {...review, items: before.filter(x => x.id !== m.id)};
+    // Focus moves to the entry that takes its place in the agenda (else the one before it, else the date).
+    const keys = [...grid.querySelectorAll('.calAgenda .calEntry > .calItem')].map(b => b.dataset.focus);
+    const at = keys.indexOf('item:review:' + m.id);
+    const next = at < 0 ? '' : keys[at + 1] || keys[at - 1] || '';
+    render();
+    (next && home.querySelector(`[data-focus="${CSS.escape(next)}"]`) || home.querySelector(`[data-focus="day:${selectedDay}"]`))?.focus({preventScroll: true});
+    try { applyReview(await api('/calendar/review', {dismiss: {id: m.id, revision: m.revision || ''}})); }
+    catch (e) {
+      review = {...review, items: before};
+      toast(anchor?.isConnected ? anchor : grid.querySelector('.calBar'), 'Couldn’t dismiss it. Try again.');
+    }
+    if (view === 'Calendar' && !pops.length) render();
+  }
+  function reviewDetail(m, anchor) {
+    if (!opening(anchor)) return;
+    const box = pop(anchor, 'taskPop reviewPop', 'For review: ' + m.text);
+    el('p', box, 'For review · tentative', 'calReviewTag');
+    el('h3', box, m.text, 'hubPopTitle');
+    const facts = el('dl', box, null, 'hubFacts');
+    const fact = (name, value) => { if (!value) return; el('dt', facts, name); el('dd', facts, value); };
+    fact('Date', W.fullDate(m.day) + ' (date only)');
+    fact('Source', (review.source || 'Slack') + ' mention' + (m.channel ? ' in ' + m.channel : ''));
+    el('p', box, 'Private to you. Not a task or a calendar event: nothing is created, shared or sent. Dismiss it once you’ve dealt with it.', 'hubMuted hubOwner');
+    const actions = el('div', box, null, 'hubPopActions');
+    if (m.link && slackLink(m.link)) button(actions, 'Open in Slack', () => { closePops(); window.open(m.link, '_blank', 'noopener'); }, 'primary').dataset.first = '';
+    const dismiss = button(actions, 'Dismiss', () => { closePops(false); dismissReview(m, anchor); }, actions.children.length ? 'ghost' : 'primary');
+    if (!actions.querySelector('[data-first]')) dismiss.dataset.first = '';
+    place(box, anchor);
+  }
+
+  // ---- Where Calendar's items come from and how current each source is ----
+  const clockTime = d => d ? new Date(d).toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'}) : '';
+  function scopeLines() {
+    const lines = [];
+    const native = !!window.webkit?.messageHandlers?.chaser;
+    if (native && chaser.connected) {
+      if (taskProblem()) lines.push({text: chaser.rows.length ? `Chaser couldn’t refresh: showing your deadlines from the last read${chaserClock.lastGood ? ' at ' + clockTime(chaserClock.lastGood) : ''}.` : 'Chaser couldn’t be read: your Chaser deadlines are missing.', bad: true});
+      else if (chaserBusy() && !chaser.rows.length) lines.push({text: 'Reading your Chaser tasks…'});
+      else lines.push({text: `Your tasks: live from Chaser${chaserClock.lastGood ? ', read ' + clockTime(chaserClock.lastGood) : ''}.`});
+    } else if (native) lines.push({text: 'Chaser not connected: only tasks on this Mac show.', bad: true});
+    if (calendarStatus === 'connected' || calendarRows.length) {
+      lines.push(calendarStale ? {text: `Church calendar not current${calendarRead ? ': last read ' + readTime() : ''}.`, bad: true}
+        : {text: `Church calendar: read ${readTime()}.`});
+    } else if (bridge()) lines.push({text: 'Church calendar not connected.'});
+    if (!review.connected) lines.push({text: `${review.source || 'Slack'} mentions aren’t connected.`, gap: true});
+    else if (review.error) lines.push({text: 'Mentions couldn’t be read just now.', bad: true});
+    return lines;
+  }
+  function scopeBox(parent) {
+    const box = el('div', parent, null, 'calScope');
+    box.setAttribute('role', 'status');
+    el('p', box, 'Your own task deadlines, church calendar events and services. Mentions for review are private to you.', 'calScopeLead');
+    for (const line of scopeLines()) el('p', box, line.text, 'calScopeLine' + (line.bad ? ' bad' : '') + (line.gap ? ' gap' : ''));
+    return box;
+  }
+  // A status change without new rows: only the source lines change.
+  function paintScope() {
+    const old = grid.querySelector('.calScope');
+    if (!old) return;
+    const holder = document.createDocumentFragment();
+    old.replaceWith(scopeBox(holder));
+  }
   const periodText = () => {
     if (calMode === 'month') return dateOf(selectedDay).toLocaleDateString(undefined, {month: 'long', year: 'numeric'});
     const days = W.weekDays(selectedDay);
@@ -1238,19 +1632,28 @@
     render();
     home.querySelector(`[data-focus="${key}"]`)?.focus({preventScroll: true});
   }
+  /* Month arrows move exactly one calendar month and keep the day the person last chose: Jan 31 → Feb 28 (29 in a
+     leap year) → back to Jan 31. Choosing a date (click, arrow keys, a fresh visit) makes that day the new
+     preference; month moves (the arrows, Page Up/Down) never do. */
+  let preferredDay = +selectedDay.slice(8);
+  const choose = key => { selectedDay = key; preferredDay = +key.slice(8); };
+  const pad2 = n => String(n).padStart(2, '0');
+  const monthStep = (key, delta, prefer) => W.addMonths(key.slice(0, 8) + pad2(prefer || +key.slice(8)), delta);
   function step(delta) {
-    selectedDay = delta === 0 ? W.localKey(new Date()) : calMode === 'month' ? W.addMonths(selectedDay, delta) : W.addDays(selectedDay, 7 * delta);
-    redrawFocusing(delta < 0 ? 'cal:prev' : delta > 0 ? 'cal:next' : 'cal:today');
+    if (calMode === 'month') selectedDay = monthStep(selectedDay, delta, preferredDay);
+    else choose(W.addDays(selectedDay, 7 * delta));
+    redrawFocusing(delta < 0 ? 'cal:prev' : 'cal:next');
+    window.vf.slideMonth?.(grid.querySelector(calMode === 'month' ? '.calMonth' : '.calWeekView'), delta < 0 ? -1 : 1);
   }
   function renderCalendar() {
     const bar = el('div', grid, null, 'calBar');
-    const period = el('h1', bar, periodText(), 'calPeriod');
-    period.setAttribute('aria-live', 'polite');
+    // The arrows flank the month and year; the title keeps a steady width so they don't jump between months.
     const stepBox = el('div', bar, null, 'calSteps');
     const unit = calMode === 'month' ? 'month' : 'week';
-    focusKey(iconButton(stepBox, ICONS.back, 'Previous ' + unit, () => step(-1)), 'cal:prev');
-    focusKey(button(stepBox, 'Today', () => step(0), 'ghost calToday'), 'cal:today').title = 'Go to today';
-    focusKey(iconButton(stepBox, ICONS.next, 'Next ' + unit, () => step(1)), 'cal:next');
+    focusKey(iconButton(stepBox, ICONS.back, 'Previous ' + unit, () => step(-1), 'ghost calArrow'), 'cal:prev');
+    const period = el('h1', stepBox, periodText(), 'calPeriod' + (calMode === 'week' ? ' week' : ''));
+    period.setAttribute('aria-live', 'polite');
+    focusKey(iconButton(stepBox, ICONS.next, 'Next ' + unit, () => step(1), 'ghost calArrow'), 'cal:next');
     const end = el('div', bar, null, 'calEnd');
     if (bridge() || calendarStatus === 'connected' || calendarRows.length) {
       if ((calendarStatus === 'connected' || calendarRows.length) && !calendarBusy) {
@@ -1261,6 +1664,14 @@
         status.title = calendarStale ? 'The church calendar couldn’t be read just now' : 'Church calendar: ' + calendarName();
       } else calendarControls(end, 'cal');
     }
+    // Tasks not current: Chaser couldn't refresh, so Calendar shows the last good read. Says so in the toolbar.
+    if (window.webkit?.messageHandlers?.chaser && chaser.connected && taskProblem()) {
+      const stale = focusKey(button(end, 'Tasks not current', e => { if (opening(e.currentTarget)) sourcesMenu(e.currentTarget); },
+        'ghost calStatus stale'), 'cal:tasks');
+      icon(stale, ICONS.status);
+      stale.setAttribute('aria-haspopup', 'dialog');
+      stale.title = 'Chaser couldn’t refresh: Calendar shows your deadlines from the last read';
+    }
     focusKey(button(end, calMode === 'month' ? 'View the week' : 'Back to month', () => {
       calMode = calMode === 'month' ? 'week' : 'month';
       redrawFocusing('cal:mode');
@@ -1269,6 +1680,14 @@
     add.setAttribute('aria-haspopup', 'menu');
     if (calMode === 'month') renderMonth(); else renderWeek();
   }
+  function sourcesMenu(anchor) {
+    const box = pop(anchor, 'hubMenu calStatusPop', 'Calendar sources');
+    el('h3', box, 'Calendar sources', 'hubPopTitle');
+    scopeBox(box);
+    const actions = el('div', box, null, 'hubPopActions');
+    button(actions, 'Try again', () => { closePops(); sendChaser('refresh'); }, 'primary').dataset.first = '';
+    place(box, anchor);
+  }
   function statusMenu(anchor) {
     const box = pop(anchor, 'hubMenu calStatusPop', 'Church calendar');
     el('h3', box, 'Church calendar', 'hubPopTitle');
@@ -1276,6 +1695,8 @@
     el('p', box, calendarRows.length ? `Reads tagged VF deadlines from it: ${calendarRows.length} right now.` : CALENDAR_EMPTY);
     if (calendarRead) el('p', box, (calendarStale ? 'Last good read at ' : 'Last read at ') + readTime() + '.', 'hubMuted');
     if (calendarStale) el('p', box, 'Couldn’t read it just now: ' + calendarStale, 'hubSource failed');
+    el('p', box, 'Media Tools only reads this calendar. It never adds, changes or removes events.', 'hubMuted');
+    scopeBox(box);
     const actions = el('div', box, null, 'hubPopActions');
     const act = (label, run, cls = 'ghost') => button(actions, label, () => { closePops(); run(); }, cls);
     act('Read again', () => calendarRequest('retry'), 'primary').dataset.first = '';
@@ -1285,21 +1706,40 @@
     }
     place(box, anchor);
   }
-  function itemButton(parent, item, cls) {
+  // What an item is and where it comes from, in words (the agenda and day lists). Date-only items never get a time.
+  const KIND_NAME = {task: 'your task', event: 'church calendar', review: 'for review, tentative', service: 'service'};
+  const itemName = item => item.row && (item.kind === 'task' || item.kind === 'event') ? headline(item.row) : item.title;
+  function itemContext(item) {
+    if (item.kind === 'review') return `For review · ${review.source || 'Slack'} mention${item.mention.channel ? ' in ' + item.mention.channel : ''} · tentative`;
+    if (item.kind === 'service') return 'Service · ' + clock(item.time);
+    const r = item.row;
+    if (item.kind === 'event') return 'Church calendar' + (r.source ? ' · from ' + r.source : '');
+    const due = W.dueLabel(item.day, today);
+    const from = W.sourceLabel ? W.sourceLabel(r) : {source: r.readOnly ? r.source || 'Synced' : 'On this Mac', channel: ''};
+    return ['Your task', from.source, from.channel, r.project,
+      item.day < today ? due : 'Due ' + due.replace(/^(Today|Tomorrow)$/, m => m.toLowerCase())].filter(Boolean).join(' · ');
+  }
+  function itemButton(parent, item, cls, context = false) {
     const overdue = item.kind === 'task' && item.day < today;
     const b = button(parent, '', e => {
       e.stopPropagation();
       if (item.kind === 'service') serviceDetail(item.service, e.currentTarget);
+      else if (item.kind === 'review') reviewDetail(item.mention, e.currentTarget);
       else detail(item.row, e.currentTarget);
     }, cls + ' ' + item.kind + (overdue ? ' overdue' : ''));
     focusKey(b, 'item:' + item.id);
-    // An all-day deadline gets a short leading stroke; a service its real time. Overdue says so in text too.
+    // A deadline gets a short leading stroke (coral and "!" when overdue), a church event a hollow one, a mention
+    // for review a dashed outline and "?", a service its real time.
     if (overdue) el('span', b, '!', 'calFlag');
+    if (item.kind === 'review') el('span', b, '?', 'calFlag tentative');
     if (item.time) el('span', b, clock(item.time), 'calTime');
-    el('span', b, item.title, 'calTitle');
-    const label = `${item.title}${item.time ? ', ' + clock(item.time) : ', all day'}${overdue ? ', overdue' : ''}${item.row?.source ? ', from ' + item.row.source : ''}`;
-    b.setAttribute('aria-label', label);
-    b.title = (item.time ? clock(item.time) + ' ' : '') + item.title;
+    const name = itemName(item);
+    const text = context ? el('span', b, null, 'calText') : b;
+    el('span', text, name, 'calTitle');
+    if (context) el('span', text, itemContext(item), 'calContext');
+    const from = item.kind === 'review' ? (review.source || 'Slack') + ' mention' : item.row?.source;
+    b.setAttribute('aria-label', `${name}, ${KIND_NAME[item.kind]}${item.time ? ', ' + clock(item.time) : ', all day'}${overdue ? ', overdue' : ''}${from ? ', from ' + from : ''}`);
+    b.title = (item.time ? clock(item.time) + ' ' : '') + name;
     b.setAttribute('aria-haspopup', 'dialog');
     return b;
   }
@@ -1310,20 +1750,30 @@
     const list = el('div', box, null, 'dayPopList');
     const here = itemsByDay[key] || [];
     if (!here.length) el('p', list, 'Nothing scheduled.', 'hubMuted');
-    here.forEach((item, i) => { const b = itemButton(list, item, 'calItem wide'); if (!i) b.dataset.first = ''; });
+    here.forEach((item, i) => { const b = itemButton(list, item, 'calItem wide', true); if (!i) b.dataset.first = ''; });
+    // Compact windows have no agenda beside the grid: the gaps and sync problems are said here instead.
+    for (const line of scopeLines().filter(l => l.gap || l.bad)) el('p', box, line.text, 'calScopeLine' + (line.bad ? ' bad' : ' gap'));
     const actions = el('div', box, null, 'hubPopActions');
-    button(actions, 'View the week', () => { closePops(false); selectedDay = key; calMode = 'week'; redrawFocusing('cal:mode'); }, 'ghost');
+    button(actions, 'View the week', () => { closePops(false); choose(key); calMode = 'week'; redrawFocusing('cal:mode'); }, 'ghost');
     const add = button(actions, 'Add…', e => addMenu(e.currentTarget, key), 'ghost');
     add.setAttribute('aria-haspopup', 'menu');
     if (!here.length) add.dataset.first = '';
     place(box, anchor);
   }
 
-  // Month: complete weeks, titles inside the dates, "+N more" counted from the room each cell really has.
-  let monthBody = null, monthRoom = -1;
+  /* Month: complete weeks. Where the window allows, square days (sized from the width and the height, the weekday
+     row, the gaps and this month's real number of weeks) with the selected day's agenda beside them; smaller
+     windows fill the space and open a day list instead. Titles inside the dates where they fit, markers where
+     they don't, "+N more" counted from the room each cell really has. */
+  let monthBody = null, monthRoom = -1, monthSize = '';
+  // The month's own space is watched too, so a resize re-sizes the days before the next paint (no frame wait).
+  const monthWatch = new ResizeObserver(() => { if (page === 'home' && view === 'Calendar' && calMode === 'month') fillMonth(false); });
   function renderMonth() {
     const weeks = W.monthWeeks(selectedDay);
-    const box = el('div', grid, null, 'calMonth');
+    const body = el('div', grid, null, 'calBody');
+    monthWatch.disconnect();
+    monthWatch.observe(body);
+    const box = el('div', body, null, 'calMonth');
     box.setAttribute('role', 'grid');
     box.setAttribute('aria-label', periodText());
     const head = el('div', box, null, 'calWeekdays');
@@ -1355,9 +1805,44 @@
         cell.onclick = () => select(key);
       }
     }
+    const agenda = el('section', body, null, 'calAgenda');
+    agenda.setAttribute('aria-label', 'Selected day');
+    monthSize = '';
     markSelected();
     monthRoom = -1;
   }
+  // The selected day in full beside the grid: every title whole, what it is and where it comes from, review
+  // controls for mentions, then where everything comes from and how current it is.
+  function paintAgenda() {
+    const box = grid.querySelector('.calAgenda');
+    if (!box) return;
+    const had = box.contains(document.activeElement) ? document.activeElement.dataset.focus : '';
+    box.replaceChildren();
+    const head = el('div', box, null, 'calAgendaHead');
+    el('h2', head, W.fullDate(selectedDay), 'calAgendaDate');
+    if (selectedDay === today) el('span', head, 'Today', 'calTodayTag');
+    const here = itemsByDay[selectedDay] || [];
+    const list = el('div', box, null, 'calAgendaList');
+    list.setAttribute('role', 'list');
+    if (!here.length) el('p', list, 'Nothing scheduled.', 'hubMuted calAgendaEmpty');
+    for (const item of here) {
+      const entry = el('div', list, null, 'calEntry ' + item.kind);
+      entry.setAttribute('role', 'listitem');
+      itemButton(entry, item, 'calItem wide', true);
+      if (item.kind !== 'review') continue;
+      const acts = el('div', entry, null, 'calEntryActions');
+      const m = item.mention;
+      if (m.link && slackLink(m.link)) {
+        focusKey(button(acts, 'Open in Slack', () => window.open(m.link, '_blank', 'noopener'), 'ghost calOpen'), 'open:' + item.id)
+          .setAttribute('aria-label', 'Open the original message in Slack: ' + item.title);
+      }
+      focusKey(button(acts, 'Dismiss', e => dismissReview(m, e.currentTarget), 'ghost calDismiss'), 'dismiss:' + item.id)
+        .setAttribute('aria-label', 'Dismiss for review: ' + item.title);
+    }
+    scopeBox(box);
+    if (had) box.querySelector(`[data-focus="${CSS.escape(had)}"]`)?.focus({preventScroll: true});
+  }
+  const agendaShown = () => !!grid.querySelector('.calBody.square .calAgenda');
   function markSelected() {
     for (const cell of grid.querySelectorAll('.calCell')) {
       const on = cell.dataset.day === selectedDay;
@@ -1367,50 +1852,92 @@
     }
     const add = grid.querySelector('[data-focus="cal:add"]');
     if (add) { add.title = 'Add for ' + W.fullDate(selectedDay); add.setAttribute('aria-label', add.title); }
+    paintAgenda();
   }
-  function select(key) {
+  // keepPreferred: a month move (Page Up/Down) that keeps the remembered day; anything else is a choice.
+  function select(key, keepPreferred = false) {
+    if (!keepPreferred) preferredDay = +key.slice(8);
     if (key === selectedDay) return;
-    const moved = !W.sameMonth(key, selectedDay);
+    const moved = !W.sameMonth(key, selectedDay), direction = key > selectedDay ? 1 : -1;
     selectedDay = key;
-    if (moved && calMode === 'month') render();   // an adjacent month's date opens that month
-    else markSelected();
+    if (moved && calMode === 'month') {   // an adjacent month's date opens that month
+      render();
+      window.vf.slideMonth?.(grid.querySelector('.calMonth'), direction);
+    } else markSelected();
   }
+  // With the agenda beside the grid a date only needs selecting ("+N more" moves to its list); otherwise it opens.
   function showDay(key, anchor) {
     if (!opening(anchor)) return;
     const moved = calMode === 'month' && !W.sameMonth(key, selectedDay);
     select(key);
+    if (calMode === 'month' && agendaShown()) {
+      if (anchor?.classList.contains('calMore')) grid.querySelector('.calAgenda .calItem')?.focus({preventScroll: true});
+      else if (moved) grid.querySelector(`[data-focus="day:${key}"]`)?.focus({preventScroll: true});
+      return;
+    }
     openDay(key, moved ? grid.querySelector(`[data-focus="day:${key}"]`) : anchor);
   }
   // Arrows move a day or a week, Home/End to the week's ends, Page Up/Down a month; Enter opens the day.
   function dayKeys(e, key) {
     const moves = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7};
-    let next = '';
+    let next = '', month = false;
     if (e.key in moves) next = W.addDays(key, moves[e.key]);
     else if (e.key === 'Home') next = W.weekStart(key);
     else if (e.key === 'End') next = W.addDays(W.weekStart(key), 6);
-    else if (e.key === 'PageUp' || e.key === 'PageDown') next = W.addMonths(key, e.key === 'PageUp' ? -1 : 1);
+    else if (e.key === 'PageUp' || e.key === 'PageDown') { next = monthStep(key, e.key === 'PageUp' ? -1 : 1, preferredDay); month = true; }
     if (!next) return;
     e.preventDefault();
-    select(next);
+    select(next, month);
     grid.querySelector(`[data-focus="day:${next}"]`)?.focus({preventScroll: true});
+  }
+  /* Square days: the largest whole-pixel size where the weekday row, the gaps and this month's weeks fit the height
+     and seven days plus the agenda's narrowest width fit the width. Below the smallest useful square the month
+     fills the space instead. Returns whether anything changed. */
+  const CAL_GAP = 4, SIDE_GAP = 24, AGENDA_MIN = 260, SQUARE_MIN = 64;
+  function sizeMonth() {
+    const body = monthBody?.closest('.calBody'), month = body?.querySelector('.calMonth');
+    if (!body || !body.clientWidth || !body.clientHeight) return false;
+    const weeks = monthBody.children.length;
+    const head = month.querySelector('.calWeekdays').offsetHeight + CAL_GAP;
+    // The agenda gets a fair share of a wide window (about 28%, 260 to 420 px) before the days grow further.
+    const agenda = Math.min(420, Math.max(AGENDA_MIN, body.clientWidth * .28));
+    const s = Math.floor(Math.min((body.clientHeight - head - CAL_GAP * (weeks - 1)) / weeks,
+      (body.clientWidth - agenda - SIDE_GAP - CAL_GAP * 6) / 7));
+    const square = s >= SQUARE_MIN;
+    const sig = (square ? s : 'fill') + ':' + weeks;
+    if (sig === monthSize) return false;
+    monthSize = sig;
+    body.classList.toggle('square', square);
+    body.style.setProperty('--cal-gap', CAL_GAP + 'px');
+    body.style.setProperty('--cal-side', SIDE_GAP + 'px');
+    if (square) body.style.setProperty('--cal-cell', s + 'px'); else body.style.removeProperty('--cal-cell');
+    monthBody.style.gridTemplateRows = square ? `repeat(${weeks}, ${s}px)` : `repeat(${weeks}, minmax(var(--cal-row-min), 1fr))`;
+    return true;
   }
   // How many titles fit, measured from the real cell and line heights. Only redone when that number changes.
   function fillMonth(force) {
     if (!monthBody?.isConnected) return;
+    if (sizeMonth()) force = true;
     const cell = monthBody.querySelector('.calCell'), list = cell?.querySelector('.calItems');
     if (!cell || !cell.clientHeight) return;
     const probe = el('button', list, 'Ag', 'calItem');
     const line = probe.offsetHeight + parseFloat(getComputedStyle(list).rowGap || 0);
     probe.remove();
     const room = Math.max(0, Math.floor((list.clientHeight + parseFloat(getComputedStyle(list).rowGap || 0)) / Math.max(1, line)));
-    if (!force && room === monthRoom) return;
-    monthRoom = room;
+    // Too narrow for a readable name: compact markers, one per item up to three, and the count.
+    const tight = room <= 1 || cell.clientWidth < 72;
+    const fits = tight ? -1 : room;
+    if (!force && fits === monthRoom) return;
+    monthRoom = fits;
     const had = monthBody.contains(document.activeElement) ? document.activeElement.dataset.focus : '';
     for (const c of monthBody.querySelectorAll('.calCell')) {
       const box = c.querySelector('.calItems'), key = c.dataset.day, here = itemsByDay[key] || [];
-      const fit = W.cellFit(here.length, room);
       box.replaceChildren();
-      here.slice(0, fit.show).forEach(item => itemButton(box, item, 'calItem'));
+      if (tight) { if (here.length) markers(box, key, here); continue; }
+      const fit = W.cellFit(here.length, room);
+      // A roomy day with few items: names may take two lines each, so they read whole more often.
+      const cls = here.length * 2 <= room ? 'calItem two' : 'calItem';
+      here.slice(0, fit.show).forEach(item => itemButton(box, item, cls));
       if (fit.more) {
         const more = focusKey(button(box, fit.show ? `+${fit.more} more` : (fit.more === 1 ? '1 item' : fit.more + ' items'),
           e => { e.stopPropagation(); showDay(key, e.currentTarget); }, 'calMore'), 'more-day:' + key);
@@ -1419,6 +1946,15 @@
       }
     }
     if (had) monthBody.querySelector(`[data-focus="${CSS.escape(had)}"]`)?.focus({preventScroll: true});
+  }
+  function markers(box, key, here) {
+    const b = focusKey(button(box, '', e => { e.stopPropagation(); showDay(key, e.currentTarget); }, 'calMore calMarks'), 'more-day:' + key);
+    for (const item of here.slice(0, 3)) el('span', b, null, 'calMark ' + item.kind + (item.kind === 'task' && item.day < today ? ' overdue' : ''));
+    if (here.length > 1) el('span', b, String(here.length), 'calMarkCount');
+    const kinds = [...new Set(here.map(i => KIND_NAME[i.kind]))].join(', ');
+    b.setAttribute('aria-label', `${here.length} ${here.length === 1 ? 'item' : 'items'} on ${W.fullDate(key)}: ${kinds}`);
+    b.title = here.map(itemName).join('\n');
+    b.setAttribute('aria-haspopup', 'dialog');
   }
 
   // Week: seven aligned days, all-day deadlines above one rule and timed services below. Narrow windows keep
@@ -1435,7 +1971,7 @@
       const here = itemsByDay[key] || [];
       const col = el('section', columns, null, 'calDay' + (key === today ? ' today' : '') + (key === selectedDay ? ' selected' : ''));
       col.dataset.day = key;
-      const head = focusKey(button(col, '', () => { selectedDay = key; weekNarrow ? render() : markWeek(); }, 'calDayHead'), 'wday:' + key);
+      const head = focusKey(button(col, '', () => { choose(key); weekNarrow ? render() : markWeek(); }, 'calDayHead'), 'wday:' + key);
       el('span', head, dateOf(key).toLocaleDateString(undefined, {weekday: 'short'}), 'calDayName');
       el('span', head, String(+key.slice(8)), 'calDayNum');
       if (weekNarrow) el('span', head, here.length ? String(here.length) : '', 'calDayCount');
@@ -1467,6 +2003,9 @@
     }
     markSelected();
   }
+  // For calendar.test.html: the pure rules, and a way to open a given date (as Home's View the week does).
+  window.vf.calendar = {projection: calendarProjection, monthStep, reloadReview: loadReview,
+    show: (day, mode = 'month') => open('Calendar', {day, mode}), state: () => ({selectedDay, preferredDay, calMode})};
 
   function renderServices(now) {
     const services = [...state.services].sort((a, b) => date(a) - date(b));
@@ -1509,19 +2048,20 @@
     fitNow();
   }
   function fitNow() {
-    if (view !== 'Home' || page !== 'home' || !listNode || !footNode || !canvas.clientHeight) return;
+    if (view !== 'Home' || page !== 'home' || !canvas.clientHeight) return;
+    const work = grid.querySelector('.hubWork');
+    if (!work) return;
+    // The second column only when the list keeps a comfortable width; on short windows Recent media steps aside
+    // first, so urgent work keeps the room. Set before measuring: reflowed titles change every height below.
+    const wide = wideHome();
+    work.classList.toggle('withAside', wide);
+    work.classList.toggle('short', canvas.clientHeight < 430);
+    if (!listNode || !footNode) return;
     const rows = [...listNode.querySelectorAll('.hubRow')];
-    const work = listNode.closest('.hubWork');
-    const service = !!asideNode.querySelector('.hubService');
     for (const node of listNode.children) node.hidden = false;
     footNode.hidden = false;
     moreButton.textContent = 'View all ' + lastQueue.length;
-    // Measured at the final width (with the next service beside it when there's room). Reflowed titles must
-    // never push the footer under the dock.
-    const wide = canvas.clientWidth >= 880 && canvas.clientHeight >= 385;
-    work.classList.toggle('withAside', wide && service);
-    asideNode.hidden = !(wide && service);
-    const count = (() => {
+    const visible = (() => {
       const top = listNode.getBoundingClientRect().top;
       let prev = top;
       const entries = rows.map(r => {
@@ -1531,20 +2071,24 @@
         return entry;
       });
       const footer = footNode.getBoundingClientRect().bottom - prev;
-      // Upcoming's full titles get up to 40% of the height; any more scrolls below rather than hiding Today.
-      const reserve = [...work.querySelectorAll('.hubSource, .hubUpcoming')].reduce((s, n) =>
+      // What follows the list in its own column keeps its room: source lines, and in one column Upcoming's full
+      // titles (up to 40% of the height; any more scrolls below rather than hiding Today).
+      const after = [...work.querySelectorAll('.hubMain .hubSource' + (wide ? '' : ', .hubAside .hubUpcoming'))];
+      const reserve = after.reduce((s, n) =>
         s + (n.matches('.hubUpcoming') ? Math.min(n.offsetHeight, canvas.clientHeight * .4) : n.offsetHeight) + 10, 0);
-      return W.fitCount(entries, canvas.clientHeight - (top - canvas.getBoundingClientRect().top + canvas.scrollTop) - reserve - 3, footer);
+      return W.fitVisible(entries, canvas.clientHeight - (top - canvas.getBoundingClientRect().top + canvas.scrollTop) - reserve - 3,
+        footer, rows.map(r => r.dataset.bucket));
     })();
+    const show = new Set(visible);
     const focused = rows.findIndex(r => r.contains(document.activeElement));
-    if (focused >= count) rows[count - 1]?.querySelector('button')?.focus({preventScroll: true});
+    if (focused >= 0 && !show.has(focused)) rows[visible[visible.length - 1]]?.querySelector('button, input')?.focus({preventScroll: true});
     rows.forEach((r, i) => {
-      r.hidden = i >= count;
-      if (r.hubHead) r.hubHead.hidden = i >= count;
+      r.hidden = !show.has(i);
+      if (r.hubHead) r.hubHead.hidden = r.hidden;
     });
     // The featured "To acknowledge" task is on screen above the list: View all counts it, "more" doesn't.
-    const rest = lastShown.length - count;
-    const hiddenToday = lastShown.slice(count).filter(r => r.bucket === 'today').length;
+    const rest = lastShown.length - visible.length;
+    const hiddenToday = rows.filter(r => r.hidden && r.dataset.bucket === 'today').length;
     footNode.hidden = rest <= 0;
     // One link: how many more, and whether any of them are due today.
     moreButton.textContent = `View all ${lastQueue.length} · ${rest} more` + (hiddenToday ? `, ${hiddenToday} today` : '');
@@ -1563,6 +2107,7 @@
 
   window.vf.renderHome = render;
   window.vf.reloadHome = load;   // the tests' pretend server changes synced work, then reads it again
+  window.vf.fitHome = () => { if (page === 'home' && view !== 'Calendar') fitNow(); };   // tests: a resize's fit, now
   // Never watch Home's class to tidy up on leaving: 1.26.0 did, and the cleanup's own class write woke that
   // watcher again, forever, freezing the app. interface.js tab() calls vf.leaveHome if anything needs it.
 

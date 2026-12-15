@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Local single-user media downloader. No remote UI access or shell interpolation."""
-import json, os, re, secrets, signal, subprocess, sys, threading, time, uuid, webbrowser, shutil, math, platform, unicodedata
+import hashlib, json, os, re, secrets, signal, subprocess, sys, threading, time, uuid, webbrowser, shutil, math, platform, unicodedata
 from collections import deque
 from pathlib import Path
 import lyrics, updater, progress, engine, work_sources
@@ -83,14 +83,25 @@ TONE_SCALE = 2
 def old_tone(value):
     return 5 * int((50 + value / 2) / 5 + 0.5)   # halves round up, onto the slider's steps of 5
 
+# Appearance (Settings › Appearance). Since 1.37 (look_version 2) the accent is brighter and more colourful at 100%
+# (OKLCH .85 and .14, was .805 and .086), Brightness and Saturation have bounds that keep text, status colours and
+# focus rings readable, and Motion keeps only Reduce motion. Older saved looks are moved so they look the same.
+LOOK_VERSION = 2
 PALETTE_LIMITS = {'accent_hue': (0,359), 'grey_hue': (0,359), 'lightness': (-100,100),
-                  'saturation': (0,175), 'brightness': (75,120), 'tint': (0,200),
+                  'saturation': (40,160), 'brightness': (80,120), 'tint': (0,200),
                   'contrast': (90,120), 'highlight': (0,100), 'glow': (0,200)}
-VISUAL_LIMITS = {k:v for k,v in PALETTE_LIMITS.items() if k not in ('accent_hue','grey_hue','lightness')}
-VISUAL_LIMITS.update(speed=(50,175), stretch=(0,100), distance=(0,32), lift=(0,25), drift=(0,10))
+HUES = ('accent_hue','grey_hue','lightness')
+VISUAL_LIMITS = {k:v for k,v in PALETTE_LIMITS.items() if k not in HUES}
+LOOK_DEFAULTS = {'accent_hue': 165, 'grey_hue': 250, 'lightness': 0, 'hex': '', 'saturation': 100,
+                 'brightness': 100, 'tint': 100, 'contrast': 100, 'highlight': 100, 'glow': 100}
+# What 1.28–1.36 saved and showed by default: wider Saturation and Brightness, five Motion sliders, blue on cool grey.
+OLD_PALETTE_LIMITS = dict(PALETTE_LIMITS, saturation=(0,175), brightness=(75,120))
+OLD_VISUAL_LIMITS = {k:v for k,v in OLD_PALETTE_LIMITS.items() if k not in HUES}
+OLD_VISUAL_LIMITS.update(speed=(50,175), stretch=(0,100), distance=(0,32), lift=(0,25), drift=(0,10))
+OLD_LOOK_DEFAULTS = dict(LOOK_DEFAULTS, accent_hue=274, grey_hue=286)
 
-def valid_look(value, palette=False):
-    limits = PALETTE_LIMITS if palette else VISUAL_LIMITS
+def valid_look(value, palette=False, old=False):
+    limits = (OLD_PALETTE_LIMITS if palette else OLD_VISUAL_LIMITS) if old else (PALETTE_LIMITS if palette else VISUAL_LIMITS)
     keys = set(limits) | ({'hex'} if palette else {'hex','reduced'})
     if not isinstance(value, dict) or set(value) != keys: return False
     if not palette and type(value['reduced']) is not bool: return False
@@ -98,10 +109,40 @@ def valid_look(value, palette=False):
     if not isinstance(value['hex'], str) or not re.fullmatch(r'(?:#[0-9a-fA-F]{6})?', value['hex']): return False
     return all(type(value[k]) is int and low <= value[k] <= high for k,(low,high) in limits.items())
 
+def newer_look(look):
+    """A palette saved by 1.28–1.36, in 1.37's terms: the same accent on screen, inside the new bounds. A hex base
+    colour was already used as is, so only a hue-made accent needs its Saturation and Brightness moved."""
+    look = {k:v for k,v in look.items() if k in LOOK_DEFAULTS}
+    if not look.get('hex'):
+        look['saturation'] = round(look['saturation'] * .086 / .14)
+        look['brightness'] = round(min(.96, max(.76, .805 * look['brightness'] / 100)) / .85 * 100)
+    for key,(low,high) in PALETTE_LIMITS.items():
+        if key in look: look[key] = min(high, max(low, look[key]))
+    return look
+
+def migrate_look(saved, accent_hue, grey_hue, lightness):
+    """Appearance saved before 1.37: the motion sliders go (Reduce motion stays), a look of your own keeps how it
+    looked, and the untouched default (blue on cool grey) becomes the new default (mint on charcoal)."""
+    visual = saved.get('visual')
+    if valid_look(visual):   # already in 1.37's form
+        look = dict(visual, accent_hue=accent_hue, grey_hue=grey_hue, lightness=lightness)
+    else:
+        old = visual if valid_look(visual, old=True) else {}
+        look = {k: old.get(k, OLD_LOOK_DEFAULTS[k]) for k in LOOK_DEFAULTS}
+        look.update(accent_hue=accent_hue, grey_hue=grey_hue, lightness=lightness)
+        look = dict(LOOK_DEFAULTS) if look == OLD_LOOK_DEFAULTS else newer_look(look)
+        look['reduced'] = old.get('reduced', False)
+    custom = saved.get('custom_palette')
+    if valid_look(custom, True, old=True): saved['custom_palette'] = newer_look(custom)
+    elif not valid_look(custom, True): saved.pop('custom_palette', None)
+    saved['visual'] = {k:v for k,v in look.items() if k not in HUES}
+    return look['accent_hue'], look['grey_hue'], look['lightness']
+
 def client_preferences():
     saved = preferences()
-    if not valid_look(saved.get('visual')): saved.pop('visual', None)
-    if not valid_look(saved.get('custom_palette'), True): saved.pop('custom_palette', None)
+    current = saved.get('look_version') == LOOK_VERSION
+    if current and not valid_look(saved.get('visual')): saved.pop('visual', None)
+    if current and not valid_look(saved.get('custom_palette'), True): saved.pop('custom_palette', None)
     warmth = saved.get('warmth')
     if not valid_warmth(warmth):
         warmth = 100 if saved.get('greys') == 'warm' else 50
@@ -111,9 +152,13 @@ def client_preferences():
     if not valid_lightness(lightness): lightness = 0
     # Since 1.27.0 the accent and the grey tone are hues. Older choices keep their look.
     accent_hue = saved.get('accent_hue')
-    if not valid_hue(accent_hue): accent_hue = ACCENT_HUES.get(saved.get('accent'), 274)
+    if not valid_hue(accent_hue):
+        accent_hue = ACCENT_HUES.get(saved.get('accent'), 274 if not current else LOOK_DEFAULTS['accent_hue'])
     grey_hue = saved.get('grey_hue')
-    if not valid_hue(grey_hue): grey_hue = 265 if warmth <= 25 else 75 if warmth >= 75 else 286
+    if not valid_hue(grey_hue):
+        grey_hue = 265 if warmth <= 25 else 75 if warmth >= 75 else 286 if not current else LOOK_DEFAULTS['grey_hue']
+    if not current:
+        accent_hue, grey_hue, lightness = migrate_look(saved, accent_hue, grey_hue, lightness)
     return dict(saved, destination=saved.get('destination',str(default_library())), warmth=warmth, lightness=lightness,
                 accent_hue=accent_hue, grey_hue=grey_hue)
 
@@ -191,6 +236,7 @@ def save_preferences(req):
             if not valid_look(req[key], key == 'custom_palette'):
                 raise ValueError('Invalid appearance settings.')
             data[key] = req[key]
+            if key == 'visual': data['look_version'] = LOOK_VERSION   # saved by 1.37 or later: no moving needed
         if 'warmth' in req:
             if not valid_warmth(req['warmth']):
                 raise ValueError('Choose a grey tone between 0 and 100 in steps of 5.')
@@ -1422,10 +1468,6 @@ DASHBOARD = STORAGE / 'dashboard.json'
 DASHBOARD_LOCK = threading.Lock()
 
 
-def _task_id():
-    return uuid.uuid4().hex[:12]
-
-
 def _write_dashboard(state):
     write_json_atomic(DASHBOARD, state, ensure_ascii=False)
 
@@ -1448,44 +1490,111 @@ def _read_dashboard():
     return state
 
 
-def _clean_task(item, ids):
-    """One local task as stored: {id, title, project, done, due}. Keeps the id it had; gives one to a task
-    without (records from before 1.25.0) or with a repeated one, so edits always find the right task."""
+# ---- Tasks made on this Mac (before 1.37.0) ----
+# Home and My tasks show only Chaser assignments now. Tasks the planner once kept itself are moved, exactly as
+# they were stored (damaged records included), into local-tasks.json beside dashboard.json. Nothing is deleted,
+# uploaded or turned into a Chaser task; Settings can list them, copy them as text or show the file.
+def _local_tasks_file():
+    return DASHBOARD.with_name('local-tasks.json')
+
+
+def _read_local_tasks():
+    """{'version': 1, 'tasks': [records as they were stored]}. A damaged file is kept aside, never overwritten;
+    one that can't be read at all (permissions, a folder in its place) raises OSError so nothing replaces it."""
+    path = _local_tasks_file()
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return {'version': 1, 'tasks': []}
+    except (ValueError, UnicodeDecodeError):
+        data = None
+    if not isinstance(data, dict) or not isinstance(data.get('tasks'), list):
+        damaged_aside(path)
+        return {'version': 1, 'tasks': []}
+    return data
+
+
+def _retire_local_tasks(state):
+    """Moves the planner's own tasks into local-tasks.json, written first, then empties the planner's list.
+    Records already there (the same JSON) aren't added twice. True when the planner changed. If the file can't
+    be written the planner keeps them (still never shown) and the next read tries again."""
+    tasks = state.get('tasks')
+    if not isinstance(tasks, list) or not tasks:
+        return False
+    try:
+        kept = _read_local_tasks()
+        seen = {json.dumps(t, sort_keys=True) for t in kept['tasks']}
+        for item in tasks:
+            mark = json.dumps(item, sort_keys=True)
+            if mark not in seen:
+                seen.add(mark)
+                kept['tasks'].append(item)
+        kept.setdefault('moved', time.strftime('%Y-%m-%dT%H:%M:%S%z'))
+        write_json_atomic(_local_tasks_file(), kept, ensure_ascii=False)
+    except OSError:
+        return False
+    state['tasks'] = []
+    return True
+
+
+def _recovered_task(item, index, ids):
+    """One kept record as {key, id, title, project, done, due}, or None when it has no usable title. Each field
+    is checked on its own (a bad date is dropped, the task kept). The key is stable across reads: the record's
+    own id, or one made from its position and contents when it has none or repeats another."""
     if not isinstance(item, dict):
-        raise ValueError('Invalid task.')
+        return None
     title = item.get('title')
-    if not isinstance(title, str) or not title.strip() or len(title) > 100:
-        raise ValueError('Enter a title up to 100 characters.')
-    done, project = item.get('done', False), item.get('project', '')
-    if not isinstance(done, bool) or not isinstance(project, str) or len(project) > 60:
-        raise ValueError('Invalid task.')
-    due = work_sources.valid_day(item.get('due', ''))
+    if not isinstance(title, str) or not title.strip():
+        return None
     tid = item.get('id')
     if not isinstance(tid, str) or not re.fullmatch(r'[0-9a-z]{6,32}', tid) or tid in ids:
-        tid = _task_id()
-        while tid in ids:
-            tid = _task_id()
+        tid = 'r' + hashlib.sha1(f'{index}:{json.dumps(item, sort_keys=True)}'.encode()).hexdigest()[:11]
     ids.add(tid)
-    return {'id': tid, 'title': title, 'project': project, 'done': done, 'due': due}
+    project = item.get('project')
+    try:
+        due = work_sources.valid_day(item.get('due', ''))
+    except ValueError:
+        due = ''
+    return {'key': 'local:' + tid, 'id': tid, 'title': title.strip()[:300],
+            'project': project.strip()[:60] if isinstance(project, str) else '',
+            'done': item.get('done') is True, 'due': due}
+
+
+def local_tasks(state=None):
+    """Every task kept from this Mac's planner, recovered one by one: {tasks, skipped, file}. skipped counts
+    records too damaged to list (no title, not an object); they stay in the file untouched."""
+    with DASHBOARD_LOCK:
+        try:
+            records = list(_read_local_tasks()['tasks'])
+        except OSError:
+            records = []
+        pending = (state or _read_dashboard()).get('tasks')
+        if isinstance(pending, list):
+            records += pending   # not moved yet (the file couldn't be written): still listed
+    ids, out = set(), []
+    for i, item in enumerate(records):
+        task = _recovered_task(item, i, ids)
+        if task:
+            out.append(task)
+    return {'tasks': out, 'skipped': len(records) - len(out), 'file': str(_local_tasks_file())}
 
 
 def dashboard(change):
-    """Store this Mac's planner independently of download preferences and history."""
+    """Store this Mac's planner (profile, services, stars) independently of download preferences and history.
+    Any tasks it still holds move to local-tasks.json first, with a new revision so an older window can't put
+    them back."""
     with DASHBOARD_LOCK:
         state = _read_dashboard()
+        if _retire_local_tasks(state):
+            state['revision'] += 1
+            _write_dashboard(state)
         if not change:
-            # Older planners get task ids and an empty due date once, without a new revision.
-            tasks = state.get('tasks', [])
-            if any(not isinstance(t, dict) or 'id' not in t or 'due' not in t for t in tasks):
-                ids = set()
-                try:
-                    state['tasks'] = [_clean_task(t, ids) for t in tasks]
-                    _write_dashboard(state)
-                except ValueError:
-                    pass   # left as it was; the next valid save replaces it
             return state
         if change.get('revision') != state['revision']:
             raise ValueError('The planner changed in another window. Reload before editing.')
+        if state.get('tasks'):
+            # They couldn't be moved to local-tasks.json above: saving now would drop them from dashboard.json too.
+            raise ValueError('Tasks from this Mac couldn’t be kept aside. Nothing was changed.')
         name = change.get('displayName', '')
         if not isinstance(name, str) or len(name) > 40:
             raise ValueError('Enter a name up to 40 characters.')
@@ -1501,34 +1610,183 @@ def dashboard(change):
         if not isinstance(link, str) or len(link) > 300 or (link and not re.fullmatch(r'https://[^\s/]+\.[^\s/]+(/\S*)?', link)):
             raise ValueError('Paste the full https:// link to your tasks in Chaser, or leave it empty.')
         state['chaserLink'] = link
-        for key in ('tasks', 'services'):
-            items = change[key]
-            if not isinstance(items, list) or len(items) > 500:
-                raise ValueError('Planner limit reached. Remove some old items.')
-            for item in (items if key == 'services' else []):
-                title = item['title']
-                if not isinstance(title, str) or not title.strip() or len(title) > 100:
-                    raise ValueError('Enter a title up to 100 characters.')
-                if key == 'tasks':
-                    continue   # checked by _clean_task below
-                else:
-                    time.strptime(item['when'], '%Y-%m-%dT%H:%M')
-                    checks = item['checks']
-                    if len(checks) != 5 or not isinstance(checks, list) or not all(isinstance(v, bool) for v in checks):
-                        raise ValueError('Invalid service checklist.')
-            if key == 'tasks':
-                ids = set()
-                items = [_clean_task(item, ids) for item in items]
-            state[key] = items
+        items = change['services']
+        if not isinstance(items, list) or len(items) > 500:
+            raise ValueError('Planner limit reached. Remove some old items.')
+        for item in items:
+            title = item['title']
+            if not isinstance(title, str) or not title.strip() or len(title) > 100:
+                raise ValueError('Enter a title up to 100 characters.')
+            time.strptime(item['when'], '%Y-%m-%dT%H:%M')
+            checks = item['checks']
+            if len(checks) != 5 or not isinstance(checks, list) or not all(isinstance(v, bool) for v in checks):
+                raise ValueError('Invalid service checklist.')
+        state['services'] = items
+        # The planner no longer keeps tasks. Any a page still sends are kept with the others, never dropped.
+        sent = change.get('tasks')
+        if isinstance(sent, list) and len(sent) > 500:
+            raise ValueError('Planner limit reached. Remove some old items.')
+        if isinstance(sent, list) and sent and not _retire_local_tasks({'tasks': sent}):
+            raise ValueError('Tasks from this Mac couldn’t be kept aside. Nothing was changed.')
+        state['tasks'] = []
         state['revision'] += 1
         _write_dashboard(state)
         return state
 
 
 def dashboard_reply(state):
-    """The planner as the page gets it: the stored state plus this person's work from outside sources (none
-    connected yet) and each source's state. Neither is ever saved into dashboard.json."""
-    return {**state, 'remote': work_sources.remote_items(), 'sources': work_sources.status()}
+    """The planner as the page gets it: the stored state, this person's work from outside sources (none
+    connected yet) and each source's state, and how many tasks from this Mac are kept aside. Tasks are never in
+    it: Home and My tasks come from Chaser. Nothing here is saved into dashboard.json."""
+    kept = local_tasks(state)
+    return {**state, 'tasks': [], 'remote': work_sources.remote_items(), 'sources': work_sources.status(),
+            'localTasks': {'count': len(kept['tasks']), 'skipped': kept['skipped']}}
+
+
+# ---- Calendar "For review": dated Slack mentions outside formal tasks, private to this Mac ----
+# Media Tools has no Slack message access yet (Chaser is the only task API), so MENTION_SOURCE is None and the page
+# shows that coverage gap. A source, when there is one, returns raw messages:
+#   {id, text, link, sent (ISO time with offset), tz (IANA name, optional), edited (optional), channel (optional)}.
+# Only what was dismissed is stored (message id and revision, never the text), so an edited mention updates in
+# place and a dismissed one never comes back. Nothing here sends, creates or publishes anything.
+CALENDAR_REVIEW = STORAGE / 'calendar-review.json'
+CALENDAR_REVIEW_LOCK = threading.Lock()
+MENTION_SOURCE = None
+_MONTHS = {m: i + 1 for i, m in enumerate(['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'])}
+_WEEKDAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
+
+
+def _message_date(sent, tz=None):
+    """The local calendar day a message was sent on: in its own time zone when known, else its own offset."""
+    import datetime
+    at = datetime.datetime.fromisoformat(str(sent).replace('Z', '+00:00'))
+    if tz and at.tzinfo:
+        try:
+            from zoneinfo import ZoneInfo
+            at = at.astimezone(ZoneInfo(tz))
+        except Exception:
+            pass   # unknown zone (or no zone data): the message's own offset
+    return at.date()
+
+
+def mention_day(text, sent, tz=None):
+    """The date a message names, as YYYY-MM-DD, or '' when it names none. Relative words count from the day the
+    message was sent where it was sent. Only dates: a time in the text is never read, so none is ever implied.
+    Recognised: 2026-12-18, 12/18 and 12/18/2026, Dec 18 and 18 December, today/tonight, tomorrow, and weekdays
+    after by/due/next/this/before/until/on (the next one after the message's day; "next Friday" means the same)."""
+    import datetime
+    try:
+        base = _message_date(sent, tz)
+    except (TypeError, ValueError):
+        return ''
+    words = str(text or '').lower()
+
+    def valid(y, m, d):
+        try:
+            return datetime.date(y, m, d)
+        except ValueError:
+            return None
+
+    def ahead(m, d, year=None):
+        # A day and month without a year: this year, or next year when that is well past (over 60 days ago).
+        if year:
+            return valid(year, m, d)
+        day = valid(base.year, m, d)
+        if day and (base - day).days > 60:
+            day = valid(base.year + 1, m, d)
+        return day
+
+    found = []   # (position in the text, date): the first date named wins
+    for m in re.finditer(r'\b(\d{4})-(\d{2})-(\d{2})\b', words):
+        found.append((m.start(), valid(int(m.group(1)), int(m.group(2)), int(m.group(3)))))
+    # 12/18 is a date, but "1/2 the slides" and "3/4 of the set" are fractions.
+    for m in re.finditer(r'(?<![\d/])(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?(?![\d/])(?!\s+(?:of|the)\b)', words):
+        year = m.group(3)
+        year = (2000 + int(year) if len(year) == 2 else int(year)) if year else None
+        found.append((m.start(), ahead(int(m.group(1)), int(m.group(2)), year)))
+    # Whole month names or their exact short forms: "2 decisions", "5 people" and "2 junior volunteers" aren't dates.
+    month = (r'(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?'
+             r'|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?')
+    for m in re.finditer(r'\b' + month + r'\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s+(\d{4}))?', words):
+        found.append((m.start(), ahead(_MONTHS[m.group(1)[:3]], int(m.group(2)), int(m.group(3)) if m.group(3) else None)))
+    for m in re.finditer(r'\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?' + month + r'(?:,?\s+(\d{4}))?', words):
+        found.append((m.start(), ahead(_MONTHS[m.group(2)[:3]], int(m.group(1)), int(m.group(3)) if m.group(3) else None)))
+    # "thanks for today" or "photos from today" look back, not ahead: no date to act on.
+    for m in re.finditer(r'(?<!for )(?<!about )(?<!from )(?<!of )\b(today|tonight|tomorrow)\b', words):
+        found.append((m.start(), base + datetime.timedelta(days=1 if m.group(1) == 'tomorrow' else 0)))
+    # A weekday only counts when the words point ahead ("by Monday", "next Friday"), never a bare or possessive
+    # one ("great job on Sunday's stream" names no date to act on).
+    for m in re.finditer(r'\b(by|due|next|this|before|until|till|on)\s+(' + '|'.join(_WEEKDAYS) + r")\b(?!['’]s)", words):
+        delta = (_WEEKDAYS.index(m.group(2)) - base.weekday()) % 7
+        if not delta and m.group(1) != 'this':
+            delta = 7   # "this Tuesday" sent on a Tuesday is that day; "by Tuesday" or "next Tuesday" is a week on
+        found.append((m.start(), base + datetime.timedelta(days=delta)))
+    found = sorted((at, day) for at, day in found if day)
+    return found[0][1].isoformat() if found else ''
+
+
+def _slack_link(link):
+    try:
+        u = urlparse(str(link or ''))
+    except ValueError:
+        return ''
+    host = (u.hostname or '').lower()
+    return str(link) if u.scheme == 'https' and (host == 'slack.com' or host.endswith('.slack.com')) else ''
+
+
+def review_items(messages, dismissed):
+    """Dated mentions as the page shows them: [{id, revision, text, day, link, channel}], one per message id (the
+    latest edit wins), without undated or dismissed ones. Text is a short excerpt; nothing else is kept."""
+    latest = {}
+    for msg in messages or []:
+        if not isinstance(msg, dict) or not isinstance(msg.get('id'), str) or not msg['id']:
+            continue
+        revision = str(msg.get('edited') or msg.get('sent') or '')
+        held = latest.get(msg['id'])
+        if held is None or revision >= held[0]:
+            latest[msg['id']] = (revision, msg)
+    out = []
+    for mid, (revision, msg) in latest.items():
+        if mid in dismissed:
+            continue
+        day = mention_day(msg.get('text'), msg.get('sent'), msg.get('tz'))
+        text = ' '.join(str(msg.get('text') or '').split())
+        if not day or not text:
+            continue
+        out.append({'id': mid, 'revision': revision, 'text': text[:140] + ('…' if len(text) > 140 else ''), 'day': day,
+                    'link': _slack_link(msg.get('link')), 'channel': str(msg.get('channel') or '')[:60]})
+    return sorted(out, key=lambda m: (m['day'], m['id']))
+
+
+def _read_review():
+    try:
+        data = json.loads(CALENDAR_REVIEW.read_text(encoding='utf-8'))
+        dismissed = data.get('dismissed') if isinstance(data, dict) else None
+        return {k: str(v) for k, v in dismissed.items() if isinstance(k, str)} if isinstance(dismissed, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        damaged_aside(CALENDAR_REVIEW)
+        return {}
+
+
+def calendar_review(change):
+    """Read the mentions for review ({}), or dismiss one ({"dismiss": {"id", "revision"}}). Reading never writes."""
+    with CALENDAR_REVIEW_LOCK:
+        dismissed = _read_review()
+        target = change.get('dismiss') if isinstance(change, dict) else None
+        if target is not None:
+            mid = target.get('id') if isinstance(target, dict) else None
+            if not isinstance(mid, str) or not 0 < len(mid) <= 200:
+                raise ValueError('Invalid mention.')
+            dismissed.pop(mid, None)   # re-dismissing moves it to the newest end, so the trim below keeps it
+            dismissed[mid] = str(target.get('revision') or '')[:100]
+            # The newest 2000 dismissals are plenty; older ones fell off the source long ago.
+            dismissed = dict(list(dismissed.items())[-2000:])
+            write_json_atomic(CALENDAR_REVIEW, {'dismissed': dismissed})
+        source = MENTION_SOURCE
+        messages = source() if source else []
+        return {'connected': source is not None, 'source': 'Slack', 'items': review_items(messages, dismissed)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1605,6 +1863,16 @@ class Handler(BaseHTTPRequestHandler):
             req=json.loads(self.rfile.read(size))
             if self.path == '/dashboard':
                 result = dashboard_reply(dashboard(req))
+            elif self.path == '/dashboard/local':
+                result = local_tasks()
+            elif self.path == '/dashboard/local/reveal':
+                kept = _local_tasks_file()
+                if not kept.is_file():
+                    raise ValueError('No tasks from this Mac are kept aside.')
+                subprocess.run(['open', '-R', str(kept)], check=True)
+                result = {'ok': True}
+            elif self.path == '/calendar/review':
+                result = calendar_review(req)
             elif self.path == '/dashboard/destination':
                 folder = destination()
                 if not folder.is_dir():

@@ -37,13 +37,14 @@ class DashboardTests(unittest.TestCase):
     def test_local_planner_round_trip(self):
         status, data = self.post({})
         self.assertEqual(status, 200)
+        self.assertEqual((data['tasks'], data['localTasks']), ([], {'count': 0, 'skipped': 0}))
         data['displayName'] = 'User'
-        data['tasks'].append(dict(title='Prepare slides', project='Sunday', done=True))
         data['services'].append(dict(title='Morning', when='2030-01-06T09:30', checks=[True] * 5))
         code, saved = self.post(data)
         self.assertEqual(code, 200)
         self.assertEqual(saved['revision'], 1)
         self.assertEqual(self.post({})[1], saved)
+        self.assertFalse(server.DASHBOARD.with_name('local-tasks.json').exists(), 'nothing kept aside: no file')
         self.assertFalse(server.HISTORY.exists())
         self.assertFalse(server.PREFERENCES.exists())
         self.assertEqual(self.post(data)[0], 400)
@@ -52,7 +53,7 @@ class DashboardTests(unittest.TestCase):
     def test_invalid_records_do_not_replace_saved_data(self):
         _, before = self.post({})
         for invalid in [{'services': [dict(title='Bad', when='invalid', checks=[])]},
-                        {'tasks': [dict(title=' ', project='', done=True)]},
+                        {'services': [dict(title=' ', when='2030-01-06T09:30', checks=[True] * 5)]},
                         {'displayName': 'a' * 41}]:
             self.assertEqual(self.post({**before, **invalid})[0], 400)
             self.assertEqual(self.post({})[1], before)
@@ -169,40 +170,89 @@ class DashboardTests(unittest.TestCase):
             self.assertIn('/assets/' + name, html)
             self.assertTrue((server.ROOT / 'assets' / name).is_file())
 
-    def test_due_dates_and_ids(self):
-        _, data = self.post({})
-        data['tasks'] = [dict(title='Cut the reel', project='', done=False, due='2028-02-29'),
-                         dict(title='Cut the reel', project='', done=False)]
-        code, saved = self.post(data)
-        self.assertEqual(code, 200)
-        first, second = saved['tasks']
-        self.assertEqual((first['due'], second['due']), ('2028-02-29', ''))
-        self.assertNotEqual(first['id'], second['id'], 'same title, two tasks')
-        saved['tasks'][1]['due'] = '2029-01-05'
-        _, again = self.post(saved)
-        self.assertEqual([t['id'] for t in again['tasks']], [first['id'], second['id']], 'ids stay put')
-        for bad in ('2027-02-29', '2026-13-01', '12/18/2026', '2026-12-18T00:00', 20261218):
-            broken = {**again, 'tasks': [{**again['tasks'][0], 'due': bad}]}
-            self.assertEqual(self.post(broken)[0], 400, bad)
-            self.assertEqual(self.post({})[1]['tasks'], again['tasks'])
-        # a repeated id (say, a copied record) gets a new one instead of making two tasks one
-        twin = {**again, 'tasks': [again['tasks'][0], dict(again['tasks'][0], title='Other')]}
-        _, fixed = self.post(twin)
-        self.assertEqual(len({t['id'] for t in fixed['tasks']}), 2)
+    def kept(self):
+        return json.loads(server.DASHBOARD.with_name('local-tasks.json').read_text(encoding='utf-8'))['tasks']
 
-    def test_old_planner_is_read_and_upgraded_once(self):
-        old = {'revision': 4, 'displayName': 'User', 'services': [],
-               'tasks': [{'title': 'Old task', 'project': 'Sunday', 'done': False},
-                         {'title': 'Done task', 'project': '', 'done': True}]}
+    def test_tasks_from_this_mac_move_aside_verbatim_and_recover_one_by_one(self):
+        # The Mac review's case: a valid task beside a null sibling, plus older records without ids or dates.
+        records = [{'id': 'aaaaaa1', 'title': 'Made-up valid task', 'project': 'Sunday', 'done': False, 'due': '2030-01-07'},
+                   None,
+                   {'title': 'Made-up task from before ids', 'project': '', 'done': True},
+                   {'id': 'aaaaaa1', 'title': 'Made-up copy with the same id', 'due': '2030-02-30'},
+                   {'title': '   '}, 'not a task',
+                   {'id': 'BAD ID', 'title': 'Made-up task with a bad id', 'project': 7, 'done': 'yes', 'due': '2030-01-08'}]
+        old = {'revision': 4, 'displayName': 'User', 'services': [], 'stars': ['local:aaaaaa1'], 'tasks': records}
         server.DASHBOARD.write_text(json.dumps(old), encoding='utf-8')
         code, data = self.post({})
         self.assertEqual(code, 200)
-        self.assertEqual(data['revision'], 4, 'reading is not an edit')
-        self.assertEqual([(t['title'], t['project'], t['done'], t['due']) for t in data['tasks']],
-                         [('Old task', 'Sunday', False, ''), ('Done task', '', True, '')])
-        self.assertTrue(all(t['id'] for t in data['tasks']))
-        self.assertEqual(self.post({})[1]['tasks'], data['tasks'], 'the same ids next time')
-        self.assertEqual(data['displayName'], 'User')
+        self.assertEqual(data['tasks'], [], 'Home and My tasks never get them')
+        self.assertEqual(data['localTasks'], {'count': 4, 'skipped': 3})
+        self.assertEqual(data['revision'], 5, 'moving them is a change: an older window can\u2019t save them back')
+        self.assertEqual((data['displayName'], data['stars']), ('User', ['local:aaaaaa1']), 'the rest of the planner stays')
+        self.assertEqual(self.kept(), records, 'kept exactly as stored, damaged records included')
+        stored = json.loads(server.DASHBOARD.read_text(encoding='utf-8'))
+        self.assertEqual(stored['tasks'], [])
+        code, listed = self.post({}, path='/dashboard/local')
+        self.assertEqual(code, 200)
+        tasks = listed['tasks']
+        self.assertEqual([t['title'] for t in tasks], ['Made-up valid task', 'Made-up task from before ids',
+                                                       'Made-up copy with the same id', 'Made-up task with a bad id'])
+        self.assertEqual(tasks[0], {'key': 'local:aaaaaa1', 'id': 'aaaaaa1', 'title': 'Made-up valid task',
+                                    'project': 'Sunday', 'done': False, 'due': '2030-01-07'})
+        self.assertEqual(len({t['key'] for t in tasks}), 4, 'every key is its own')
+        self.assertEqual((tasks[2]['due'], tasks[3]['project'], tasks[3]['done']), ('', '', False), 'bad fields dropped, task kept')
+        self.assertEqual(listed['skipped'], 3)
+        self.assertEqual(self.post({}, path='/dashboard/local')[1]['tasks'], tasks, 'the same keys every read')
+        # Reading again changes nothing: no new revision, nothing added twice.
+        again = self.post({})[1]
+        self.assertEqual((again['revision'], again['localTasks']['count']), (5, 4))
+        self.assertEqual(self.kept(), records)
+
+    def test_a_stale_window_cannot_put_tasks_back_and_sent_tasks_are_kept(self):
+        server.DASHBOARD.write_text(json.dumps({'revision': 2, 'services': [], 'tasks': [
+            {'id': 'bbbbbb1', 'title': 'Made-up old task', 'project': '', 'done': False, 'due': ''}]}), encoding='utf-8')
+        stale = {'revision': 2, 'displayName': '', 'services': [], 'tasks': [
+            {'id': 'bbbbbb1', 'title': 'Made-up old task', 'project': '', 'done': True, 'due': ''}]}
+        self.assertEqual(self.post(stale)[0], 400, 'the move made a new revision')
+        self.assertEqual(len(self.kept()), 1)
+        # A current page that still sends a task (an older script): kept aside with the rest, never stored as a task.
+        code, saved = self.post({**stale, 'revision': 3})
+        self.assertEqual(code, 200)
+        self.assertEqual((saved['tasks'], saved['localTasks']['count']), ([], 2))
+        self.assertEqual([t['done'] for t in self.kept()], [False, True], 'both versions kept')
+        self.post({**stale, 'revision': 4})
+        self.assertEqual(len(self.kept()), 2, 'the same record isn\u2019t added twice')
+
+    def test_tasks_stay_in_the_planner_when_they_cannot_be_kept_aside(self):
+        server.DASHBOARD.with_name('local-tasks.json').mkdir()   # unreadable and unwritable as a file
+        server.DASHBOARD.write_text(json.dumps({'revision': 1, 'services': [], 'tasks': [
+            {'id': 'cccccc1', 'title': 'Made-up stuck task'}]}), encoding='utf-8')
+        code, data = self.post({})
+        self.assertEqual(code, 200)
+        self.assertEqual((data['tasks'], data['revision'], data['localTasks']['count']), ([], 1, 1), 'listed, never shown')
+        self.assertEqual(json.loads(server.DASHBOARD.read_text(encoding='utf-8'))['tasks'][0]['id'], 'cccccc1', 'not lost')
+        self.assertEqual(self.post({}, path='/dashboard/local')[1]['tasks'][0]['key'], 'local:cccccc1')
+        self.assertEqual(self.post({**data, 'tasks': [{'title': 'Made-up new'}]})[0], 400, 'nothing dropped on save')
+        self.assertEqual(self.post({**data, 'displayName': 'Made-up'})[0], 400, 'an ordinary save keeps them too')
+        self.assertEqual(json.loads(server.DASHBOARD.read_text(encoding='utf-8'))['tasks'][0]['id'], 'cccccc1')
+
+    def test_a_damaged_kept_file_is_set_aside_not_overwritten(self):
+        kept = server.DASHBOARD.with_name('local-tasks.json')
+        kept.write_text('{not json', encoding='utf-8')
+        server.DASHBOARD.write_text(json.dumps({'revision': 1, 'services': [], 'tasks': [{'title': 'Made-up task'}]}), encoding='utf-8')
+        self.assertEqual(self.post({})[1]['localTasks']['count'], 1)
+        aside = list(self.root.glob('local-tasks.damaged-*.json'))
+        self.assertEqual([p.read_text(encoding='utf-8') for p in aside], ['{not json'])
+
+    @patch('server.subprocess.run')
+    def test_reveal_kept_tasks_only_when_there_are_some(self, run):
+        self.assertEqual(self.post({}, path='/dashboard/local/reveal')[0], 400)
+        run.assert_not_called()
+        server.DASHBOARD.write_text(json.dumps({'revision': 1, 'services': [], 'tasks': [{'title': 'Made-up'}]}), encoding='utf-8')
+        self.post({})
+        self.assertEqual(self.post({}, path='/dashboard/local/reveal')[0], 200)
+        self.assertEqual(run.call_args[0][0], ['open', '-R', str(server.DASHBOARD.with_name('local-tasks.json'))])
+        self.assertEqual(self.post({}, path='/dashboard/local/reveal', token='wrong')[0], 403)
 
     def test_remote_work_is_never_stored(self):
         _, data = self.post({})
@@ -243,7 +293,7 @@ class WorkSourceTests(unittest.TestCase):
         items = work_sources.merge([work_sources.normalize(r, src, self.ME) for src, r in records])
         self.assertEqual([i['key'] for i in items], ['chaser:W1:1', 'chaser:W1:3', 'chaser:W1:5', 'chaser:W1:6'])
         self.assertFalse(items[2]['done'], 'done for them is not done for me')
-        self.assertTrue(all(i['readOnly'] for i in items))
+        self.assertTrue(all(i['readOnly'] and i['assigned'] for i in items))
 
     def test_dates_and_links(self):
         item = work_sources.normalize(self.record('1', assignees=[self.ME], due='2030-02-30',

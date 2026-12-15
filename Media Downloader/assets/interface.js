@@ -80,9 +80,11 @@ $('backgroundCancel').onclick = async () => {
 const glider = document.querySelector('.tab-glider');
 const underline = glider.firstElementChild;
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const motion = {speed: 100, stretch: 65, distance: 18, reduced: false};
+// Motion has fixed, tuned timing (there is no Speed setting). Only Reduce Motion (the app's checkbox, kept in the
+// saved appearance as `reduced`, or the system's) changes it: then everything lands at once.
+const motion = {reduced: false};
 const still = () => reduceMotion.matches || motion.reduced;
-const ms = time => time * 100 / motion.speed;
+const GLIDE = {stretch: .65, move: 280, hide: 170, back: 260};   // the top underline
 let gliderOn, destination, entrance = [], layers = [], retiring = [], leaving = null;
 function placeGlider(animate = true) {
   const active = document.querySelector('.topbar [data-tab].active');
@@ -108,16 +110,16 @@ function placeGlider(animate = true) {
     if (moving && !returning && visible.width) {
       const base = glider.getBoundingClientRect();
       glider.animate([pose(visible.left - base.left, visible.width / base.width, alpha),
-                      pose(base.width * .32, .36, 0)], {duration: ms(150), easing: ease});
+                      pose(base.width * .32, .36, 0)], {duration: GLIDE.hide, easing: ease});
     }
     return;
   }
   Object.assign(glider.style, {left: left + 'px', width: box.width + 'px', opacity: '1'});
   if (!moving || !box.width || !visible.width) return;
-  const amount = motion.stretch / 100;
+  const amount = GLIDE.stretch;
   if (returning && alpha < .05) {
     glider.animate([pose(box.width * .28, .44, 0), pose(0, 1)],
-      {duration: ms(210), easing: 'cubic-bezier(.2,.8,.3,1)'});
+      {duration: GLIDE.back, easing: 'cubic-bezier(.2,.8,.3,1)'});
     return;
   }
   const dx = visible.left - box.left;
@@ -131,14 +133,14 @@ function placeGlider(animate = true) {
     const width = visible.width + (box.width - visible.width) * t + extra * 4 * t * (1 - t);
     return pose(dx + (visible.width - width) / 2 + travel * t, width / box.width, alpha + (1 - alpha) * t);
   });
-  glider.animate(frames, {duration: ms(220), easing: 'cubic-bezier(.22,.65,.26,1)'});
+  glider.animate(frames, {duration: GLIDE.move, easing: 'cubic-bezier(.22,.65,.26,1)'});
   // Undo the parent's initial stretch on the line, then let its trailing edge catch up.
   const width = box.width - 24;
   if (width > 0 && ratio > 0) underline.animate([
     pose((line.left - visible.left) / ratio - 12, line.width / ratio / width),
     {...pose(-Math.sign(travel) * extra * .12, 1), offset: .42},
     pose(0, 1)
-  ], {duration: ms(210), easing: 'cubic-bezier(.22,.65,.26,1)'});
+  ], {duration: GLIDE.move - 10, easing: 'cubic-bezier(.22,.65,.26,1)'});
 }
 placeGlider(false);
 document.fonts?.ready.then(() => placeGlider(false));
@@ -176,48 +178,69 @@ const ENTRANCE = {
 /* One coordinator, four gestures. Selection and content are already committed when it runs; it only moves a few
    visible groups (opacity and transform) and never holds up a click.
    - sweep: a top tab. Content starts on the selected tab's side (direction 1 = right) and settles; the heading
-     leads, then each row of groups ripples in, while the underline (placeGlider) leads them all.
-   - rise: Today to a bottom button. Today lifts away while the destination rises from below, in one gesture.
+     leads, then each row of groups follows, while the underline (placeGlider) leads them all.
+   - rise: Today to a bottom button. Today lifts away while the destination rises a few px from below, in one gesture.
    - back: a bottom button to Today (the selected button again, Home, Back, Escape). The reverse, with the same
-     weight: the view sinks away and Today comes down from above.
+     weight: the view sinks away and Today settles down from just above.
    - sway: bottom button to bottom button, and into or out of a project. The view yields to one side as the next
      comes in from the other (direction 1 = from the right, in the buttons' order), on a shallow arc that levels
      out at rest. Never through Today, never a vertical launch.
-   Home's three carry the view being left: leaveView() copies it before the redraw, and enter() moves the copy out
-   (inert and hidden from assistive tech, like every layer here) on the same curve the new view comes in on. The
-   heading leads the body. Times are at Speed 100 and scale with it; travel is per px of Slide distance (default
-   18): sweep 26 px; rise and back 45 px in, 36 px out; sway 36 px across, 29 px out, on a 6 px arc. 0 px leaves
-   only the fade. A newer gesture starts from what is on screen; resize, reduced motion or a redraw settle all. */
-const VIEW_EASE = 'cubic-bezier(.3,.1,.12,1)';   // a gentle start, a long deceleration
+   Every gesture starts gently and decelerates for a long time: no bounce, no hard stop. Up and down, text travels
+   6 px at most (and never moves twice: a title's letters move instead of its group); sideways carries further.
+   Tabs or buttons farther apart take a little longer. Home's three carry the view being left: leaveView() copies
+   what is on screen before the redraw, and enter() moves the copy out (inert and hidden from assistive tech, like
+   every layer here) on the same curve. A newer gesture starts from what is on screen; resize, reduced motion or
+   a redraw settle all. Times are in ms and travel in px; nothing depends on a speed setting. */
+const VIEW_EASE = 'cubic-bezier(.32,.08,.14,1)';   // a gentle start, a long deceleration
 const GESTURE = {
-  sweep: {time: 320, gap: 30, cap: 120, lead: 30, x: 1.45, y: 0, fade: .4, ease: 'cubic-bezier(.22,.8,.26,1)'},
-  rise:  {time: 440, gap: 28, cap: 112, lead: 0, x: 0, y: 2.5, arc: 0, out: .8, fade: 0, ease: VIEW_EASE},
-  back:  {time: 440, gap: 28, cap: 112, lead: 0, x: 0, y: -2.5, arc: 0, out: .8, fade: 0, ease: VIEW_EASE},
-  sway:  {time: 420, gap: 26, cap: 104, lead: 0, x: 2, y: 0, arc: -.35, out: .8, fade: 0, ease: VIEW_EASE},
+  sweep: {time: 500, gap: 32, cap: 128, lead: 30, x: 28, y: 0, fade: .3, ease: VIEW_EASE},
+  rise:  {time: 540, gap: 28, cap: 112, lead: 0, x: 0, y: 6, arc: 0, out: .85, fade: 0, ease: VIEW_EASE},
+  back:  {time: 540, gap: 28, cap: 112, lead: 0, x: 0, y: -6, arc: 0, out: .85, fade: 0, ease: VIEW_EASE},
+  sway:  {time: 540, gap: 26, cap: 104, lead: 0, x: 34, y: 0, arc: -5, out: .8, fade: 0, ease: VIEW_EASE},
 };
+// Farther apart, a little longer: 7% for each step past the neighbour, at most 21%.
+const reach = span => 1 + Math.min(3, Math.max(0, (span || 1) - 1)) * .07;
 /* Display titles move letter by letter: one per page and view (Download a video, Make captions, Download history,
    Settings; on Home: Today, My tasks, Projects or the open project, Services, and Calendar's month or week title).
-   Arriving, the trailing letter of the trailing word goes first and the ripple runs back through each word, then
-   the word before (Download a video: o, e, d, i, v, a, then d, a, o, l, n, w, o, D); leaving, the reverse.
-   Punctuation settles with the letter beside it. Each letter keeps its own final slot: it only travels the way
-   the view does. The real heading never changes (text, icon, width, accessible name); it is only see-through
-   while an aria-hidden copy of its letters, measured against it, moves. 15 ms between letters, 80 ms between
-   words, the whole ripple bounded so a long title still lands with the view. Other text never splits. */
+   Lettering has its own, longer settling time than the view (about 1.2 s until it rests, crisp). The letter at
+   the front of the motion leads, already bright, while the tail starts dim and spread out behind it; as the title
+   glides in, the tail brightens and the spacing tightens until every letter lands on its measured glyph, all at
+   the same moment, slowing to a stop (no bounce, no snap). Mirrored by direction: coming from the left the last
+   letter leads, from the right the first. Up and down, a title drifts 5 px and the ripple runs from the trailing
+   letter. Punctuation keeps the place of the letter beside it. The real heading never changes (text, icon, width,
+   weight, accessible name); it is only see-through while an aria-hidden copy of its letters moves over it.
+   Other text never splits. */
 const TITLES = {download: '#emptyState:not(.hidden) #downloadHeading', home: '#hubTitle, #hubGrid .calPeriod',
                 lyrics: '#lyricsHeading', history: '#historyHeading', updates: '#settingsHeading'};
-const LETTERS = {char: 15, word: 80, share: .62, most: 90};
+const LETTERS = {
+  settle: 1200,      // ms until every letter rests, sideways
+  settleUp: 1000,    // up and down
+  stagger: 60,       // ms the tail starts after the lead
+  track: .2,         // the starting spread: extra space, as a share of each letter's distance from the lead
+  trackMost: 48,     // px: the most that spread adds behind the lead
+  rise: 5,           // px up or down
+  brightLead: 110,   // ms until the leading letter is fully bright
+  brightTail: 560,   // ms until the tail is
+  out: 360,          // ms for a title leaving with the view's copy (Home)
+  ease: 'cubic-bezier(.22,.62,.12,1)',      // moving at once, then a long deceleration
+  fade: 'cubic-bezier(.3,.55,.4,1)',
+  leave: 'cubic-bezier(.4,.1,.6,1)',
+  most: 90,          // a longer title moves whole, with its group
+};
 function enterPage(name, from) {
-  const direction = TABS.indexOf(name) > TABS.indexOf(from) ? 1 : -1;
-  enter(ENTRANCE[name](), from ? {kind: 'sweep', direction} : null, name);
+  const span = TABS.indexOf(name) - TABS.indexOf(from);
+  enter(ENTRANCE[name](), from ? {kind: 'sweep', direction: span > 0 ? 1 : -1, span: Math.abs(span)} : null, name);
 }
 // Within Home only the view's own content moves: the header's tools and New task stay put.
 // enterView(0) settles (render() calls it after every redraw: a refresh, a filter edit or new data never
-// replays an entrance); a number is a sideways sweep; {kind, direction} is one of Home's gestures, right after
-// leaveView() took the view being left (dashboard.js open()).
+// replays an entrance, though a title still landing in the same place keeps landing); a number is a sideways
+// sweep; {kind, direction, span} is one of Home's gestures, right after leaveView() took the view being left
+// (dashboard.js open()).
 const HOME_SWITCH = HOME_VIEW;
 window.vf.enterView = how => {
   if (page !== 'home') return;
-  if (typeof how !== 'object') how = how ? {kind: 'sweep', direction: Math.sign(how)} : null;
+  if (!how) { settleMotion(true); return; }
+  if (typeof how !== 'object') how = {kind: 'sweep', direction: Math.sign(how)};
   enter(HOME_SWITCH, how, 'home');
 };
 window.vf.leaveView = () => {
@@ -234,17 +257,31 @@ window.vf.leaveView = () => {
   queueMicrotask(() => { leaving = null; });
 };
 // Stop every entrance where it is headed and take away every layer: on interruption, resize and reduced motion.
-function settleMotion() {
+// `soft` (a redraw of the same view) keeps a title still landing when it is the same title in the same place.
+function settleMotion(soft = false) {
   const running = entrance;
   entrance = [];
   running.forEach(a => a.cancel());
-  for (const layer of [...layers]) drop(layer);
-  layers = [];
+  for (const layer of [...layers]) if (!(soft && stillLanding(layer))) drop(layer);
   // The redraw between leaveView() and its gesture settles too: what is fading out then keeps fading.
   if (!leaving) {
     for (const layer of retiring) { clearTimeout(layer.vfTimer); layer.remove(); }
     retiring = [];
   }
+}
+// The heading may be a new element after a redraw (Calendar draws its own): the see-through moves to it.
+function stillLanding(layer) {
+  if (!layer.classList.contains('vfLetters') || layer.dataset.role !== 'in' || !layer.vfName) return false;
+  const now = [...document.querySelectorAll(TITLES[layer.vfName] || ':not(*)')].find(t => t.getClientRects().length);
+  if (!now || now.textContent !== layer.vfText) return false;
+  const box = now.getBoundingClientRect(), was = layer.vfBox;
+  if (!was || Math.abs(box.left - was.left) > .5 || Math.abs(box.top - was.top) > .5 || Math.abs(box.width - was.width) > .5) return false;
+  if (now !== layer.vfTitle) {
+    layer.vfTitle.classList.remove('vfLettering');
+    layer.vfTitle = now;
+    now.classList.add('vfLettering');
+  }
+  return true;
 }
 window.vf.settleMotion = () => settleMotion();
 addEventListener('resize', () => settleMotion());
@@ -263,8 +300,8 @@ function retire(layer) {
   clearTimeout(layer.vfTimer);
   retiring.push(layer);
   const gone = () => { clearTimeout(layer.vfTimer); layer.remove(); retiring = retiring.filter(l => l !== layer); };
-  layer.animate([{opacity: 1}, {opacity: 0}], {duration: ms(120), easing: 'ease-out', fill: 'forwards'}).onfinish = gone;
-  layer.vfTimer = setTimeout(gone, ms(120) + 80);
+  layer.animate([{opacity: 1}, {opacity: 0}], {duration: 120, easing: 'ease-out', fill: 'forwards'}).onfinish = gone;
+  layer.vfTimer = setTimeout(gone, 200);
 }
 // A layer stays until its last part lands (or a timer: WebKit can pause frames, and so animation events, for a
 // window in the background), and goes at once when anything settles the motion.
@@ -312,20 +349,21 @@ function enter(selectors, how, name) {
     else rows.push({top: block.box.top, blocks: [block]});
   }
   // Then write.
-  const d = motion.distance, x = d * g.x * (how.direction || 0), y = d * g.y, arc = d * (g.arc || 0);
+  const time = Math.round(g.time * reach(how.span));
+  const x = g.x * (how.direction || 0), y = g.y, arc = g.arc || 0;
   const rest = {opacity: 1, transform: 'translate(0px, 0px)'};
   const arrive = how.kind === 'sweep' ? [{opacity: g.fade, transform: `translate(${x}px, ${y}px)`}, rest]
     : arcPath(x, y, 0, 0, arc, g.fade, 1, true);
   rows.forEach((row, i) => {
-    const delay = ms(g.lead + Math.min(g.cap, i * g.gap));
+    const delay = g.lead + Math.min(g.cap, i * g.gap);
     for (const {element} of row.blocks) {
       const from = visible.get(element);
       entrance.push(element.animate(from ? [from, rest] : arrive,
-        {duration: ms(g.time), delay: from ? 0 : delay, easing: g.ease, fill: 'backwards'}));
+        {duration: time, delay: from ? 0 : delay, easing: g.ease, fill: 'backwards'}));
     }
   });
-  if (out) leave(out, g, -x * g.out, -y * g.out, arc);
-  if (title) letters(title, 'in', g, {x, y, arc, o: g.fade}, ms(g.lead));
+  if (out) leave(out, g, time, -x * g.out, -y * g.out, arc);
+  if (title) letters(title, 'in', {x, y}, g.lead, name);
 }
 // Keyframes from one pose to another in seven steps: a straight line plus `arc` px that is gone at the resting end
 // (arriving: the end; leaving: the start), so the path levels out into place. Opacity is done by about half way.
@@ -340,7 +378,10 @@ function arcPath(x0, y0, x1, y1, arc, o0, o1, arriving) {
 /* Read, before Home redraws: its content as it looks now (anything mid-gesture where it is on screen) and its
    title's letters (still arriving: where they are). Then a copy, not yet in the page. It will live in a shadow
    tree under the same ids and classes as Home, so it looks the same, while the page, its scripts and
-   getElementById or querySelector never find it (and no radio group or label reaches into it). */
+   getElementById or querySelector never find it (and no radio group or label reaches into it). Only what is on
+   screen is copied whole: rows above or below the visible part stay as empty boxes of the same size, so a long
+   list costs no more to carry out than a short one. */
+const FAR_ROWS = '[role=listitem], [role=row], .hubRow, .hubService, .calWeek, .hubGroup';
 function capture() {
   const content = $('hubContent');
   if (!content.offsetWidth) return null;
@@ -359,13 +400,28 @@ function capture() {
   const style = getComputedStyle(content);
   const box = {top: content.offsetTop, left: content.offsetLeft, width: content.offsetWidth, height: content.offsetHeight,
                scroll: content.scrollTop, pad: (parseFloat(style.paddingRight) || 0) + content.offsetWidth - content.clientWidth};
+  const seen = content.getBoundingClientRect(), far = new Map();
+  let last = null;
+  for (const row of content.querySelectorAll(FAR_ROWS)) {
+    if (last?.contains(row)) continue;
+    const r = row.getBoundingClientRect();
+    if (r.height && (r.bottom < seen.top - 60 || r.top > seen.bottom + 60)) { far.set(row, r.height); last = row; }
+  }
   const clone = content.cloneNode(true);
   const all = content.getElementsByTagName('*'), copies = clone.getElementsByTagName('*');
   let titleCopy = null;
+  const empty = [];
   for (let i = 0; i < all.length; i++) {
     const pose = poses.get(all[i]);
     if (pose) Object.assign(copies[i].style, {transform: pose[0], opacity: pose[1]});
     if (title && all[i] === title.title) titleCopy = copies[i];
+    if (far.has(all[i])) empty.push([copies[i], far.get(all[i])]);
+  }
+  for (const [copy, height] of empty) {
+    const stand = copy.cloneNode(false);
+    stand.removeAttribute('id');
+    Object.assign(stand.style, {height: height + 'px', minHeight: height + 'px', maxHeight: height + 'px', visibility: 'hidden'});
+    copy.replaceWith(stand);
   }
   if (!titleCopy) for (const node of clone.querySelectorAll('.vfLettering')) node.classList.remove('vfLettering');
   copyStyles();
@@ -390,7 +446,7 @@ function copyStyles() {
 }
 // The view being left: its copy, in its old place and scroll, goes the opposite way to where the new view came
 // from, on the same curve, a little quicker. Inert, hidden from assistive tech, never in the way of a click.
-function leave(out, g, ex, ey, arc) {
+function leave(out, g, time, ex, ey, arc) {
   const {clone, box} = out;
   const host = document.createElement('div');
   host.className = 'vfOutgoing';
@@ -413,19 +469,19 @@ function leave(out, g, ex, ey, arc) {
   $('hubContent').after(host);
   clone.scrollTop = box.scroll;
   const head = clone.querySelector('#hubHead');
-  const time = ms(g.time * .85), frames = arcPath(0, 0, ex, ey, arc, 1, 0, false);
+  const span = time * .8, frames = arcPath(0, 0, ex, ey, arc, 1, 0, false);
   const parts = [[head?.querySelector('.hubHeading'), 0],
-                 ...[...clone.children].filter(c => c !== head).map(c => [c, ms(g.gap * .6)])];
+                 ...[...clone.children].filter(c => c !== head).map(c => [c, g.gap * .6])];
   const anims = parts.filter(([part]) => part).map(([part, delay]) =>
-    part.animate(frames, {duration: time, delay, easing: g.ease, fill: 'both'}));
-  hold(host, anims, time + ms(g.gap));
-  if (out.title) letters(out.title, 'out', g, {x: ex, y: ey, arc, o: 1}, 0, out.titleCopy);
+    part.animate(frames, {duration: span, delay, easing: g.ease, fill: 'both'}));
+  hold(host, anims, span + g.gap);
+  if (out.title) letters(out.title, 'out', {x: ex, y: ey}, 0, '', out.titleCopy);
 }
 
 const segmenter = window.Intl?.Segmenter ? new Intl.Segmenter(undefined, {granularity: 'grapheme'}) : null;
 const graphemes = text => segmenter ? Array.from(segmenter.segment(text), s => s.segment) : Array.from(text);
 const LOOK = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontStretch', 'fontVariant', 'fontFeatureSettings',
-              'fontVariationSettings', 'letterSpacing', 'color', 'textShadow', 'webkitFontSmoothing'];
+              'fontVariationSettings', 'fontKerning', 'letterSpacing', 'color', 'textShadow', 'webkitFontSmoothing'];
 // Read: the page's display title, each visible grapheme's box and word, and how the title is drawn.
 function readTitle(name) {
   const title = [...document.querySelectorAll(TITLES[name] || ':not(*)')]
@@ -452,37 +508,50 @@ function readTitle(name) {
   if (!chars.length) return null;
   const style = getComputedStyle(title), look = {};
   for (const key of LOOK) if (style[key]) look[key] = style[key];
-  return {title, chars, look, clip: $('workspace').getBoundingClientRect()};
+  return {title, chars, look, box: title.getBoundingClientRect(), clip: $('workspace').getBoundingClientRect()};
 }
-// When each letter starts (ms at Speed 100): whole words in turn, each letter in turn within its word, from the
-// trailing end (or the leading end); punctuation with the letter beside it; scaled down to fit in `room`.
-function ripple(chars, leading, room) {
-  const words = [];
-  for (const c of chars) (words[c.word] ||= []).push(c);
-  const order = words.filter(Boolean);
-  if (!leading) order.reverse();
-  order.forEach((list, w) => {
-    const marks = list.filter(c => c.letter);
-    if (!leading) marks.reverse();
-    marks.forEach((c, i) => { c.at = w * LETTERS.word + i * LETTERS.char; });
-    list.forEach((c, i) => {
-      if (c.letter) return;
-      let near;
-      for (let step = 1; !near && step < list.length; step++) near = [list[i - step], list[i + step]].find(n => n?.letter);
-      c.at = near ? near.at : w * LETTERS.word;
-    });
+// Each letter's place behind the one leading: `d` (sideways: px behind the front letter of its own line; up and
+// down: steps along the ripple) and `r`, from 0 (the leader) to 1 (the tail). Sideways the front is the letter
+// facing the way the title moves; up and down the ripple runs from the trailing letter arriving and from the
+// leading one leaving. Punctuation takes the place of the letter beside it in its word.
+function rank(chars, x, y, arriving) {
+  const sideways = Math.abs(x) > Math.abs(y);
+  if (sideways) {
+    const toward = arriving ? -Math.sign(x) : Math.sign(x), lines = new Map();
+    for (const c of chars) {
+      c.mid = c.box.left + c.box.width / 2;
+      const key = Math.round(c.box.top);
+      lines.set(key, toward > 0 ? Math.max(lines.get(key) ?? -Infinity, c.mid) : Math.min(lines.get(key) ?? Infinity, c.mid));
+    }
+    for (const c of chars) c.d = Math.abs(lines.get(Math.round(c.box.top)) - c.mid);
+  } else {
+    chars.forEach((c, i) => { c.d = arriving ? chars.length - 1 - i : i; });
+  }
+  chars.forEach((c, i) => {
+    if (c.letter) return;
+    let near;
+    for (let step = 1; !near && step < chars.length; step++)
+      near = [chars[i - step], chars[i + step]].find(n => n?.letter && n.word === c.word);
+    if (near) c.d = near.d;
   });
-  const most = Math.max(...chars.map(c => c.at));
-  if (most > room) for (const c of chars) c.at *= room / most;
+  const most = Math.max(...chars.map(c => c.d)) || 1;
+  for (const c of chars) c.r = c.d / most;
+  return {sideways, most};
 }
-// A title's letters on their own aria-hidden layer, each over its slot in the real heading (which goes
-// see-through meanwhile), moving the way the view does: arriving from the gesture's start to rest, leaving
-// (`owner` is the copy's heading) from rest, or from where an arriving letter was, to the way out.
-function letters(read, role, g, {x, y, arc, o}, base, owner = read.title) {
+/* A title's letters on their own aria-hidden layer, each over its slot in the real heading (which goes see-through
+   meanwhile). Each letter has two animations: its place (the same curve and landing moment for all, the tail
+   starting a little later and further back) and its brightness (the leader bright almost at once, the tail later).
+   Arriving: from the gesture's start to rest. Leaving (`owner` is the copy's heading): from rest, or from where an
+   arriving letter was, out the way the view goes, the front first, spreading as it fades. `pace` shortens it for
+   everyday controls (a month changing). */
+function letters(read, role, {x, y}, base, name, owner = read.title, pace = 1) {
   const arriving = role === 'in';
-  const time = g.time * (arriving ? LETTERS.share : .5);
   const chars = read.chars.map(c => ({...c}));
-  ripple(chars, !arriving, arriving ? g.time + g.cap - time : g.time * .85 - time);
+  const {sideways, most} = rank(chars, x, y, arriving);
+  const spread = sideways ? Math.sign(x) * Math.min(LETTERS.track, LETTERS.trackMost / most) : 0;
+  const dy = sideways || !y ? 0 : Math.sign(y) * Math.min(Math.abs(y), LETTERS.rise);
+  const dx = sideways ? x : 0;
+  const settle = (arriving ? (sideways ? LETTERS.settle : LETTERS.settleUp) : LETTERS.out) * pace;
   const layer = document.createElement('div');
   layer.className = 'vfLetters';
   layer.dataset.role = role;
@@ -490,24 +559,75 @@ function letters(read, role, g, {x, y, arc, o}, base, owner = read.title) {
   const {clip} = read;
   Object.assign(layer.style, read.look, {left: clip.left + 'px', top: clip.top + 'px', width: clip.width + 'px', height: clip.height + 'px'});
   document.body.append(layer);
-  const frames = arriving ? arcPath(x, y, 0, 0, arc, o, 1, true) : arcPath(0, 0, x, y, arc, o, 0, false);
-  let last = 0;
-  const anims = chars.map(c => {
+  const rest = 'translate(0px, 0px)', anims = [];
+  for (const c of chars) {
     const span = document.createElement('span');
     span.textContent = c.g;
     Object.assign(span.style, {left: c.box.left - clip.left + 'px', top: c.box.top - clip.top + 'px', lineHeight: c.box.height + 'px'});
     layer.append(span);
-    const delay = base + ms(c.at);
-    last = Math.max(last, delay);
-    return span.animate(c.pose ? [{...c.pose, offset: 0}, ...frames.slice(1)] : frames,
-      {duration: ms(time), delay, easing: g.ease, fill: 'both'});
-  });
+    // Arriving the tail starts further back (the spread); leaving the front goes further (it spreads out).
+    const away = `translate(${(dx + spread * (arriving ? c.d : most - c.d)).toFixed(2)}px, ${dy}px)`;
+    const late = LETTERS.stagger * pace * c.r * (arriving ? 1 : .5);
+    const from = c.pose?.transform && c.pose.transform !== 'none' ? c.pose.transform : arriving ? away : rest;
+    anims.push(span.animate([{transform: from}, {transform: arriving ? rest : away}],
+      {duration: settle - late, delay: base + late, easing: arriving ? LETTERS.ease : LETTERS.leave, fill: 'both'}));
+    const lit = c.pose ? c.pose.opacity : arriving ? 0 : 1;
+    const fade = arriving ? (LETTERS.brightLead + (LETTERS.brightTail - LETTERS.brightLead) * c.r) * pace : (120 + 140 * c.r) * pace;
+    anims.push(span.animate([{opacity: lit}, {opacity: arriving ? 1 : 0}],
+      {duration: fade, delay: base + (arriving ? 0 : late), easing: LETTERS.fade, fill: 'both'}));
+  }
   layer.vfTitle = owner;
   layer.vfRead = read;
   layer.vfText = owner.textContent;
+  layer.vfName = arriving ? name : '';
+  layer.vfBox = read.box;
   owner.classList.add('vfLettering');
-  hold(layer, anims, last + ms(time));
+  hold(layer, anims, base + settle);
 }
+
+/* Small moves for everyday controls, on the same curve and shorter. Both start once the current redraw is over
+   (which settles motion), and the next input settles them.
+   - vf.slideMonth(element, direction): Calendar calls it right after drawing another month or week (1 = later,
+     coming from the right; -1 = earlier). The element (its grid or weeks) glides 18 px into place and the period
+     title letters in the same way, quicker than a page's.
+   - vf.settleIn(elements): inner content swapped in place (a filter's results, a section that opened): a 4 px
+     lift and fade. */
+const NUDGE = {month: {x: 18, time: 380, title: 14, pace: .7}, inner: {y: 4, time: 240}};
+window.vf.slideMonth = (element, direction = 1) => queueMicrotask(() => {
+  if (still() || page !== 'home' || !element?.isConnected) return;
+  const side = Math.sign(direction) || 1;
+  // Read the visible pose before cancelling (a computed style is live).
+  const style = element.getAnimations().length ? getComputedStyle(element) : null;
+  const now = style && {transform: style.transform, opacity: style.opacity};
+  element.getAnimations().forEach(a => a.cancel());
+  const start = now && now.transform !== 'none' ? {transform: now.transform, opacity: now.opacity}
+    : {transform: `translate(${NUDGE.month.x * side}px, 0px)`, opacity: .35};
+  entrance.push(element.animate([start, {transform: 'translate(0px, 0px)', opacity: 1}],
+    {duration: NUDGE.month.time, easing: VIEW_EASE, fill: 'backwards'}));
+  for (const layer of [...layers]) if (layer.classList.contains('vfLetters') && layer.vfName === 'home') drop(layer);
+  const title = readTitle('home');
+  if (title) letters(title, 'in', {x: NUDGE.month.title * side, y: 0}, 0, 'home', undefined, NUDGE.month.pace);
+});
+window.vf.settleIn = targets => queueMicrotask(() => {
+  if (still()) return;
+  const list = targets instanceof Element ? [targets] : [...(targets || [])];
+  for (const element of list) {
+    if (!element?.isConnected) continue;
+    entrance.push(element.animate([{opacity: 0, transform: `translate(0px, ${NUDGE.inner.y}px)`}, {opacity: 1, transform: 'translate(0px, 0px)'}],
+      {duration: NUDGE.inner.time, easing: VIEW_EASE, fill: 'backwards'}));
+  }
+});
+// Accordions (every <details> the editor opens): what opens settles in with a short fade and 4 px drop while its
+// chevron turns. Closing is immediate, so nothing waits on it.
+let openedAt = 0;
+document.addEventListener('click', e => { if (e.target.closest?.('summary')) openedAt = performance.now(); }, true);
+document.addEventListener('toggle', e => {
+  const box = e.target;
+  if (!(box instanceof HTMLDetailsElement) || !box.open || still() || performance.now() - openedAt > 800) return;
+  for (const part of box.children) if (part.tagName !== 'SUMMARY')
+    part.animate([{opacity: 0, transform: `translate(0px, -${NUDGE.inner.y}px)`}, {opacity: 1, transform: 'translate(0px, 0px)'}],
+      {duration: NUDGE.inner.time + 40, easing: VIEW_EASE});
+}, true);
 
 /* Takes the editor to something: opens its tab (with the usual highlight, heading and entrance motion),
    opens any closed section around it, waits for the layout, then scrolls the content pane just enough to
@@ -1626,24 +1746,35 @@ function saveAppearance(preference) {
   });
 }
 
-// Presets affect colours only. Keep the last custom palette when auditioning another.
+// Appearance (1.37): palette first, with a live preview made of the real colour variables. Presets set colours
+// only; the last custom palette is kept while another is auditioned. Brightness and Saturation reach the accent
+// and the status colours, within bounds that keep text, status colours and focus rings readable. Reduce motion
+// sits below the sections, always in reach. Motion has no other settings: its timing is fixed.
+const LOOK_DEFAULTS = {accent_hue:165, grey_hue:250, lightness:0, hex:'', saturation:100,
+  brightness:100, tint:100, contrast:100, highlight:100, glow:100};
+const LOOK_VISUAL = ['hex','saturation','brightness','tint','contrast','highlight','glow'];
 function setupAppearance(saved) {
   const root = document.documentElement;
-  const defaults = {accent_hue:274, grey_hue:286, lightness:0, hex:'', saturation:100,
-    brightness:100, tint:100, contrast:100, highlight:100, glow:100};
+  const defaults = LOOK_DEFAULTS;
+  // Classic, Graphite, Midnight and Frost are the palettes of 1.28–1.36 as they looked then (the accent is
+  // brighter and more colourful at 100% since 1.37, so their Brightness and Saturation sit lower).
   const palettes = {
-    Original: defaults,
-    Graphite: {...defaults, tint:0, saturation:10, glow:0, contrast:110},
-    Midnight: {...defaults, accent_hue:262, grey_hue:260, lightness:-60, tint:180},
-    Frost: {...defaults, accent_hue:208, grey_hue:230, lightness:40, tint:145, saturation:85}
+    Mint: defaults,
+    Classic: {...defaults, accent_hue:274, grey_hue:286, saturation:61, brightness:95},
+    Graphite: {...defaults, accent_hue:274, grey_hue:286, saturation:40, brightness:95, tint:0, glow:0, contrast:110},
+    Midnight: {...defaults, accent_hue:262, grey_hue:260, lightness:-60, saturation:61, brightness:95, tint:180},
+    Frost: {...defaults, accent_hue:208, grey_hue:230, lightness:40, saturation:52, brightness:95, tint:145}
   };
   const controls = [];
   const options = saved.visual || {};
-  const current = {...defaults, ...options, accent_hue:saved.accent_hue ?? 274,
-    grey_hue:saved.grey_hue ?? 286, lightness:saved.lightness ?? 0};
+  const current = {...defaults, reduced:options.reduced === true};
+  for (const key of LOOK_VISUAL) if (key in options) current[key] = options[key];
+  current.accent_hue = saved.accent_hue ?? defaults.accent_hue;
+  current.grey_hue = saved.grey_hue ?? defaults.grey_hue;
+  current.lightness = saved.lightness ?? defaults.lightness;
   let custom = saved.custom_palette || null;
   const palette = () => Object.fromEntries(Object.keys(defaults).map(k => [k,current[k]]));
-  // The three sections share one fixed area. Inactive controls leave the
+  // The sections share one fixed area. Inactive controls leave the
   // focus order immediately, even while the closing animation is visible.
   const sections = document.querySelectorAll('.appearance-card .lookToggle');
   for (const button of sections) {
@@ -1660,8 +1791,11 @@ function setupAppearance(saved) {
     });
   }
   const picker = $('palette');
+  const presets = [...picker.querySelectorAll('input[name=preset]')];
   function persist() {
-    const {accent_hue,grey_hue,lightness,...visual} = current;
+    const visual = Object.fromEntries(LOOK_VISUAL.map(k => [k,current[k]]));
+    visual.reduced = current.reduced;
+    const {accent_hue,grey_hue,lightness} = current;
     saveAppearance({accent_hue,grey_hue,lightness,visual,custom_palette:custom});
   }
   function update(key, value, commit) {
@@ -1673,7 +1807,8 @@ function setupAppearance(saved) {
     else if (!previewFrame) previewFrame = requestAnimationFrame(() => { previewFrame = 0; preview(); });
   }
   let previewFrame = 0;
-  function slider(key, label, min, max, initial, section, unit = '%') {
+  function slider(key, label, min, max, section, unit = '%', step = 5) {
+    const initial = defaults[key];
     let input, reset;
     if (section) {
       const row = document.createElement('div');
@@ -1683,7 +1818,7 @@ function setupAppearance(saved) {
       $(section).append(row);
       input = row.querySelector('input');
       reset = row.querySelector('button');
-      Object.assign(input,{min,max,step:unit === '%' ? 5 : 1});
+      Object.assign(input,{min,max,step});
     } else {
       input = $(label);
       reset = $(label.replace('Hue','') + 'Reset');
@@ -1692,7 +1827,9 @@ function setupAppearance(saved) {
     value.htmlFor.add(input.id);
     input.closest('.hue-control,.lightness-control').insertBefore(value,reset);
     reset.setAttribute('aria-label', 'Reset ' + input.labels[0].textContent.toLowerCase());
-    current[key] ??= initial;
+    // A saved value from before the bounds were set (an older version) is shown and kept inside them.
+    if (typeof current[key] !== 'number') current[key] = initial;
+    current[key] = Math.min(max, Math.max(min, current[key]));
     input.oninput = () => update(key,input.valueAsNumber,false);
     input.onchange = () => update(key,input.valueAsNumber,true);
     reset.onclick = () => { update(key,initial,true); input.focus(); };
@@ -1703,27 +1840,21 @@ function setupAppearance(saved) {
       reset.disabled = current[key] === initial && !(key === 'accent_hue' && current.hex);
     });
   }
-  slider('accent_hue','accentHue',0,359,274,null,'°');
-  slider('grey_hue','greyHue',0,359,286,null,'°');
-  slider('lightness','lightness',-100,100,0);
-  slider('saturation','Saturation',0,175,100,'colourDetails');
-  slider('brightness','Brightness',75,120,100,'colourDetails');
-  slider('tint','Grey tint',0,200,100,'colourDetails');
-  slider('contrast','Text contrast',90,120,100,'colourDetails');
-  slider('highlight','Tab fill',0,100,100,'colourDetails');
-  slider('glow','Glow',0,200,100,'colourDetails');
-  slider('speed','Speed',50,175,100,'motionDetails');
-  slider('stretch','Tab stretch',0,100,65,'motionDetails');
-  slider('distance','Slide distance',0,32,18,'motionDetails',' px');
-  slider('lift','Hover zoom',0,25,14,'motionDetails');
-  slider('drift','Parallax',0,10,3,'motionDetails',' px');
-  current.reduced ??= false;
+  slider('accent_hue','accentHue',0,359,null,'°');
+  slider('brightness','Brightness',80,120,'paletteDetails','%',1);
+  slider('saturation','Saturation',40,160,'paletteDetails','%',1);
+  slider('grey_hue','greyHue',0,359,null,'°');
+  slider('lightness','lightness',-100,100,null);
+  slider('tint','Grey tint',0,200,'backgroundDetails');
+  slider('contrast','Text contrast',90,120,'colourDetails');
+  slider('highlight','Tab fill',0,100,'colourDetails');
+  slider('glow','Glow',0,200,'colourDetails');
   const field = $('accentHex');
   const canvas = document.createElement('canvas').getContext('2d', {willReadFrequently:true});
   // Convert the app's OKLCH hue to an sRGB value for the native colour well.
   function hexForHue(hue) {
-    canvas.fillStyle = '#aebcf7';
-    canvas.fillStyle = 'oklch(.805 .086 ' + hue + ')';
+    canvas.fillStyle = '#64eab7';
+    canvas.fillStyle = 'oklch(.85 .14 ' + hue + ')';
     canvas.fillRect(0,0,1,1);
     return '#' + Array.from(canvas.getImageData(0,0,1,1).data.slice(0,3), n => n.toString(16).padStart(2,'0')).join('');
   }
@@ -1738,33 +1869,35 @@ function setupAppearance(saved) {
     field.value = hex.toUpperCase();
     field.removeAttribute('aria-invalid');
     $('hexError').hidden = true;
-    css('base-accent', c.hex || 'oklch(.805 .086 var(--accent-hue))');
+    css('base-accent', c.hex || 'oklch(.85 .14 var(--accent-hue))');
     for (const key of ['brightness','saturation','tint','highlight']) css(key,c[key]/100);
     css('ink-adjust',(c.contrast-100)*.002);
     css('glow-alpha',c.glow*.11+'%');
     css('text-glow',c.glow*.08+'%');
-    css('lift',1+c.lift/100);
-    css('rise',-Math.min(7,c.lift*.36)+'px');
-    css('drift-range',c.drift+'px');
-    css('hover-time',19000 / c.speed + 'ms');
-    css('view-time',GESTURE.sway.time * 100 / c.speed + 'ms');   // the dock mark keeps pace with a sway
-    Object.assign(motion,{speed:c.speed,stretch:c.stretch,distance:c.distance,reduced:c.reduced});
+    motion.reduced = c.reduced;
     $('lessMotion').checked = c.reduced;
     syncMotion();
-    picker.value = Object.keys(palettes).find(name =>
+    const name = Object.keys(palettes).find(name =>
       Object.keys(defaults).every(k => c[k] === palettes[name][k])) || 'Custom';
-    // Preserve a pre-1.28 colour combination before the first preset change.
-    if (!custom && picker.value === 'Custom') custom = palette();
-    picker.querySelector('[value="Custom"]').disabled = !custom;
+    // Keep a combination of your own (or one from an older version) before the first preset change.
+    if (!custom && name === 'Custom') custom = palette();
+    for (const radio of presets) {
+      radio.checked = radio.value === name;
+      if (radio.value === 'Custom') radio.disabled = !custom;
+    }
+    picker.dataset.value = name;
+    $('presetName').textContent = name;
     controls.forEach(paint => paint());
   }
-  picker.onchange = () => {
-    Object.assign(current, palettes[picker.value] || custom);
+  for (const radio of presets) radio.onchange = () => {
+    if (!radio.checked) return;
+    Object.assign(current, palettes[radio.value] || custom);
     preview();
     persist();
   };
+  // Colours only: Reduce motion is an accessibility choice and stays as it is.
   $('resetLook').onclick = () => {
-    Object.assign(current,defaults,{speed:100,stretch:65,distance:18,lift:14,drift:3,reduced:false});
+    Object.assign(current,defaults);
     preview();
     persist();
   };

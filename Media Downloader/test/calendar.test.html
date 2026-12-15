@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Media Tools: Calendar</title>
+<!-- Run by scripts/run_tests.py (set "calendar") in headless Edge, and in WebKit by the Playwright runner. The real
+     index.html and its scripts run in a frame with a pretend server (made-up data only). The pretend server's
+     "For review" store lives in this page, so a dismissal survives the frame being loaded again (a relaunch). -->
+<style>iframe { width: 1440px; height: 900px; border: 0; }</style>
+</head>
+<body>
+<p id="summary">running</p>
+<ol id="results"></ol>
+<script>
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+const ok = (v, what) => { if (!v) throw new Error(what); };
+const eq = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const dayKey = n => { const x = new Date(); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+
+// The pretend server's state, kept here across frame loads.
+window.__review = {connected: false, items: [], dismissed: new Set()};
+window.__writes = [];      // anything that would change data somewhere: planner saves, native task actions
+window.__remote = [];      // assignments the pretend /dashboard returns (already checked as this member's)
+
+function harness() {
+  const top = window.parent;
+  const reply = body => new Response(JSON.stringify(body), {status: 200, headers: {'Content-Type': 'application/json'}});
+  const planner = {revision: 1, displayName: 'Sample', tasks: [], services: [], sources: []};
+  window.fetch = async (path, options) => {
+    const key = String(path).split('?')[0];
+    const body = options?.body ? JSON.parse(options.body) : null;
+    if (key === '/calendar/review') {
+      const store = top.__review;
+      if (body?.dismiss) store.dismissed.add(body.dismiss.id);
+      return reply({connected: store.connected, source: 'Slack', items: store.items.filter(m => !store.dismissed.has(m.id))});
+    }
+    if (key === '/dashboard') {
+      if (body && Object.keys(body).length) top.__writes.push(['/dashboard', body]);
+      return reply({...planner, remote: top.__remote});
+    }
+    if (body && Object.keys(body).length && !['/preferences'].includes(key)) top.__writes.push([key, body]);
+    return reply({'/history': [], '/preferences': {}, '/active': {}, '/clipboard': {links: []},
+      '/lyrics/status': {state: 'ready', message: 'Ready.', recent: []}}[key] || {});
+  };
+}
+
+let frame, w, d;
+async function boot() {
+  frame?.remove();
+  const source = await (await fetch('../index.html')).text();
+  const initial = {preferences: {destination: '', kind: 'mp4', accent: 'blue', warmth: 50, lightness: 0}, history: [],
+                   build: {version: '0.0.0', commit: 'test', built: '2030-01-01T00:00:00Z', bundled: true}};
+  const page = source
+    .replaceAll('/assets/', '../assets/')
+    .replace('__BOOTSTRAP__', JSON.stringify(initial))
+    .replaceAll('__ACCENT_HUE__', '274').replaceAll('__GREY_HUE__', '286').replaceAll('__LIGHTNESS__', '0')
+    .replace('<head>', '<head><script>(' + harness + ')()<\/script>');
+  frame = document.createElement('iframe');
+  document.body.append(frame);
+  await new Promise(r => { frame.onload = r; frame.srcdoc = page; });
+  w = frame.contentWindow; d = frame.contentDocument;
+  for (let i = 0; i < 50 && !d.querySelector('#hubNav .hubNavItem'); i++) await sleep(20);
+  await sleep(100);
+}
+const dock = name => [...d.querySelectorAll('#hubNav .hubNavItem')].find(b => b.dataset.view === name);
+const finish = () => d.getAnimations().forEach(a => { if (a.effect?.getTiming().iterations !== Infinity) a.finish(); });
+async function size(width, height) {
+  frame.style.width = width + 'px';
+  frame.style.height = height + 'px';
+  await sleep(120);
+  finish();
+  await sleep(40);
+  // The month re-measures on the next frame after a resize: wait for the layout this size gets.
+  for (let t = 0; t < 2000 && d.querySelector('.calBody') && !!d.querySelector('.calBody.square') !== (width >= 1200); t += 20) await sleep(20);
+}
+async function show(day, mode = 'month') {
+  w.vf.calendar.show(day, mode);
+  await sleep(60);
+  finish();
+  await sleep(30);
+}
+async function until(check, what, ms = 2000) {
+  for (let t = 0; t < ms && !check(); t += 20) await sleep(20);
+  ok(check(), what + ' (waited ' + ms + ' ms)');
+}
+const selected = () => d.querySelector('.calCell.selected')?.dataset.day;
+const period = () => d.querySelector('.calPeriod').textContent;
+const press = id => d.querySelector(`[data-focus="${id}"]`).click();
+const key = (name, target = d.activeElement) => target.dispatchEvent(new w.KeyboardEvent('keydown', {key: name, bubbles: true, cancelable: true}));
+const agendaTitles = () => [...d.querySelectorAll('.calAgenda .calItem .calTitle')].map(t => t.textContent);
+const items = (day, sel = '.calItem') => [...(d.querySelector(`.calCell[data-day="${day}"]`)?.querySelectorAll(sel) || [])];
+
+// Square days: every cell, measured, within one CSS pixel; the grid clear of the dock; the agenda beside it.
+function squareCheck(what) {
+  const cells = [...d.querySelectorAll('.calCell')].map(c => c.getBoundingClientRect());
+  ok(d.querySelector('.calBody.square'), what + ': square layout');
+  const off = cells.filter(r => Math.abs(r.width - r.height) > 1);
+  ok(!off.length, `${what}: ${off.length} cells not square (first ${off[0]?.width}×${off[0]?.height})`);
+  ok(cells.every(r => Math.abs(r.width - cells[0].width) <= 1), what + ': all days the same size');
+  ok(cells[0].width >= 64, what + ': a usable size, ' + cells[0].width);
+  const month = d.querySelector('.calMonth').getBoundingClientRect(), agenda = d.querySelector('.calAgenda').getBoundingClientRect();
+  const dockTop = d.getElementById('hubNav').getBoundingClientRect().top;
+  ok(Math.max(...cells.map(r => r.bottom)) <= dockTop + 1, what + ': the last week clears the dock');
+  ok(agenda.width >= 250 && agenda.left >= month.right, what + ': the agenda sits beside the grid');
+  const ws = d.getElementById('workspace'), content = d.getElementById('hubContent');
+  ok(ws.scrollWidth <= ws.clientWidth + 1 && content.scrollWidth <= content.clientWidth + 1, what + ': no sideways scroll');
+  // Sized from the height too: a bigger square would push the last week under the dock or past the content.
+  const body = d.querySelector('.calBody').getBoundingClientRect();
+  ok(Math.max(...cells.map(r => r.bottom)) <= body.bottom + 1, what + ': inside the space it was given');
+  return cells[0].width;
+}
+
+test('The arrows flank the month and year; there is no Today button', async () => {
+  await boot();
+  dock('Calendar').click();
+  await sleep(60);
+  const prev = d.querySelector('[data-focus="cal:prev"]').getBoundingClientRect();
+  const title = d.querySelector('.calPeriod').getBoundingClientRect();
+  const next = d.querySelector('[data-focus="cal:next"]').getBoundingClientRect();
+  ok(prev.right <= title.left + 1 && next.left >= title.right - 1, 'previous, month, next in that order');
+  ok(Math.abs((prev.top + prev.bottom) / 2 - (title.top + title.bottom) / 2) < 4 && Math.abs((next.top + next.bottom) / 2 - (title.top + title.bottom) / 2) < 4, 'on one line');
+  ok(title.left - prev.right < 40 && next.left - title.right < 40, 'close to the title');
+  eq(d.querySelectorAll('[data-focus="cal:today"], .calToday').length, 0, 'no Today button');
+  ok(![...d.querySelectorAll('.calBar button')].some(b => b.textContent.trim() === 'Today'), 'and no space kept for it');
+  eq(d.querySelector('[data-focus="cal:prev"]').getAttribute('aria-label'), 'Previous month', 'labelled');
+  eq(d.querySelector('[data-focus="cal:next"]').getAttribute('aria-label'), 'Next month', 'labelled');
+  // The arrows don't move when the month name changes length.
+  const before = next.left;
+  await show('2026-05-10');
+  const may = d.querySelector('[data-focus="cal:next"]').getBoundingClientRect().left;
+  await show('2026-09-10');
+  ok(Math.abs(d.querySelector('[data-focus="cal:next"]').getBoundingClientRect().left - may) <= 1, 'May and September keep the arrows still');
+});
+
+test('Fullscreen days are square, sized from width and height, with the agenda beside them', async () => {
+  // Aug 2026: six weeks. Feb 2026: four. Feb 2028 (leap): five. And this month.
+  const months = [dayKey(0), '2026-08-12', '2026-02-12', '2028-02-12', '2027-01-31'];
+  const sizes = {};
+  for (const [width, height] of [[1440, 900], [1920, 1080], [1440, 900]]) {
+    await size(width, height);
+    for (const day of months) {
+      await show(day);
+      sizes[width + ':' + day] = squareCheck(`${width}×${height} ${day.slice(0, 7)}`);
+    }
+  }
+  ok(sizes['1920:2026-08-12'] > sizes['1440:2026-08-12'], 'more room, bigger days');
+  ok(sizes['1440:2026-02-12'] >= sizes['1440:2026-08-12'], 'four weeks are never smaller than six');
+  // Resize back without reloading: the selected date stays.
+  await show('2026-08-21');
+  await size(1920, 1080);
+  await size(1440, 900);
+  eq(selected(), '2026-08-21', 'the selection survives resizing');
+  squareCheck('after resizing back');
+});
+
+test('Month arrows move exactly one month, across years, and keep the preferred day', async () => {
+  await size(1440, 900);
+  await show('2026-12-15');
+  press('cal:next');
+  eq(selected(), '2027-01-15', 'December → January of the next year');
+  ok(/2027/.test(period()), 'the year changes too: ' + period());
+  press('cal:prev'); press('cal:prev');
+  eq(selected(), '2026-11-15', 'back two months');
+  // Jan 31 → Feb 28 → Jan 31 (not Jan 28), and on through March.
+  await show('2027-01-31');
+  press('cal:next');
+  eq(selected(), '2027-02-28', 'the last day of February');
+  press('cal:prev');
+  eq(selected(), '2027-01-31', 'back to the 31st');
+  press('cal:next'); press('cal:next');
+  eq(selected(), '2027-03-31', 'February doesn’t lose the 31st for March');
+  // A leap year.
+  await show('2028-01-31');
+  press('cal:next');
+  eq(selected(), '2028-02-29', 'leap February');
+  press('cal:prev');
+  eq(selected(), '2028-01-31', 'back');
+  // Choosing a date makes it the new preference.
+  await show('2027-01-31');
+  press('cal:next');
+  d.querySelector('.calCell[data-day="2027-02-27"]').click();
+  press('cal:next');
+  eq(selected(), '2027-03-27', 'the date chosen in February');
+  // Keyboard: Page Down / Page Up are month moves with the same memory; arrow keys choose.
+  await show('2027-01-31');
+  const num = () => d.querySelector(`[data-focus="day:${selected()}"]`);
+  num().focus();
+  key('PageDown');
+  eq(selected(), '2027-02-28', 'Page Down');
+  eq(d.activeElement?.dataset.focus, 'day:2027-02-28', 'focus follows');
+  key('PageUp');
+  eq(selected(), '2027-01-31', 'Page Up restores the 31st');
+  key('ArrowLeft');
+  key('PageDown');
+  eq(selected(), '2027-02-28', 'Jan 30 → Feb 28');
+  key('PageDown');
+  eq(selected(), '2027-03-30', 'and the 30th again in March');
+  // Twelve steps forward and back land where they started.
+  await show('2026-12-31');
+  for (let i = 0; i < 12; i++) press('cal:next');
+  eq(selected(), '2027-12-31', 'a year on');
+  for (let i = 0; i < 12; i++) press('cal:prev');
+  eq(selected(), '2026-12-31', 'and back');
+});
+
+test('Compact: the grid fills the window, arrows still step one month across the year', async () => {
+  await size(760, 620);
+  await show('2026-12-31');
+  ok(!d.querySelector('.calBody.square'), 'no square tiles in a small window');
+  eq(w.getComputedStyle(d.querySelector('.calAgenda')).display, 'none', 'no agenda beside the grid');
+  const cols = [...d.querySelectorAll('.calWeek:first-child .calCell')].map(c => c.getBoundingClientRect());
+  ok(cols.length === 7 && cols[0].left >= 0 && cols[6].right <= w.innerWidth, 'seven whole days');
+  ok(Math.max(...[...d.querySelectorAll('.calCell')].map(c => c.getBoundingClientRect().bottom)) <= d.getElementById('hubNav').getBoundingClientRect().top + 1, 'clear of the dock');
+  press('cal:next');
+  eq(selected(), '2027-01-31', 'December 31 → January 31');
+  press('cal:next');
+  eq(selected(), '2027-02-28', '→ February 28');
+  press('cal:prev'); press('cal:prev');
+  eq(selected(), '2026-12-31', 'back to December 31');
+  const bar = d.querySelector('.calBar').getBoundingClientRect();
+  ok(bar.right <= d.getElementById('hubContent').getBoundingClientRect().right + 1, 'the toolbar fits');
+  await size(1440, 900);
+});
+
+test('Today and the selected date look different, also when they are the same day', async () => {
+  await show(dayKey(0));
+  const cell = d.querySelector(`.calCell[data-day="${dayKey(0)}"]`);
+  ok(cell.classList.contains('today') && cell.classList.contains('selected'), 'today, selected');
+  const num = cell.querySelector('.calNum');
+  const css = n => w.getComputedStyle(n);
+  const filled = css(num).backgroundColor;
+  ok(filled !== 'rgba(0, 0, 0, 0)' && filled !== 'transparent', 'today’s date is filled');
+  ok(css(cell).boxShadow !== 'none', 'the selection is a ring around the day');
+  eq(num.getAttribute('aria-current'), 'date', 'today is announced');
+  eq(cell.getAttribute('aria-selected'), 'true', 'and selected');
+  const other = d.querySelector(`.calCell[data-day="${dayKey(1)}"]`) || d.querySelector(`.calCell[data-day="${dayKey(-1)}"]`);
+  other.click();
+  eq(css(cell).boxShadow, 'none', 'today alone has no ring');
+  eq(css(cell.querySelector('.calNum')).backgroundColor, filled, 'but keeps its filled date');
+  ok(css(other).boxShadow !== 'none' && ['rgba(0, 0, 0, 0)', 'transparent'].includes(css(other.querySelector('.calNum')).backgroundColor), 'the selection alone: a ring, no fill');
+  ok(css(other).backgroundColor !== css(cell).backgroundColor, 'the selected day is tinted');
+});
+
+test('Your deadlines come straight from the live tasks; a mirrored task shows once, an unrelated event stays', async () => {
+  const link = 'https://vf.slack.com/archives/C1/p1700000000000100';
+  const posts = [];
+  w.webkit = {messageHandlers: {chaser: {postMessage: m => posts.push(m)}}};
+  const live = due => [
+    {key: 'chaser:t1', source: 'Chaser', assigned: true, title: 'Prepare baptism slides', due, link, acknowledged: true},
+    {key: 'chaser:t2', source: 'Chaser', assigned: true, title: 'Overdue lights check', due: dayKey(-3), acknowledged: true},
+  ];
+  // The same task mirrored in Slack, and someone else's task (not assigned to this member).
+  window.__remote = [{key: 'slack:C1:1700000000.000100', source: 'Slack', assigned: true, title: 'Prepare baptism slides', due: dayKey(0), link},
+    {key: 'slack:C1:1700000000.000200', source: 'Slack', assigned: false, title: 'Someone else’s edit', due: dayKey(0)}];
+  await w.vf.reloadHome();
+  w.vfChaserResult({connected: true, valid: true, message: 'Chaser', rows: live(dayKey(0))});
+  // The church calendar: the task's mirror, a day behind (its sync lags), and an unrelated event with the same name.
+  w.vfCalendarResult({status: 'connected', rows: [
+    {key: 'VF-MEDIA-TASK:t1', title: 'Prepare baptism slides', due: dayKey(-1), source: 'Slack', link},
+    {key: 'VF-MEDIA-TASK:other', title: 'Prepare baptism slides', due: dayKey(0), source: 'Slack', link: 'https://vf.slack.com/archives/C9/p1700000000000999'}]});
+  await show(dayKey(0));
+  const today = () => [...d.querySelectorAll('.calAgenda .calEntry')].map(e => [e.classList.contains('task') ? 'task' : e.classList.contains('event') ? 'event' : 'other', e.querySelector('.calTitle').textContent]);
+  eq(today().filter(([, t]) => t === 'Prepare baptism slides').sort(), [['event', 'Prepare baptism slides'], ['task', 'Prepare baptism slides']], 'one deadline and the independent event');
+  ok(!/Someone else/.test(d.getElementById('hubGrid').textContent), 'not someone else’s task');
+  const context = d.querySelector('.calAgenda .calEntry.task .calContext').textContent;
+  ok(/Your task/.test(context) && /Chaser/.test(context), 'type and source in the agenda: ' + context);
+  ok(!/\d:\d\d/.test(context), 'a date-only deadline never gets a time');
+  ok(/all day/.test(d.querySelector('.calAgenda .calEntry.task .calItem').getAttribute('aria-label')), 'read as all day');
+  ok(/Church calendar/.test(d.querySelector('.calAgenda .calEntry.event .calContext').textContent), 'the event says where it comes from');
+  ok(!items(dayKey(-1), '.calTitle').some(t => t.textContent === 'Prepare baptism slides'), 'no stale mirror the day before');
+  const overdue = items(dayKey(-3), '.calItem.task.overdue');
+  if (overdue.length) ok(/Overdue lights/.test(overdue[0].textContent), 'overdue on its own day, marked');
+  else { await show(dayKey(-3)); ok(d.querySelector('.calAgenda .calItem.overdue'), 'overdue on its own day, marked'); }
+  // Moving the due date (Chaser now says two days on) removes the old projection, though the mirror is stale.
+  w.vfChaserResult({connected: true, valid: true, message: 'Chaser', rows: live(dayKey(2))});
+  window.__remote = window.__remote.map(r => r.key.endsWith('100') ? {...r, due: dayKey(2)} : r);
+  await w.vf.reloadHome();
+  await show(dayKey(0));
+  eq(today().filter(([, t]) => t === 'Prepare baptism slides'), [['event', 'Prepare baptism slides']], 'today keeps only the unrelated event');
+  await show(dayKey(2));
+  eq(today().filter(([, t]) => t === 'Prepare baptism slides'), [['task', 'Prepare baptism slides']], 'the deadline moved');
+  ok(!items(dayKey(-1), '.calTitle').some(t => t.textContent === 'Prepare baptism slides'), 'the mirror still doesn’t show');
+  // Week view shows the same deadline once.
+  await show(dayKey(2), 'week');
+  eq([...d.querySelectorAll(`.calDay[data-day="${dayKey(2)}"] .calTitle`)].filter(t => t.textContent === 'Prepare baptism slides').length, 1, 'once in the week');
+  // Completed in Chaser (it leaves the live list): its stale mirror stays hidden; the unrelated event stays.
+  w.vfChaserResult({connected: true, valid: true, message: 'Chaser', rows: live(dayKey(2)).slice(1)});
+  window.__remote = window.__remote.filter(r => !r.key.endsWith('100'));
+  await w.vf.reloadHome();
+  await show(dayKey(-1));
+  ok(!agendaTitles().includes('Prepare baptism slides'), 'a completed task’s mirror doesn’t come back');
+  await show(dayKey(0));
+  eq(agendaTitles().filter(t => t === 'Prepare baptism slides').length, 1, 'the unrelated event is still there');
+  eq(posts.filter(p => p.action !== 'refresh').length, 0, 'reading the calendar sends nothing to Chaser');
+  eq(window.__writes, [], 'no writes anywhere');
+});
+
+test('A sync problem is said plainly, with what is shown instead', async () => {
+  w.vfChaserResult({connected: true, valid: false, message: 'Chaser couldn’t refresh.', rows: [
+    {key: 'chaser:t2', source: 'Chaser', assigned: true, title: 'Overdue lights check', due: dayKey(-3), acknowledged: true}]});
+  await show(dayKey(0));
+  ok(/Tasks not current/.test(d.querySelector('.calBar').textContent), 'the toolbar says the tasks aren’t current');
+  ok(/last read/.test(d.querySelector('.calScope').textContent), 'the agenda says it shows the last read');
+  w.vfCalendarResult({status: 'error', message: 'Couldn’t read the calendar.', rows: []});
+  await sleep(20);
+  ok(/Church calendar not current/.test(d.querySelector('.calScope').textContent), 'a failed calendar read keeps its events, marked');
+  w.vfCalendarResult({status: '', rows: []});
+  w.vfChaserResult({connected: true, valid: true, message: 'Chaser', rows: []});
+  await sleep(20);
+  ok(!/not current/i.test(d.querySelector('.calBar').textContent), 'back to normal');
+});
+
+test('No Slack message access: the gap is shown, and nothing else breaks', async () => {
+  window.__review = {connected: false, items: [], dismissed: new Set()};
+  dock('Calendar').click();   // leaves Calendar
+  dock('Calendar').click();   // a fresh visit reads mentions again
+  await until(() => d.querySelector('.calBody.square .calScope'), 'Calendar with its agenda is back');
+  ok(/Slack mentions aren’t connected/.test(d.querySelector('.calScope').textContent), 'the coverage gap is visible');
+  eq(d.querySelectorAll('.calItem.review').length, 0, 'no review items');
+  await size(760, 620);
+  const num = d.querySelector(`[data-focus="day:${selected()}"]`);
+  num.click();
+  const pop = d.querySelector('.dayPop');
+  ok(pop, `the day opens its list (square ${!!d.querySelector('.calBody.square')}, frame ${frame.style.width}, view ${d.getElementById('hubTitle').textContent}, pops ${d.querySelectorAll('.hubPop').length})`);
+  ok(/Slack mentions aren’t connected/.test(pop.textContent), 'compact windows say it in the day list');
+  key('Escape');
+  await size(1440, 900);
+});
+
+test('A dated mention is one private “For review” item; dismissed, it stays gone after a reload', async () => {
+  window.__review = {connected: true, dismissed: new Set(), items: [
+    {id: 'm1', revision: '1', text: 'Can you cut the promo by Friday?', day: dayKey(1), link: 'https://vf.slack.com/archives/C2/p1700000000000300', channel: '#media'},
+    {id: 'm2', revision: '1', text: 'Great job on the stream', day: '', link: 'https://vf.slack.com/archives/C2/p1700000000000400'}]};
+  window.__writes = [];
+  await boot();
+  const posts = [];
+  w.webkit = {messageHandlers: {chaser: {postMessage: m => posts.push(m)}}};
+  w.vfChaserResult({connected: true, valid: true, message: 'Chaser', rows: []});
+  const tasksBefore = (await (await w.fetch('/dashboard', {method: 'POST', body: '{}'})).json()).remote.length;
+  await show(dayKey(1));
+  await sleep(60);
+  const entries = [...d.querySelectorAll('.calAgenda .calEntry.review')];
+  eq(entries.length, 1, 'one review item (the undated message isn’t on the calendar)');
+  eq(d.querySelectorAll('.calItem.review').length, 2, 'in the day and in the agenda, nowhere else');
+  const entry = entries[0];
+  ok(/For review/.test(entry.textContent) && /tentative/.test(entry.textContent), 'marked tentative: ' + entry.textContent);
+  ok(entry.querySelector('.calFlag.tentative'), 'with its own mark');
+  ok(/#media/.test(entry.textContent), 'where it was said');
+  ok(entry.querySelector('[data-focus="open:review:m1"]'), 'a link to the original');
+  const css = w.getComputedStyle(entry.querySelector('.calItem'));
+  ok(css.borderStyle.includes('dashed'), 'looks different from confirmed items');
+  // Never a task: not on Home, not in My tasks, not counted.
+  dock('My tasks').click();
+  await sleep(40);
+  ok(!/promo/.test(d.getElementById('hubGrid').textContent), 'not in My tasks');
+  d.getElementById('homeNav').click();
+  await sleep(40);
+  ok(!/promo/.test(d.getElementById('hubGrid').textContent), 'not on Home');
+  // The detail says what it is and offers the original and Dismiss.
+  await show(dayKey(1));
+  d.querySelector('.calAgenda .calEntry.review .calItem').click();
+  const pop = d.querySelector('.reviewPop');
+  ok(pop && /Private to you/.test(pop.textContent) && /date only/.test(pop.textContent), 'the detail explains it');
+  eq([...pop.querySelectorAll('button')].map(b => b.textContent), ['Open in Slack', 'Dismiss'], 'review controls');
+  key('Escape');
+  // An edited mention replaces itself, never a second item.
+  window.__review.items[0] = {...window.__review.items[0], revision: '2', text: 'Can you cut the promo by Saturday?'};
+  await w.vf.calendar.reloadReview();
+  eq([...d.querySelectorAll('.calAgenda .calEntry.review .calTitle')].map(t => t.textContent), ['Can you cut the promo by Saturday?'], 'the edit, once');
+  d.querySelector('[data-focus="dismiss:review:m1"]').click();
+  await sleep(40);
+  eq(d.querySelectorAll('.calItem.review').length, 0, 'dismissed');
+  ok(window.__review.dismissed.has('m1'), 'kept by the app (on this Mac)');
+  ok(d.getElementById('hubGrid').contains(d.activeElement), 'focus stays in Calendar');
+  // Relaunch: a new frame reads the same store.
+  await boot();
+  await show(dayKey(1));
+  await sleep(60);
+  eq(d.querySelectorAll('.calItem.review').length, 0, 'none after reloading');
+  const tasksAfter = (await (await w.fetch('/dashboard', {method: 'POST', body: '{}'})).json()).remote.length;
+  eq(tasksAfter, tasksBefore, 'zero new tasks');
+  eq(window.__writes, [], 'zero writes: nothing sent, created or published');
+  eq(posts, [], 'nothing to Chaser');
+});
+
+test('Tight cells show compact markers; roomy cells show names; a packed day lists everything in the agenda', async () => {
+  window.__remote = Array.from({length: 9}, (_, i) => ({key: 'chaser:p' + i, source: 'Chaser', assigned: true, title: 'Packed example with a long name ' + i, due: dayKey(1)}));
+  w.vfChaserResult({connected: true, valid: true, message: 'Chaser', rows: window.__remote});
+  await size(1440, 900);
+  await show(dayKey(1));
+  const cell = d.querySelector(`.calCell[data-day="${dayKey(1)}"]`);
+  const shown = cell.querySelectorAll('.calItem').length, more = cell.querySelector('.calMore');
+  ok(shown >= 1, 'names where there is room: ' + shown);
+  ok(more && +more.textContent.match(/\d+/)[0] === 9 - shown, '+N more counts exactly the rest');
+  ok(cell.scrollHeight <= cell.clientHeight + 1, 'nothing spills out of the day');
+  eq(agendaTitles().length, 9, 'the agenda has every item, titles whole');
+  more.click();
+  ok(d.activeElement?.closest('.calAgenda'), '“more” moves to the agenda');
+  // The smallest window and a six-week month: too short for a name, so markers.
+  window.__remote = window.__remote.map(r => ({...r, due: '2026-08-15'}));
+  w.vfChaserResult({connected: true, valid: true, message: 'Chaser', rows: window.__remote});
+  await size(760, 620);
+  await show('2026-08-15');
+  const tight = d.querySelector('.calCell[data-day="2026-08-15"] .calMarks');
+  ok(tight, 'compact markers in a small window');
+  ok(!d.querySelector('.calCell[data-day="2026-08-15"] .calItem'), 'no clipped names beside them');
+  eq(tight.querySelectorAll('.calMark').length, 3, 'up to three markers');
+  ok(/9/.test(tight.textContent) && /9 items/.test(tight.getAttribute('aria-label')), 'and the count');
+  tight.click();
+  eq(d.querySelectorAll('.dayPop .calItem').length, 9, 'the day list has them all');
+  key('Escape');
+  await size(1440, 900);
+  window.__remote = [];
+  w.vfChaserResult({connected: true, valid: true, message: 'Chaser', rows: []});
+});
+
+(async () => {
+  let passed = 0;
+  const results = document.getElementById('results');
+  for (const [name, fn] of tests) {
+    const li = document.createElement('li');
+    try { await fn(); li.className = 'pass'; li.textContent = name; passed++; }
+    catch (e) { li.className = 'fail'; li.textContent = name + ': ' + (e?.message || e); }
+    results.append(li);
+  }
+  document.getElementById('summary').textContent = `${passed} of ${tests.length} passed`;
+})();
+</script>
+</body>
+</html>

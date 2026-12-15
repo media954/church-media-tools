@@ -113,23 +113,72 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         (person["slack_user_id"] as? String) ?? (person["user_id"] as? String) ?? (person["id"] as? String)
     }
 
+    // A channel's display name, or nil. Slack names are lowercase, so an uppercase token such as C0123ABC is a
+    // raw conversation ID: never shown (the page falls back to "Slack").
+    nonisolated static func channelName(_ channel: Row) -> String? {
+        guard var name = (channel["name"] as? String)?.trimmingCharacters(in:.whitespacesAndNewlines) else { return nil }
+        if name.hasPrefix("#") { name.removeFirst() }
+        guard !name.isEmpty, name.range(of:"^[A-Z][A-Z0-9]{6,}$", options:.regularExpression) == nil else { return nil }
+        return name
+    }
+
+    // "assigned" marks a row whose assignment to this member was checked here, by Slack member ID among the
+    // task's assignees (self-assignments included). Home and My tasks show only rows carrying it.
     nonisolated static func project(_ task: Row, member: String) -> Row? {
-        guard let id = task["id"] as? String, !id.isEmpty,
+        guard !member.isEmpty, let id = task["id"] as? String, !id.isEmpty,
               let title = task["summary"] as? String,
-              let people = task["assignees"] as? [Row],
-              let me = people.first(where: { identity($0) == member }),
+              let people = (task["assignees"] as? [Any])?.compactMap({ $0 as? Row }),
+              let me = people.first(where: { Self.identity($0) == member }),
               me["completed_at"] as? String == nil, task["completed_at"] as? String == nil,
               me["completed"] as? Bool != true, task["completed"] as? Bool != true else { return nil }
-        var row: Row = ["key":"chaser:"+id,"source":"Chaser","title":title,
+        var row: Row = ["key":"chaser:"+id,"source":"Chaser","title":title,"assigned":true,
                         "due":task["due_date"] as? String ?? ""]
         // Only when Chaser says so: a missing field is unknown, not "waiting to be acknowledged".
         if let acknowledged = me["has_acknowledged"] as? Bool { row["acknowledged"] = acknowledged }
-        if let channel = task["channel"] as? Row, let name = channel["name"] as? String { row["channel"] = name }
+        if let channel = task["channel"] as? Row, let name = Self.channelName(channel) { row["channel"] = name }
         if let link = task["link"] as? String, let url = URL(string:link),
            url.scheme == "https", let host = url.host, host == "slack.com" || host.hasSuffix(".slack.com") {
             row["link"] = link
         }
         return row
+    }
+
+    // Every page of tasks.list?assigned_to_me as this member's open assignments, once each by task ID. A null or
+    // malformed sibling (no ID, summary or assignees) is skipped, never fatal to the rest. The member is found
+    // from an unambiguous solo assignment when blank, and every usable task must include it.
+    nonisolated static func assignments(_ tasks:[Any], member start:String) throws -> (rows:[Row], member:String) {
+        var usable:[(task:Row, ids:Set<String>)] = []
+        for item in tasks {
+            guard let task = item as? Row, let id = task["id"] as? String, !id.isEmpty, task["summary"] is String,
+                  let people = task["assignees"] as? [Any] else { continue }
+            let ids = Set(people.compactMap { person -> String? in
+                guard let row = person as? Row else { return nil }
+                return Self.identity(row)
+            })
+            if !ids.isEmpty { usable.append((task:task, ids:ids)) }
+        }
+        var member = start
+        // Only infer identity from an unambiguous, individually assigned task.
+        if member.isEmpty, let solo = usable.first(where: { $0.ids.count == 1 }), let only = solo.ids.first { member = only }
+        guard usable.allSatisfy({ $0.ids.contains(member) }) else { throw Failure.identity }
+        var rows:[Row] = [], seen = Set<String>()
+        for entry in usable {
+            if let row = Self.project(entry.task, member:member), let key = row["key"] as? String, seen.insert(key).inserted {
+                rows.append(row)
+            }
+        }
+        return (rows, member)
+    }
+
+    // Rows from the sealed snapshot. They were projected for this key and member, so they keep their assignment
+    // mark; anything without a Chaser key and a title is dropped.
+    nonisolated static func restored(_ rows:[Row]) -> [Row] {
+        rows.compactMap { item -> Row? in
+            guard let key = item["key"] as? String, key.hasPrefix("chaser:"), key.count > 7, item["title"] is String else { return nil }
+            var row = item
+            row["assigned"] = true
+            return row
+        }
     }
 
     // Build only the fields the user approved. Chaser keeps omitted fields, including due_time.
@@ -175,32 +224,16 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 
     // Returns the open assignments and the member they were matched to (found from a solo task if blank).
     private func list(key:String, member start:String) async throws -> (rows:[Row], member:String) {
-        var result:[Row] = [], seen = Set<String>(), cursors = Set<String>()
+        var cursors = Set<String>()
         var params:Row = ["assigned_to_me":true,"include_completed":false,"limit":50]
-        var assigned:[Row] = []
-        var member = start
+        var assigned:[Any] = []
         repeat {
             let page = try await request("list",params,key:key)
-            guard let tasks = page["tasks"] as? [Row] else { throw Failure.format }
+            guard let tasks = page["tasks"] as? [Any] else { throw Failure.format }
             assigned.append(contentsOf:tasks)
             let meta = page["response_metadata"] as? Row
             guard let cursor = meta?["next_cursor"] as? String, !cursor.isEmpty else {
-                let groups = try assigned.map { task -> Set<String> in
-                    guard let people = task["assignees"] as? [Row], !people.isEmpty,
-                          task["summary"] is String, task["id"] is String else { throw Failure.format }
-                    let ids = Set(people.compactMap(Self.identity))
-                    guard !ids.isEmpty else { throw Failure.format }
-                    return ids
-                }
-                // Only infer identity from an unambiguous, individually assigned task.
-                if member.isEmpty, let solo = groups.first(where: { $0.count == 1 }), let only = solo.first { member = only }
-                guard groups.allSatisfy({ $0.contains(member) }) else { throw Failure.identity }
-                for task in assigned {
-                    if let row = Self.project(task,member:member), let id = row["key"] as? String, seen.insert(id).inserted {
-                        result.append(row)
-                    }
-                }
-                return (result, member)
+                return try Self.assignments(assigned, member:start)
             }
             guard cursors.insert(cursor).inserted, cursors.count < 100 else { throw URLError(.badServerResponse) }
             params["cursor"] = cursor
@@ -295,9 +328,9 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
             }
             key = pair[0]; member = pair[1]; savedMember = member
             valid = false
-            rows = UserDefaults.standard.data(forKey:Self.snapshot).flatMap {
+            rows = Self.restored(UserDefaults.standard.data(forKey:Self.snapshot).flatMap {
                 Self.unseal($0, token:key, member:member)
-            } ?? []
+            } ?? [])
             useKey = key; useMember = member
         }
         guard !useKey.isEmpty else { report(message); return }

@@ -23,35 +23,44 @@
   --primary: #f2f2f3;
   --primary-ink: #18181a;
   --timeline: #d6d6da;
-  --danger: #ef8a7d;
+  --danger: #f58c7f;
   --danger-surface: #3b2422;
+  /* Status colours (1.37): coral for overdue and failing, green for done, amber for a warning. They follow
+     Settings › Appearance › Brightness and Saturation like the accent, but never its hue, and keep a band of
+     colourfulness so they stay told apart and readable. Always shown beside text or an icon, never alone. */
+  --overdue: #f58c7f;
+  --success: #96d987;
+  --warning: #e8a86f;
+  /* Fixed interface timing. Motion no longer has a Speed setting (1.37); the view handoffs time themselves. */
+  --hover-time: 190ms;
+  --view-time: 420ms;
   --top: 56px;
   --workspace-width: clamp(960px, 87vw, 1480px);
   --panel-gap: clamp(12px, 1vw, 20px);
   --panel-pad: clamp(16px, 1.3vw, 24px);
-  /* Accent: the selected tab, focus rings and highlights. Blue is the default; Settings › Appearance
-     offers three more with the same OKLCH lightness and similar chroma, rotated in hue. Status
-     colours (saved, failed, danger) never follow the accent. */
-  --accent: #aebcf7;
-  --accent-surface: #30364c;
-  --accent-hover: #3a4260;
+  /* Accent: the selected tab, focus rings, today and highlights. A luminous mint by default (1.37); Settings ›
+     Appearance turns its hue and sets its brightness and saturation. Status colours never take its hue. */
+  --accent: #64eab7;
+  --accent-surface: #1f3d33;
+  --accent-hover: #27493d;
 }
-/* Accent (Settings › Appearance): one hue, 0–359, at the lightness and colourfulness every accent shared
-   before (the six named colours differed only in hue). 274 is the original blue. */
+/* Accent (Settings › Appearance): one hue, 0–359, at one lightness and colourfulness. 165 is the mint of 1.37;
+   274 is the blue every version before it used (the Classic palette). */
 @supports (color: oklch(0 0 0)) {
   :root {
-    --accent-hue: 274;
-    --accent: oklch(.805 .086 var(--accent-hue));
-    --accent-surface: oklch(.337 .04 var(--accent-hue));
-    --accent-hover: oklch(.385 .052 var(--accent-hue));
+    --accent-hue: 165;
+    --base-accent: oklch(.85 .14 var(--accent-hue));
+    --accent: oklch(.85 .14 var(--accent-hue));
+    --accent-surface: oklch(.337 .064 var(--accent-hue));
+    --accent-hover: oklch(.385 .084 var(--accent-hue));
   }
 }
 /* Grey tone (Settings › Appearance): one hue (--grey-hue, 0–359) tints every grey surface. Each surface keeps
-   the lightness of the original cool greys and a small, rising colourfulness, so contrast holds at every hue
-   and the tint reads as a tone, not a colour. 286 is the original cool grey. */
+   the lightness of the original greys and a small, rising colourfulness, so contrast holds at every hue
+   and the tint reads as a tone, not a colour. 250 is the cool charcoal of 1.37; 286 the earlier cool grey. */
 @supports (color: oklch(0 0 0)) {
   :root {
-    --grey-hue: 286;
+    --grey-hue: 250;
     --bg-tone: oklch(.205 .006 var(--grey-hue));
     --bg: var(--bg-tone);
     --panel-tone: oklch(.228 .0085 var(--grey-hue));
@@ -72,9 +81,9 @@
     --focus-border: var(--focus-border-tone);
     --screen-tone: oklch(.179 .006 var(--grey-hue));
     --screen: var(--screen-tone);
-    --ink-tone: oklch(.95 .005 var(--grey-hue));
+    --ink-tone: oklch(.965 .004 var(--grey-hue));
     --ink: var(--ink-tone);
-    --muted-tone: oklch(.725 .018 var(--grey-hue));
+    --muted-tone: oklch(.75 .022 var(--grey-hue));
     --muted: var(--muted-tone);
   }
 }
@@ -96,10 +105,32 @@
     --screen: oklch(from var(--screen-tone) calc(l + var(--lightness) * 0.0009) calc(c * var(--tint, 1)) h);
     --ink: oklch(from var(--ink-tone) calc(l + var(--ink-adjust, 0)) c h);
     --muted: oklch(from var(--muted-tone) calc(l + max(0, var(--lightness)) * 0.0006 + var(--ink-adjust, 0)) c h);
-    --accent: oklch(from var(--base-accent, #aebcf7) clamp(.76, calc(l * var(--brightness, 1)), .96) calc(c * var(--saturation, 1)) h);
+    --accent: oklch(from var(--base-accent, #64eab7) clamp(.76, calc(l * var(--brightness, 1)), .96) calc(c * var(--saturation, 1)) h);
     --accent-surface: oklch(from var(--accent) .337 calc(c * .46) h);
     --accent-hover: oklch(from var(--accent) .385 calc(c * .6) h);
+    /* Brightness and Saturation reach the status colours too, within bounds that keep them readable on every
+       background and distinct from each other (a band on colourfulness and on lightness). */
+    --overdue: oklch(from oklch(.76 .13 28) clamp(.74, calc(l * var(--brightness, 1)), .86) clamp(.08, calc(c * var(--saturation, 1)), .16) h);
+    --success: oklch(from oklch(.82 .13 140) clamp(.74, calc(l * var(--brightness, 1)), .9) clamp(.08, calc(c * var(--saturation, 1)), .16) h);
+    --warning: oklch(from oklch(.8 .12 65) clamp(.74, calc(l * var(--brightness, 1)), .88) clamp(.07, calc(c * var(--saturation, 1)), .16) h);
+    --danger: var(--overdue);
+    --danger-surface: color-mix(in oklab, var(--overdue) 16%, var(--card));
   }
+}
+/* The shared frame's names (1.37), for Home, My tasks and Calendar and every page after them. They follow
+   Settings › Appearance; the older names (--bg, --card, --ink, --muted, --danger) keep working.
+   --canvas     the page                      --surface   a raised panel or card
+   --text       primary text (near-white)     --text-2    secondary text (cooler, quieter)
+   --accent     where you are, today, focus   --accent-surface / --accent-hover  its quiet fills
+   --overdue    late dates (coral)            --success / --warning  done and needs-a-look
+   --hairline   a subtle divider between rows (use instead of a strong line between every row) */
+:root {
+  --canvas: var(--bg);
+  --surface: var(--card);
+  --text: var(--ink);
+  --text-2: var(--muted);
+  --overdue-surface: color-mix(in srgb, var(--overdue) 14%, transparent);
+  --hairline: color-mix(in srgb, var(--line) 55%, transparent);
 }
 /* One very soft glow for deliberately coloured UI, from the colour in use: 4px, no spread, about 10%.
    --glow follows the accent; --glow-own and --glow-text follow the element's own colour (currentColor),
@@ -122,10 +153,17 @@ body {
 button, input, select { font: inherit; color: inherit; }
 /* Interface chrome isn't text to select: dragging across the header or a button shouldn't highlight
    words. Fields, paths, status messages, transcripts and error details stay selectable and copyable. */
-.topbar, button, summary, label, .toggle, .pager, .rail, .ticks, .metrics, .section-label, img, svg {
+.topbar, button, summary, label, .toggle, .pager, .rail, .ticks, .metrics, .section-label, img, svg,
+nav, h1, .page-head, .empty-state, .section-head, .hubHeading, #hubDate, .hubGroup, .hubLabel, .calWeekdays,
+.calPeriod, .tab-glider, .vfLetters, .vfOutgoing {
   -webkit-user-select: none; user-select: none;
 }
-input, textarea, pre, [role=status], .stage-detail { -webkit-user-select: text; user-select: text; }
+/* Copyable things stay selectable inside any of those: fields, logs and transcripts, status and error text, and
+   anything marked .selectable (a path, a URL). */
+input, textarea, pre, code, [role=status], [role=alert], [contenteditable=true], .stage-detail, .selectable,
+.source-text, .result-problem, .login-error, #hexError, .hubRenderError, .hubPopProblem {
+  -webkit-user-select: text; user-select: text;
+}
 button, input:not([type=checkbox]):not([type=range]), select {
   min-height: 34px;
   padding: 6px 11px;
@@ -174,7 +212,7 @@ input:focus-visible, select:focus-visible { outline: none; border-color: var(--a
 input::placeholder { color: var(--muted); }
 input[type=checkbox], progress { accent-color: var(--timeline); }
 input[type=range]:focus-visible { outline: 2px solid var(--accent); box-shadow: none; }
-[aria-invalid=true] { border-color: #e07a6e !important; }
+[aria-invalid=true] { border-color: var(--danger) !important; }
 .hidden { display: none !important; }
 .muted, small { color: var(--muted); }
 img { display: block; }
@@ -302,6 +340,18 @@ button.icon-button.active, button.icon-button.active:hover:not(:disabled) { back
   background: var(--card); border: 1px solid var(--line-strong); border-radius: 12px;
   transition: border-color .25s ease, background-color .25s ease, box-shadow .35s ease;
 }
+/* Paste a link: under the pointer the bar grows a touch (1.015×) in place. Only its backdrop scales (a copy of its
+   fill and edge drawn behind it), so the field, its caret, its text and the buttons never move or blur and nothing
+   around it reflows. Reduced motion: no growth. */
+.link-form { isolation: isolate; }
+.link-form::before {
+  content: ""; position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none;
+  background: inherit; border: inherit; transform: scale(1);
+  transition: transform .36s cubic-bezier(.2,.7,.2,1);
+}
+.link-form:hover:not(:has(#url:disabled))::before { transform: scale(1.015); }
+@media (prefers-reduced-motion: reduce) { .link-form:hover:not(:has(#url:disabled))::before { transform: none; } }
+.quietMotion .link-form:hover:not(:has(#url:disabled))::before { transform: none; }
 /* Typing in the link bar: no hard outline. The whole bar warms slightly toward the accent, lifts on a
    soft shadow, a thin accent line grows from the middle along its foot, and the link icon tilts and
    takes the accent. The Load button keeps its own ring for the keyboard. */
@@ -345,8 +395,8 @@ button.icon-button.active, button.icon-button.active:hover:not(:disabled) { back
 .batch-item small { color: var(--muted); overflow-wrap: anywhere; }
 .batch-item button { min-height: 28px; font-size: 12px; }
 .batch-item.running small { color: var(--ink); }
-.batch-item.done small { color: #8fcf9a; }
-.batch-item.failed small { color: #e0a36e; }
+.batch-item.done small { color: var(--success); }
+.batch-item.failed small { color: var(--warning); }
 
 /* The video takes the spare height; the trim tools never shrink. When a window is too short for
    both, the page scrolls instead of letting them overlap. */
@@ -466,12 +516,12 @@ summary:hover { color: var(--ink); }
 #destination, #lyricSource { min-width: 0; text-overflow: ellipsis; color: var(--ink); }
 .scroll-list { flex: 0 1 auto !important; min-height: 0; overflow: auto; overflow-x: hidden; }
 .card.list { padding: 4px 16px; }
-.history-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.history-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--hairline); }
 .history-item:last-child { border-bottom: 0; }
 .history-item > div { flex: 1; min-width: min(200px, 100%); overflow-wrap: anywhere; }
 .history-item strong, .history-item small { display: block; }
 .history-item strong { font-weight: 500; }
-.history-item .row-note { color: #e0a36e; }
+.history-item .row-note { color: var(--warning); }
 .history-item .row-note:empty { display: none; }
 .update-card { display: grid; gap: 14px; }
 .update-text { display: grid; gap: 4px; }
@@ -505,31 +555,35 @@ summary:hover { color: var(--ink); }
 .tone-control { min-width: 0; }
 /* The hue sliders' tracks show every colour they can pick, at the brightness they'll be used at; the knob
    takes the picked colour, grows a little while held and springs back. */
-#accentHue, #greyHue, #lightness {
+.appearance-card input[type=range] {
   display: block; width: 100%; height: 24px; margin: 0; padding: 0; cursor: pointer;
   -webkit-appearance: none; appearance: none; background: transparent;
+  --track: linear-gradient(to right, var(--control-hover), var(--focus-border)); --knob: var(--ink);
 }
-#accentHue { --track: linear-gradient(to right, oklch(.805 .086 0), oklch(.805 .086 60), oklch(.805 .086 120),
-  oklch(.805 .086 180), oklch(.805 .086 240), oklch(.805 .086 300), oklch(.805 .086 360)); --knob: var(--accent); }
+#accentHue { --track: linear-gradient(to right, oklch(.85 .14 0), oklch(.85 .14 60), oklch(.85 .14 120),
+  oklch(.85 .14 180), oklch(.85 .14 240), oklch(.85 .14 300), oklch(.85 .14 360)); --knob: var(--accent); }
 #greyHue { --track: linear-gradient(to right, oklch(.42 .045 0), oklch(.42 .045 60), oklch(.42 .045 120),
   oklch(.42 .045 180), oklch(.42 .045 240), oklch(.42 .045 300), oklch(.42 .045 360)); --knob: var(--control-hover); }
 #lightness { --track: linear-gradient(to right, #0c0c0d, #3d3d42); --knob: var(--ink); }
-#accentHue::-webkit-slider-runnable-track, #greyHue::-webkit-slider-runnable-track, #lightness::-webkit-slider-runnable-track {
+/* Brightness runs dim to bright and Saturation grey to vivid, both in the current accent's hue. */
+#look-brightness { --track: linear-gradient(to right, oklch(from var(--base-accent) .6 c h), oklch(from var(--base-accent) .97 c h)); --knob: var(--accent); }
+#look-saturation { --track: linear-gradient(to right, oklch(from var(--base-accent) .82 .03 h), oklch(from var(--base-accent) .82 .2 h)); --knob: var(--accent); }
+.appearance-card input[type=range]::-webkit-slider-runnable-track {
   height: 8px; border-radius: 4px; background: var(--track); box-shadow: inset 0 0 0 1px #ffffff1f;
 }
-#accentHue::-moz-range-track, #greyHue::-moz-range-track, #lightness::-moz-range-track { height: 8px; border-radius: 4px; background: var(--track); }
-#accentHue::-webkit-slider-thumb, #greyHue::-webkit-slider-thumb, #lightness::-webkit-slider-thumb {
+.appearance-card input[type=range]::-moz-range-track { height: 8px; border-radius: 4px; background: var(--track); }
+.appearance-card input[type=range]::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none; width: 20px; height: 20px; margin-top: -6px; border-radius: 50%;
   background: var(--knob); border: 3px solid var(--ink); box-shadow: 0 2px 6px #0009;
   transition: transform .28s cubic-bezier(.34, 1.56, .64, 1);
 }
-#accentHue::-moz-range-thumb, #greyHue::-moz-range-thumb, #lightness::-moz-range-thumb {
+.appearance-card input[type=range]::-moz-range-thumb {
   width: 14px; height: 14px; border-radius: 50%; background: var(--knob); border: 3px solid var(--ink);
 }
-:is(#accentHue, #greyHue, #lightness):hover::-webkit-slider-thumb { transform: scale(1.08); }
-:is(#accentHue, #greyHue, #lightness):active::-webkit-slider-thumb { transform: scale(1.22); transition-duration: .12s; }
-:is(#accentHue, #greyHue, #lightness):focus-visible { outline: none; }
-:is(#accentHue, #greyHue, #lightness):focus-visible::-webkit-slider-thumb {
+.appearance-card input[type=range]:hover::-webkit-slider-thumb { transform: scale(1.08); }
+.appearance-card input[type=range]:active::-webkit-slider-thumb { transform: scale(1.22); transition-duration: .12s; }
+.appearance-card input[type=range]:focus-visible { outline: none; box-shadow: none; }
+.appearance-card input[type=range]:focus-visible::-webkit-slider-thumb {
   box-shadow: 0 0 0 3px var(--accent-surface), 0 0 0 5px var(--accent), 0 2px 6px #0009;
 }
 .lightness-control, .hue-control { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
@@ -745,6 +799,12 @@ summary:hover { color: var(--ink); }
 /* History is one panel that fits the window: the page stays put and the list scrolls inside it, with a
    scroll bar that's always shown so you can see where you are. */
 #historyTab.page { height: 100%; min-height: 0; }
+/* At full size History and Captions keep a readable measure: a row's title and its actions stay within one
+   glance instead of at opposite edges of the display. */
+@media (min-width: 1280px) {
+  #historyTab.page { max-width: 1120px; }
+  #lyricsTab.page { max-width: 1280px; }
+}
 #historyTab > #historyList {
   flex: 1 1 0; min-height: 140px; overflow-y: auto; overscroll-behavior: contain; padding-right: 6px;
 }
@@ -884,8 +944,8 @@ button.primary:not(:disabled) { box-shadow: var(--glow-own); }
 .topbar-end .tabs button.active .tab-icon, .topbar-end button.icon-button.active svg { color: var(--accent); filter: none; }
 .topbar-end button.icon-button:hover:not(:disabled) { color: var(--ink); }
 button.primary:hover:not(:disabled) { box-shadow: 0 8px 20px -10px #ffffff80; }
-#lightness::-webkit-slider-thumb { box-shadow: 0 2px 6px #0009, var(--glow); }
-#lightness::-moz-range-thumb { box-shadow: var(--glow); }
+.appearance-card input[type=range]::-webkit-slider-thumb { box-shadow: 0 2px 6px #0009, var(--glow); }
+.appearance-card input[type=range]::-moz-range-thumb { box-shadow: var(--glow); }
 .loader-progress { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 12%, transparent)); }
 
 @media (prefers-reduced-motion: reduce) {
@@ -988,17 +1048,25 @@ body.tools-running #lyricsNav .tab-icon { color: var(--accent); animation: jobPu
 #historyList .history-item button:hover:not(:disabled) { border-color: var(--line-strong); background: var(--control-hover); }
 
 
-/* Share a fixed height across the three sections. Fade controls before the closing edge reaches them. */
+/* Appearance (1.37): a live preview, then three sections sharing one fixed area (one open at a time, so the card
+   never changes size), then Reduce motion and Reset. In a narrow card the preview is a strip above the sections;
+   in a wide one it stands beside them, so a slider and its effect are seen together. Controls fade before the
+   closing edge reaches them. */
 .appearance-card {
-  display: flex; flex-direction: column; height: clamp(408px, 54vh, 466px);
-  min-width: 0; overflow: hidden; overflow-anchor: none;
+  height: clamp(440px, 58vh, 520px); min-width: 0; overflow: hidden; overflow-anchor: none;
+  container: look / inline-size;
 }
+.lookFrame {
+  height: 100%; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto auto; gap: 8px;
+}
+.lookControls { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .appearance-card .lookToggle {
   flex: 0 0 34px; width: 100%; justify-content: space-between; padding: 0 4px;
   border: 0; border-radius: 0; background: transparent; transform: none;
   font-size: 14px; font-weight: 600; color: var(--muted);
 }
-.appearance-card .lookToggle + .lookBody + .lookToggle { border-top: 1px solid var(--line); }
+.appearance-card .lookToggle + .lookBody + .lookToggle { border-top: 1px solid var(--hairline); }
 .appearance-card .lookToggle:is(:hover,:active,:focus-visible,[aria-expanded=true]) {
   color: var(--ink); background: transparent; transform: none;
 }
@@ -1006,7 +1074,7 @@ body.tools-running #lyricsNav .tab-icon { color: var(--accent); animation: jobPu
 .lookToggle::after {
   content: ""; width: 7px; height: 7px; margin-right: 5px;
   border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor;
-  transform: rotate(-45deg); transition: transform var(--hover-time,.19s) ease;
+  transform: rotate(-45deg); transition: transform var(--hover-time) ease;
 }
 .lookToggle[aria-expanded=true]::after { color: var(--accent); transform: rotate(45deg); }
 .lookBody {
@@ -1017,32 +1085,130 @@ body.tools-running #lyricsNav .tab-icon { color: var(--accent); animation: jobPu
 .lookBody > * { margin: 0 6px clamp(4px, .8vh, 9px) 4px; }
 .lookBody > :first-child { margin-top: 6px; }
 .lookBody > :last-child { margin-bottom: 4px; }
-.lookBody > .muted { font-size: 12px; line-height: 1.4; }
-#paletteDetails > * { margin-bottom: 15px; }
-#appearanceStatus { flex: none; }
+#appearanceStatus { margin: 0; }
 /* Keep slider widths fixed when Reset appears or a value gains a digit. */
-.appearance-card .appearance-row { grid-template-columns: clamp(104px,10vw,126px) minmax(0,1fr); gap: 8px; }
+.appearance-card .appearance-row { grid-template-columns: clamp(92px,9vw,118px) minmax(0,1fr); gap: 8px; min-height: 30px; }
+.appearance-row > .rowLabel { font-size: 14px; font-weight: 600; }
 .appearance-card :is(.hue-control,.lightness-control) {
   display: grid; grid-template-columns: minmax(0,1fr) 48px 54px; gap: 6px; align-items: center;
 }
 .appearance-card .lightness-control { align-items: start; }
 .appearance-card output { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; text-align: right; line-height: 26px; }
 .appearance-card input[type=range] { width: 100%; min-width: 0; padding: 0; margin: 0; accent-color: var(--accent); cursor: pointer; }
-.paletteTools, .motionChoice { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.paletteTools select { min-width: 136px; }
+.paletteTools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 #accentWell { width: 40px; height: 32px; padding: 2px; cursor: pointer; }
 #accentHex { width: 108px; font: 13px ui-monospace, monospace; }
 #hexError { color: var(--danger); }
-.motionChoice input { accent-color: var(--accent); }
+
+/* Presets: a dot of each palette's accent on its own background. The chosen one has a ring in the text colour
+   (it shows with any accent); the keyboard ring is the accent, outside it. Arrow keys move between them. */
+.presetChips { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.preset {
+  position: relative; flex: none; width: 24px; height: 24px; border-radius: 50%; cursor: pointer;
+  background: radial-gradient(circle, var(--pv-a) 0 37%, var(--pv-bg) 41%); box-shadow: inset 0 0 0 1px #ffffff2e;
+  transition: box-shadow .16s ease, transform .2s ease;
+}
+.preset input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.preset:hover:not(:has(:disabled)) { transform: scale(1.08); }
+.preset:has(:checked) { box-shadow: inset 0 0 0 1px #ffffff2e, 0 0 0 2px var(--card), 0 0 0 3.5px var(--ink); }
+.preset:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 5px; }
+.preset:has(:disabled) { opacity: .3; cursor: default; }
+.preset:has(:disabled) input { cursor: default; }
+.preset[data-preset=Mint] { --pv-a: oklch(.85 .14 165); --pv-bg: oklch(.205 .006 250); }
+.preset[data-preset=Classic] { --pv-a: oklch(.805 .086 274); --pv-bg: oklch(.205 .006 286); }
+.preset[data-preset=Graphite] { --pv-a: oklch(.805 .056 274); --pv-bg: oklch(.205 0 0); }
+.preset[data-preset=Midnight] { --pv-a: oklch(.805 .086 262); --pv-bg: oklch(.151 .011 260); }
+.preset[data-preset=Frost] { --pv-a: oklch(.805 .073 208); --pv-bg: oklch(.241 .009 230); }
+.preset[data-preset=Custom] {
+  background: radial-gradient(circle, var(--pv-bg, #1d1f22) 0 30%, transparent 33%),
+    conic-gradient(oklch(.8 .12 0), oklch(.8 .12 90), oklch(.8 .12 180), oklch(.8 .12 270), oklch(.8 .12 360));
+}
+#presetName { margin-left: 4px; color: var(--muted); font-size: 13px; }
+
+/* The preview: the app in miniature, drawn only with the shared colour names, so it is always the real result. */
+.lookPreview {
+  min-width: 0; min-height: 0; overflow: hidden; display: grid; grid-template-rows: auto minmax(0, 1fr); align-content: start;
+  border-radius: 10px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink); font-size: 11.5px; line-height: 1.3; pointer-events: none;
+  -webkit-user-select: none; user-select: none;
+}
+.pvBar {
+  display: grid; grid-template-columns: 1fr auto auto auto 1fr; align-items: center; gap: 2px;
+  padding: 5px 8px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.pvLogo { width: 11px; height: 11px; border-radius: 3px; background: var(--ink); opacity: .8; }
+.pvTab { position: relative; padding: 2px 7px; border-radius: 6px; color: var(--muted); font-weight: 600; font-size: 10.5px; }
+.pvTab.pvOn { color: var(--accent); background: color-mix(in srgb, var(--accent-surface) calc(var(--highlight, 1) * 100%), transparent); }
+.pvTab.pvOn::after {
+  content: ""; position: absolute; left: 7px; right: 7px; bottom: -5px; height: 2px; border-radius: 2px;
+  background: var(--accent); box-shadow: var(--glow);
+}
+.pvBody { display: grid; align-content: start; padding: 8px 12px 10px; min-width: 0; }
+.pvHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.pvHead b { display: block; font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
+.pvHead small { display: block; color: var(--muted); font-size: 10.5px; }
+.pvButton { flex: none; padding: 3px 8px; border-radius: 6px; background: var(--primary); color: var(--primary-ink); font-weight: 600; font-size: 10.5px; }
+.pvRow { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-top: 1px solid var(--hairline); }
+.pvRow span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pvRow em { flex: none; font-style: normal; font-weight: 600; }
+.pvOverdue { color: var(--overdue); }
+.pvToday { color: var(--accent); }
+.pvDone { color: var(--success); }
+.pvFoot { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.pvFocus { padding: 2px 8px; border-radius: 6px; background: var(--control); outline: 2px solid var(--accent); outline-offset: 2px; }
+.pvLink { color: var(--muted); }
+.pvSwitch { position: relative; width: 24px; height: 14px; margin-left: auto; border-radius: 7px; background: var(--accent); box-shadow: var(--glow); }
+.pvSwitch::after { content: ""; position: absolute; top: 2px; right: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--primary-ink); }
+/* A narrow card keeps the preview to a strip: the bar and the two dates that matter most. */
+.pvHead, .pvFoot, .pvRow:nth-of-type(n+4) { display: none; }
+.pvRow:nth-of-type(2) { border-top: 0; }
+@media (min-height: 860px) {
+  .pvHead { display: flex; }
+  .pvRow:nth-of-type(n+4) { display: flex; }
+  .pvRow:nth-of-type(2) { border-top: 1px solid var(--hairline); }
+}
+
+.lookFoot {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px 12px;
+  padding: 7px 4px 0; border-top: 1px solid var(--hairline);
+}
+.lookMotion { min-width: 0; gap: 10px; cursor: pointer; font-size: 13.5px; font-weight: 600; white-space: normal; line-height: 1.25; }
+.lookMotion > span { display: grid; min-width: 0; }
+.lookMotion small { font-size: 11.5px; font-weight: 400; }
+#resetLook { flex: none; }
+#resetLook { min-height: 28px; padding: 2px 10px; font-size: 12.5px; }
+
+/* Wide: the preview beside the sections, at full height, with every row of it. */
+@container look (min-width: 600px) {
+  .lookFrame { grid-template-columns: minmax(200px, 38%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto; gap: 10px 22px; }
+  .lookPreview { grid-row: 1 / -1; font-size: 12px; }
+  .pvBody { padding: 14px 14px 12px; }
+  .pvHead, .pvFoot { display: flex; }
+  .pvHead { margin-bottom: 10px; }
+  .pvHead b { font-size: 16px; }
+  .pvRow:nth-of-type(n+4) { display: flex; }
+  .pvRow { padding-block: 8px; }
+  .pvRow:nth-of-type(2) { border-top: 1px solid var(--hairline); }
+  .pvFoot { margin-top: 14px; }
+  .appearance-card .appearance-row { grid-template-columns: 96px minmax(0,1fr); }
+}
+/* A large window: Settings takes a little more width for Appearance, and the card is only as tall as its
+   tallest section, so neither the preview nor the controls float in empty space. */
+@media (min-width: 1440px) and (min-height: 840px) {
+  #updatesTab { max-width: 1320px; grid-template-columns: minmax(0, .74fr) minmax(0, 1.26fr); }
+  .appearance-card { height: 400px; }
+  .pvBody { grid-template-rows: auto auto auto auto 1fr; }
+  .pvRow { padding-block: 10px; }
+  .pvFoot { align-self: end; }
+}
 .quietMotion *, .quietMotion *::before, .quietMotion *::after {
   transition: none !important; animation: none !important; scroll-behavior: auto !important;
 }
 .quietMotion .topbar :is(.tab-label,.gear-icon,.tab-icon), .quietMotion #hubNav .hubFace { transform: none !important; }
 
 @media (max-width: 960px) {
-  .appearance-card .appearance-row > label { font-size: 13px; }
+  .appearance-card .appearance-row > :is(label,.rowLabel) { font-size: 13px; }
   .appearance-card .paletteTools { gap: 6px; }
-  .paletteTools select { min-width: 94px; }
   #resetLook { font-size: 12px; padding: 4px 6px; }
   .appearance-card output { font-size: 12px; }
   #hexError { font-size: 11px; }
@@ -1050,7 +1216,7 @@ body.tools-running #lyricsNav .tab-icon { color: var(--accent); animation: jobPu
 /* Recent downloads use compact rows. Keep the Captions picker independent. */
 #recentList { grid-template-columns: minmax(0,1fr); gap: 0; border-top: 1px solid var(--line); }
 #recentList .recent {
-  padding: 0 8px; height: 42px; border: 0; border-bottom: 1px solid var(--line);
+  padding: 0 8px; height: 42px; border: 0; border-bottom: 1px solid var(--hairline);
   border-radius: 0; background: transparent; transform: none; box-shadow: none;
 }
 #recentList .recent:hover:not(:disabled) { background: var(--card); transform: none; }
@@ -1077,6 +1243,13 @@ body.tools-running #lyricsNav .tab-icon { color: var(--accent); animation: jobPu
    a copy in the content's place (in its own shadow tree, styled there), behind the new view. */
 .vfLettering { color: transparent !important; text-shadow: none !important; }
 .vfLetters { position: fixed; z-index: 6; overflow: hidden; pointer-events: none; contain: layout style; }
-.vfLetters > span { position: absolute; margin: 0; padding: 0; white-space: pre; will-change: transform, opacity; }
+.vfLetters > span { position: absolute; margin: 0; padding: 0; white-space: pre; will-change: transform, opacity;
+  font-synthesis: none; }
+/* Hover and focus: the same smooth deceleration as the views, quick and with no overshoot, at fixed times. */
+button {
+  transition: background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .2s ease,
+              transform .24s cubic-bezier(.2,.7,.2,1);
+}
+.tab-label { transition: transform .19s cubic-bezier(.2,.7,.2,1); }
 .vfOutgoing { position: absolute; z-index: -1; margin: 0; pointer-events: none; }
 .quietMotion :is(.vfLetters, .vfOutgoing) { display: none; }
