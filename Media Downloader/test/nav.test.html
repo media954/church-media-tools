@@ -237,13 +237,15 @@ test('Every page and every Home view animates in, and Home moves its rows, not o
   d.getAnimations().forEach(a => a.finish());
 });
 
-test('Headings keep natural text, icon and width through both directions', async () => {
+test('Headings keep natural text, icon and width through both directions; only an aria-hidden copy splits', async () => {
   for (const [id, heading] of [['lyricsNav','lyricsHeading'],['downloadNav','downloadHeading'],['historyNav','historyHeading'],['updatesNav','settingsHeading'],['homeNav','hubTitle']]) {
     const title = d.getElementById(heading);
-    const icon = title.querySelector('svg');
+    const icon = title.querySelector('svg'), nodes = title.childNodes.length;
     click(id);
     const text = title.textContent;
-    ok(text.trim() && !title.querySelector('.tracking-word'), id + ': one readable title');
+    ok(text.trim() && !title.querySelector('.tracking-word, span') && title.childNodes.length === nodes, id + ': one readable title, never split itself');
+    const copy = d.querySelector('.vfLetters[data-role="in"]');
+    ok(copy && copy.getAttribute('aria-hidden') === 'true' && copy.textContent === text.replace(/\s/g, ''), id + ': its letters move on a hidden copy');
     const width = title.getBoundingClientRect().width;
     d.getAnimations().forEach(a => a.finish());
     eq(title.textContent, text, id + ': no text swap at rest');
@@ -609,8 +611,22 @@ test('Church calendar deadlines live only in Calendar: never Home, Upcoming, My 
   click('homeNav');
 });
 
-test('Upcoming: a few date · count pairs from the whole future queue, first title, opens that day in My tasks', async () => {
+// A title is whole: shown, nothing clipped or ellipsised, and its last letter laid out inside its own box.
+// Returns whether it wrapped onto more than one line.
+function wholeTitle(node, what) {
+  const box = node.getBoundingClientRect(), style = w.getComputedStyle(node), text = node.firstChild;
+  ok(box.width > 0 && box.height > 0 && style.display !== 'none' && style.visibility !== 'hidden', `${what}: shown`);
+  ok(node.scrollHeight <= node.clientHeight + 1 && node.scrollWidth <= node.clientWidth + 1,
+    `${what}: nothing cut (${node.scrollWidth}×${node.scrollHeight} in ${node.clientWidth}×${node.clientHeight})`);
+  const at = i => { const r = d.createRange(); r.setStart(text, i); r.setEnd(text, i + 1); return r.getBoundingClientRect(); };
+  const first = at(0), last = at(text.length - 1);
+  ok(last.width > 0 && last.right <= box.right + 1 && last.bottom <= box.bottom + 1, `${what}: the last word is inside`);
+  return last.top > first.bottom - 2;
+}
+
+test('Upcoming: the nearest date’s tasks in full, wrapping at every width; opens every open future task in My tasks', async () => {
   const old = {frame,w,d};
+  const LONG = 'Remember we have a team meeting after the made-up service on Sunday, so bring the camera batteries and the spare tripod plate';
   try {
     await boot(true);
     eq(d.querySelector('.hubUpcoming'),null,'no future work: no Upcoming');
@@ -623,26 +639,52 @@ test('Upcoming: a few date · count pairs from the whole future queue, first tit
       for (let i = 0; i < 40 && d.getElementById('hubDialog').open; i++) await sleep(20);
       for (let i = 0; i < 40 && w.document.getElementById('hubGrid').inert; i++) await sleep(20);
     };
-    await add('Soon made-up task', dayKey(2));
-    await add('Second soon task', dayKey(2));
-    await add('Much later made-up task', dayKey(60));
+    await add('Second date made-up task', dayKey(2));
+    await add(LONG, dayKey(1));
+    await add('Two months away made-up task', dayKey(60));
+    await add('Second task tomorrow', dayKey(1));
+    for (const n of [3, 4, 5]) await add('Date ' + n + ' made-up task', dayKey(n + 1));
     ok(/Nothing due today/.test(d.getElementById('hubGrid').textContent),'nothing due today, and Home still works');
-    const pairs = [...d.querySelectorAll('.hubUpcomingDay')];
-    eq(pairs.length,2,'one pair per populated date, no empty days');
-    ok(/ · 2/.test(pairs[0].textContent) && /(Soon made-up|Second soon) task/.test(pairs[0].textContent),'the nearest: count and first title: ' + pairs.map(p => p.textContent).join(' | '));
-    ok(/ · 1$/.test(pairs[1].textContent),'two months out still counts');
-    ok(!/days/.test(d.querySelector('.hubUpcoming').textContent),'no bare countdown');
-    pairs[0].click();
-    eq(d.getElementById('hubTitle').textContent,'My tasks','opens My tasks');
-    eq(d.querySelectorAll('.mineResults .hubRow').length,2,'with that day’s tasks');
-    const chip = d.querySelector('.mineChip');
-    ok(chip && /^Due /.test(chip.textContent),'the day filter shows: ' + chip?.textContent);
-    chip.click();
-    eq(d.querySelectorAll('.mineResults .hubRow').length,3,'and comes off in one click');
-    click('homeNav');
+    const section = () => d.querySelector('.hubUpcoming');
+    const titles = () => [...section().querySelectorAll('.hubUpcomingTitle')];
+    eq(titles().map(t => t.textContent).sort(), [LONG, 'Second task tomorrow'].sort(), 'both tasks tomorrow, whole');
+    const homeOrder = titles().map(t => t.textContent);
+    eq(section().querySelector('.hubUpcomingDate').textContent, 'Tomorrow', 'under a plain date');
+    ok(!/·|\d+ tasks?|made-up task/.test(section().textContent.replace(LONG, '')), 'no counts and no later dates on Home: ' + section().textContent);
+    for (const [width, height] of [[1200, 820], [1600, 1000], [760, 620], [560, 620]]) {
+      frame.style.width = width + 'px';
+      frame.style.height = height + 'px';
+      await sleep(80);
+      const wrapped = titles().map((t, i) => wholeTitle(t, `${width}×${height} title ${i + 1}`));
+      if (width < 760) ok(wrapped[homeOrder.indexOf(LONG)], `${width}: the long title wraps rather than running off`);
+    }
+    // Today stays first and reachable at the smallest window: a due-today row keeps its place above Upcoming.
+    await add('Made-up task due today', dayKey(0));
+    const today = d.querySelector('.hubMain > .hubList .hubRow');
+    ok(today && !today.hidden && today.getBoundingClientRect().bottom <= d.getElementById('hubContent').getBoundingClientRect().bottom, 'Today’s row is on screen');
+    ok(today.compareDocumentPosition(section()) & Node.DOCUMENT_POSITION_FOLLOWING, 'Upcoming follows Today');
+    frame.style.width = '1200px'; frame.style.height = '';
+    await sleep(50);
+    // A stale search in My tasks never narrows what Upcoming opens.
     dock('My tasks').click();
-    eq(d.querySelectorAll('.mineChip').length,0,'a fresh visit shows everything open');
-    eq(d.querySelectorAll('.mineResults .hubRow').length,3,'two days and two months out');
+    const search = d.querySelector('[data-focus="mine:search"]');
+    search.value = 'Second';
+    search.dispatchEvent(new w.Event('input'));
+    eq(d.querySelectorAll('.mineResults .hubRow').length, 2, 'the stale search narrows My tasks');
+    click('homeNav');
+    section().querySelector('button.hubUpcomingOpen').click();
+    eq(d.getElementById('hubTitle').textContent,'My tasks','Upcoming opens My tasks');
+    eq(d.querySelector('[data-focus="mine:search"]').value, '', 'with no search left over');
+    eq([...d.querySelectorAll('.mineChip')].map(c => c.textContent), ['Upcoming ×'], 'on its Upcoming filter alone');
+    const list = [...d.querySelectorAll('.mineResults .hubRow .hubTitle')].map(t => t.textContent);
+    eq(list, [...homeOrder, 'Second date made-up task', 'Date 3 made-up task', 'Date 4 made-up task',
+      'Date 5 made-up task', 'Two months away made-up task'], 'every future task, earliest first, the fifth date and two months out included, today left out');
+    frame.style.width = '560px';
+    await sleep(80);
+    const long = [...d.querySelectorAll('.mineResults .hubRow .hubTitle')].find(t => t.textContent === LONG);
+    ok(wholeTitle(long, 'My tasks at 560'), 'the long title wraps whole in My tasks too');
+    frame.style.width = '1200px';
+    await sleep(30);
   } finally {
     if (frame !== old.frame) frame.remove();
     ({frame,w,d} = old);
@@ -1028,9 +1070,12 @@ test('Long Chaser descriptions keep task titles and actions on screen', async ()
     const title = button.getBoundingClientRect();
     const actions = row.querySelector('.chaserActions').getBoundingClientRect();
     const canvas = d.getElementById('hubContent').getBoundingClientRect();
-    ok(title.height > 0 && title.height < 52 && title.top >= canvas.top &&
-       actions.bottom <= canvas.bottom && row.offsetHeight < 180,
-       id + ' row height ' + row.offsetHeight + ', title ' + title.top + ', actions ' + actions.bottom);
+    // Home's Today list keeps the two-line bound; My tasks shows the headline whole (never the brief), and the
+    // row is only as tall as its title and actions: WebKit's inflated rows would fail both.
+    const bound = id === 'homeNav' ? title.height < 52 && row.offsetHeight < 180
+      : wholeTitle(button, 'My tasks headline') && row.offsetHeight < title.height + 130;
+    ok(title.height > 0 && bound && title.top >= canvas.top && actions.bottom <= canvas.bottom,
+       id + ' row height ' + row.offsetHeight + ', title ' + title.top + ' (' + title.height + ' tall), actions ' + actions.bottom);
   }
 });
 
@@ -1353,22 +1398,43 @@ test('Chaser background reads: one at a time, 2 minutes on return when stale, ba
   ok(d.querySelector('.hubAck [data-key="chaser:fresh"]'), 'and shows what arrived');
 });
 
-// ---- Motion: three gestures (interface.js enter()) ----
+// ---- Motion: one coordinator (interface.js enter(), leaveView()) ----
 // Script animations only (CSS transitions such as the dock mark are left out), and where their first frame starts.
 const scripted = () => d.getAnimations().filter(a => a.constructor.name === 'Animation' && a.playState !== 'finished' && a.playState !== 'idle');
 const inHome = () => scripted().filter(a => d.getElementById('hubContent').contains(a.effect?.target));
-const firstFrame = a => {
-  const m = /translate\(\s*(-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(a.effect.getKeyframes()[0].transform || '');
-  return m ? {x: +m[1], y: +m[2]} : {x: NaN, y: NaN};
+const poseOf = text => {
+  const m = /translate\(\s*(-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(text || '');
+  if (m) return {x: +m[1], y: +m[2]};
+  const matrix = /matrix\(([^)]+)\)/.exec(text || '');
+  if (matrix) { const n = matrix[1].split(',').map(Number); return {x: n[4], y: n[5]}; }
+  return {x: NaN, y: NaN};
 };
-const finishAll = () => d.getAnimations().forEach(a => { if (a.effect.getTiming().iterations !== Infinity) a.finish(); });
-const trailNode = () => d.querySelector('.vfRiseTrail');
+const frames = a => a.effect.getKeyframes();
+const firstFrame = a => poseOf(frames(a)[0].transform);
+const lastFrame = a => poseOf(frames(a)[frames(a).length - 1].transform);
+// The copies of views left are in shadow trees, which a document's getAnimations() may leave out (WebKit does).
+const finishAll = () => [d, ...[...d.querySelectorAll('.vfOutgoing')].map(g => g.shadowRoot)].flatMap(root => root.getAnimations())
+  .forEach(a => { if (a.effect.getTiming().iterations !== Infinity) a.finish(); });
+// Finished, and the promise callbacks that take layers away have run.
+const landed = async () => { finishAll(); await sleep(0); };
+// The view being left (newest first: each copy goes in right after the content), and a title's letters in flight.
+const ghost = () => d.querySelector('.vfOutgoing');
+const ghostParts = (g = ghost()) => [...g.shadowRoot.querySelectorAll('#hubHead .hubHeading, #hubContent > :not(#hubHead)')].flatMap(e => e.getAnimations());
+const flight = role => [...d.querySelectorAll(`.vfLetters[data-role="${role}"]`)].at(-1);   // the newest
+const timing = span => span.getAnimations()[0].effect.getTiming();
+// The letters in the order they start (ties keep reading order).
+const sequence = role => [...flight(role).children].map(s => ({g: s.textContent, at: timing(s).delay, span: s})).sort((p, q) => p.at - q.at);
+const word = list => list.map(c => c.g).join('');
+function clean(what) {
+  ok(!d.querySelector('.vfLetters, .vfOutgoing, .vfRiseTrail'), what + ': no layer left');
+  ok(!d.querySelector('.vfLettering'), what + ': no see-through title left');
+}
 // The newest frame is scrolled into view: Chromium pauses frames, observers and animation events offscreen.
 async function onToday() {
   frame.scrollIntoView();
   click('homeNav');
   if (d.querySelector('#hubNav [aria-current=page]')) click('homeNav');
-  finishAll();
+  await landed();
   await sleep(20);
 }
 
@@ -1387,6 +1453,7 @@ test('Motion: a top tab sweeps in from its own side, heading first, a short ripp
   ok(Math.max(...delays) - Math.min(...delays) <= 120 && new Set(delays).size > 1, 'a ripple of at most 120 ms: ' + delays);
   ok(right.every(a => a.effect.getTiming().duration >= 280 && a.effect.getTiming().duration <= 350), 'each group 280–350 ms');
   ok(glider().getAnimations().length && Math.min(...delays) > 0, 'the underline starts first');
+  ok(!ghost(), 'top tabs carry no copy of the page left');
   finishAll();
   click('downloadNav');   // to the left
   const left = scripted().filter(a => d.getElementById('downloadTab').contains(a.effect.target));
@@ -1395,75 +1462,257 @@ test('Motion: a top tab sweeps in from its own side, heading first, a short ripp
   click('homeNav');
   ok(!d.getElementById('hubTools').getAnimations().length && !inHome().some(a => a.effect.target.id === 'hubHead'),
      'the toolbar stays anchored');
-  finishAll();
+  await landed();
+  clean('after the sweeps');
 });
 
-test('Motion: a bottom button on Today rises from below, its trail leaves on finish and on rapid clicks', async () => {
+test('Motion: Today to a bottom button is one upward gesture: Today lifts away as the view rises from below', async () => {
   await onToday();
   dock('My tasks').click();
+  // Selection first: committed before any motion.
+  eq(dock('My tasks').getAttribute('aria-current'), 'page', 'the button is selected at once');
+  eq(d.getElementById('hubTitle').textContent, 'My tasks', 'the view is there at once');
   const moving = inHome();
   ok(moving.length > 1, 'groups rise (' + moving.length + ')');
-  ok(moving.every(a => firstFrame(a).x === 0 && firstFrame(a).y >= 35 && firstFrame(a).y <= 56), 'upward only, 35–56 px: ' + moving.map(a => firstFrame(a).y));
-  ok(moving.every(a => a.effect.getTiming().duration >= 340 && a.effect.getTiming().duration <= 420), '340–420 ms');
-  const trail = trailNode();
-  ok(trail && trail.getAttribute('aria-hidden') === 'true' && w.getComputedStyle(trail).pointerEvents === 'none', 'a decorative, noninteractive trail');
-  const box = trail.getBoundingClientRect(), item = dock('My tasks').getBoundingClientRect();
-  ok(Math.abs(box.left + box.width / 2 - (item.left + item.width / 2)) < 30, 'it starts at the clicked button');
-  finishAll();
-  // On its finish event, or the timer behind it when frames are paused.
-  for (let i = 0; i < 40 && trailNode(); i++) await sleep(25);
-  ok(!trailNode(), 'removed once finished');
-  // Rapid: Today, Calendar (its header leads the trail), then straight to Projects and back to Today.
-  await onToday();
-  dock('Calendar').click();
-  ok(trailNode(), 'Calendar has a trail too (its period title stands in for the hidden heading)');
-  dock('Projects').click();
-  ok(!trailNode(), 'a second click removes it at once');
-  ok(inHome().every(a => firstFrame(a).y < 40 || a.effect.getTiming().delay === 0), 'the new gesture takes over');
-  dock('Projects').click();
-  ok(!trailNode(), 'none left on Today');
-  dock('Services').click();
-  w.dispatchEvent(new w.Event('resize'));
-  ok(!trailNode() && !inHome().length, 'a resize settles everything');
-  finishAll();
+  ok(moving.every(a => firstFrame(a).x === 0 && firstFrame(a).y >= 40 && firstFrame(a).y <= 50), 'upward only, 40–50 px: ' + moving.map(a => firstFrame(a).y));
+  ok(moving.every(a => lastFrame(a).x === 0 && lastFrame(a).y === 0), 'to rest');
+  ok(moving.every(a => a.effect.getTiming().duration >= 400 && a.effect.getTiming().duration <= 460), 'one 400–460 ms timeline');
+  ok(moving.every(a => /cubic-bezier\(0?\.3, 0?\.1, 0?\.12, 1\)/.test(a.effect.getTiming().easing)), 'a gentle start, a long deceleration: ' + moving[0].effect.getTiming().easing);
+  const head = moving.find(a => a.effect.target.matches('#hubHead .hubHeading'));
+  ok(head && head.effect.getTiming().delay === Math.min(...moving.map(a => a.effect.getTiming().delay)), 'the heading leads the body');
+  ok(Math.max(...moving.map(a => a.effect.getTiming().delay)) <= 112, 'the body follows within 112 ms');
+  // Today, as it was, goes up on the same curve.
+  const copy = ghost();
+  ok(copy, 'the view left moves out');
+  eq(copy.shadowRoot.querySelector('#hubTitle').textContent, 'Today', 'it is Today');
+  eq(copy.getAttribute('aria-hidden'), 'true', 'hidden from assistive tech');
+  ok(copy.inert && w.getComputedStyle(copy).pointerEvents === 'none', 'inert and never in the way of a click');
+  const parts = ghostParts(copy);
+  ok(parts.length >= 2, 'its heading and body move (' + parts.length + ')');
+  ok(parts.every(a => firstFrame(a).y === 0 && lastFrame(a).x === 0 && lastFrame(a).y <= -30 && lastFrame(a).y >= -40), 'up 30–40 px: ' + parts.map(a => lastFrame(a).y));
+  ok(parts.every(a => +frames(a).at(-1).opacity === 0), 'and fades out');
+  ok(parts.every(a => a.effect.getTiming().easing === moving[0].effect.getTiming().easing), 'on the same curve');
+  // It looks like Home (Home's own styles in its shadow tree) and nothing in the page can find it.
+  eq(w.getComputedStyle(copy.shadowRoot.querySelector('#hubTitle')).fontSize, w.getComputedStyle(d.getElementById('hubTitle')).fontSize, 'styled like the real heading');
+  eq(d.querySelectorAll('#hubTitle, #hubGrid, #hubContent').length, 3, 'one of each id in the page');
+  ok(!d.querySelector('.vfRiseTrail'), 'no separate flying icon');
+  await landed();
+  clean('after the rise');
+  eq(d.getElementById('hubTitle').textContent, 'My tasks', 'the view stays');
 });
 
-test('Motion: bottom to bottom is a low diagonal wave from the clicked side; back to Today a short settle', async () => {
+test('Motion: back to Today reverses it with the same weight, from the button, Home, Back and Escape', async () => {
+  const ways = {
+    'the selected button again': () => dock('My tasks').click(),
+    'the Home tab': () => click('homeNav'),
+    'Back': () => click('hubReturn'),
+    'Escape': () => key('Escape', d.body),
+  };
+  for (const [how, go] of Object.entries(ways)) {
+    await onToday();
+    dock('My tasks').click();
+    await landed();
+    go();
+    eq(d.getElementById('hubTitle').textContent, 'Today', how + ': Today at once');
+    ok(!d.querySelector('#hubNav [aria-current=page]'), how + ': nothing below selected');
+    const back = inHome();
+    ok(back.length > 1 && back.every(a => firstFrame(a).x === 0 && firstFrame(a).y <= -40 && firstFrame(a).y >= -50),
+       how + ': Today comes down 40–50 px: ' + back.map(a => firstFrame(a).y));
+    ok(back.every(a => a.effect.getTiming().duration >= 400 && a.effect.getTiming().duration <= 460), how + ': as long as the way out');
+    const parts = ghostParts();
+    eq(ghost().shadowRoot.querySelector('#hubTitle').textContent, 'My tasks', how + ': the view left is My tasks');
+    ok(parts.every(a => lastFrame(a).y >= 30 && lastFrame(a).y <= 40), how + ': it sinks 30–40 px: ' + parts.map(a => lastFrame(a).y));
+    // Letters: Today's own downward ripple from y; My tasks leaves in the reverse of how it came.
+    eq(word(sequence('in')), 'yadoT', how + ': Today lands from its trailing letter');
+    ok(sequence('in').every(c => frames(c.span.getAnimations()[0]).every(f => poseOf(f.transform).x === 0) && firstFrame(c.span.getAnimations()[0]).y < 0),
+       how + ': each letter comes straight down into its own slot');
+    eq(word(sequence('out')), 'Mytasks', how + ': My tasks leaves from its leading letter');
+    ok(sequence('out').every(c => lastFrame(c.span.getAnimations()[0]).y > 0), how + ': downward');
+    await landed();
+    clean(how);
+  }
+});
+
+test('Motion: bottom to bottom sways sideways in button order on a shallow arc, never through Today', async () => {
   await onToday();
   dock('My tasks').click();
-  finishAll();
+  await landed();
   dock('Calendar').click();   // to the right along the dock
-  let wave = inHome();
-  ok(wave.length > 1, 'groups move (' + wave.length + ')');
-  ok(wave.every(a => { const f = firstFrame(a); return f.x >= 12 && f.x <= 20 && f.y >= 20 && f.y <= 32; }),
-     'right and up: ' + wave.map(a => JSON.stringify(firstFrame(a))));
-  ok(!trailNode(), 'no trail between destinations');
+  let sway = inHome();
+  ok(sway.length > 1, 'groups move (' + sway.length + ')');
+  ok(sway.every(a => { const f = firstFrame(a); return f.x >= 30 && f.x <= 40 && f.y < 0 && f.y > -10; }),
+     'from the right, a little high: ' + sway.map(a => JSON.stringify(firstFrame(a))));
+  // The arc levels out: across always closing, the lift gone faster than the distance.
+  const path = frames(sway[0]).map(f => poseOf(f.transform));
+  ok(path.every((p, i) => !i || (p.x < path[i - 1].x && Math.abs(p.y) <= Math.abs(path[i - 1].y))), 'a shallow arc into place: ' + JSON.stringify(path));
+  ok(Math.abs(path[3].y) / Math.abs(path[0].y) < path[3].x / path[0].x, 'levelling out before it arrives');
+  ok(!sway.some(a => firstFrame(a).x === 0), 'no vertical launch between buttons');
+  ok(sway.every(a => a.effect.getTiming().duration >= 400 && a.effect.getTiming().duration <= 460), 'one 400–460 ms timeline');
   ok(d.getElementById('homeNav').classList.contains('active'), 'the top Home selection stays');
-  // The earliest group is nearer the clicked button than the latest.
-  const near = a => { const r = a.effect.target.getBoundingClientRect(), b = dock('Calendar').getBoundingClientRect();
-    return Math.hypot(r.left + r.width / 2 - b.left - b.width / 2, r.top + r.height / 2 - b.top - b.height / 2); };
-  const sorted = [...wave].sort((a, b) => a.effect.getTiming().delay - b.effect.getTiming().delay);
-  ok(near(sorted[0]) <= near(sorted[sorted.length - 1]) + 1, 'nearest group first');
-  finishAll();
+  const copy = ghost();
+  eq(copy.shadowRoot.querySelector('#hubTitle').textContent, 'My tasks', 'the view left goes straight out: no Today in between');
+  ok(ghostParts(copy).every(a => lastFrame(a).x < -20 && lastFrame(a).y <= 0), 'it yields to the left: ' + ghostParts(copy).map(a => JSON.stringify(lastFrame(a))));
+  eq(d.querySelectorAll('.vfOutgoing').length, 1, 'one copy: Today never appears');
+  // The selection mark slides on the same time and curve.
+  const mark = d.querySelector('.hubDockMark'), style = w.getComputedStyle(mark);
+  ok(/0\.42s/.test(style.transitionDuration) && /cubic-bezier\(0?\.3, 0?\.1, 0?\.12, 1\)/.test(style.transitionTimingFunction), 'the mark keeps pace: ' + style.transitionDuration + ' ' + style.transitionTimingFunction);
+  // Calendar's own title takes the heading's place.
+  const period = d.querySelector('#hubGrid .calPeriod');
+  eq([...flight('in').children].map(s => s.textContent).join(''), period.textContent.replace(/\s/g, ''), 'Calendar’s title moves letter by letter');
+  ok(sequence('in').every(c => firstFrame(c.span.getAnimations()[0]).x > 0), 'its letters come from the right too');
+  await landed();
   dock('Projects').click();   // leftward
-  wave = inHome();
-  ok(wave.length && wave.every(a => firstFrame(a).x < 0 && firstFrame(a).y > 0), 'leftward starts from the left');
+  sway = inHome();
+  ok(sway.length && sway.every(a => firstFrame(a).x <= -30 && firstFrame(a).x >= -40), 'leftward comes in from the left');
+  ok(ghostParts().every(a => lastFrame(a).x > 20), 'and the view left yields to the right');
+  eq(w.getComputedStyle(ghost().shadowRoot.querySelector('#hubHead')).display, 'none', 'Calendar’s copy keeps Calendar’s layout');
+  eq(word(sequence('in')), 'stcejorP', 'the trailing letter still leads');
+  ok(sequence('in').every(c => firstFrame(c.span.getAnimations()[0]).x < 0), 'mirrored: the letters come from the left');
+  await landed();
+  // Into a project and back out sway the same way.
+  d.querySelector('#hubGrid .hubProjectRow').click();
+  ok(inHome().length && inHome().every(a => firstFrame(a).x > 0), 'into a project: from the right');
+  eq(ghost().shadowRoot.querySelector('#hubTitle').textContent, 'Projects', 'the list goes out');
+  await landed();
+  d.querySelector('#hubGrid .hubBack').click();
+  ok(inHome().length && inHome().every(a => firstFrame(a).x < 0), 'back out: from the left');
+  await landed();
+  clean('after the sways');
+});
+
+test('Motion: display titles move letter by letter from the trailing letter; the heading stays one readable heading', async () => {
+  await onToday();
+  const title = d.getElementById('downloadHeading'), children = title.childNodes.length, icon = title.querySelector('svg');
+  const headings = d.querySelectorAll('h1').length;
+  click('downloadNav');
+  const letters = sequence('in');
+  eq(letters.map(c => c.g), ['o', 'e', 'd', 'i', 'v', 'a', 'd', 'a', 'o', 'l', 'n', 'w', 'o', 'D'], 'video from its last letter, then a, then Download');
+  const gaps = letters.slice(1).map((c, i) => c.at - letters[i].at);
+  ok([0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12].every(i => gaps[i] >= 12 && gaps[i] <= 20), '12–20 ms between letters: ' + gaps.map(Math.round));
+  ok(letters[5].at - letters[0].at >= 70 && letters[5].at - letters[0].at <= 100 && letters[6].at - letters[5].at >= 70 && letters[6].at - letters[5].at <= 100,
+     '70–100 ms between word starts: ' + [letters[5].at - letters[0].at, letters[6].at - letters[5].at].map(Math.round));
+  ok(letters.every(c => firstFrame(c.span.getAnimations()[0]).x < 0 && firstFrame(c.span.getAnimations()[0]).y === 0), 'sideways, from the left like the page');
+  // One heading: the real one keeps its text, icon and name; only an aria-hidden copy of its letters moves.
+  const layer = flight('in');
+  eq(layer.getAttribute('aria-hidden'), 'true', 'the letters are hidden from assistive tech');
+  eq(w.getComputedStyle(layer).pointerEvents, 'none', 'and never take a click');
+  ok(!title.hasAttribute('aria-hidden') && title.textContent === 'Download a video' && title.childNodes.length === children && title.querySelector('svg') === icon,
+     'the heading itself is untouched');
+  eq(d.querySelectorAll('h1').length, headings, 'no second heading');
+  eq(w.getComputedStyle(title).color, 'rgba(0, 0, 0, 0)', 'its text is see-through while the copy moves: never twice');
+  ok(w.getComputedStyle(icon).color !== 'rgba(0, 0, 0, 0)', 'its icon stays');
+  ok(![...layer.children].some(s => !s.textContent.trim()), 'spaces are not letters');
+  // At rest every letter sits exactly on its own glyph.
   finishAll();
-  dock('Projects').click();   // the selected one again: back to Today
-  const settle = inHome();
-  ok(settle.length && settle.every(a => firstFrame(a).y < 0 && Math.abs(firstFrame(a).y) < 20), 'a short drop: ' + settle.map(a => firstFrame(a).y));
-  ok(settle.every(a => a.effect.getTiming().duration < 300 && a.effect.getTiming().delay <= 72), 'shorter than the way out');
-  finishAll();
-  dock('Services').click();
-  finishAll();
-  key('Escape', d.body);
-  ok(!d.querySelector('#hubNav [aria-current=page]') && inHome().every(a => firstFrame(a).y < 0), 'Escape settles the same way');
-  finishAll();
-  dock('Services').click();
-  finishAll();
-  click('hubReturn');
-  ok(inHome().length && inHome().every(a => firstFrame(a).y < 0), 'and so does Back');
-  finishAll();
+  const text = title.lastChild, range = d.createRange();
+  let at = 0, i = 0;
+  for (const g of Array.from(new w.Intl.Segmenter(undefined, {granularity: 'grapheme'}).segment(text.data), s => s.segment)) {
+    range.setStart(text, at); range.setEnd(text, at += g.length);
+    if (!g.trim()) continue;
+    const glyph = range.getBoundingClientRect(), span = layer.children[i++].getBoundingClientRect();
+    ok(Math.abs(glyph.left - span.left) < 1 && Math.abs(glyph.top - span.top) < 1, `"${g}" lands on its glyph (${glyph.left},${glyph.top} vs ${span.left},${span.top})`);
+  }
+  await sleep(0);
+  clean('Download');
+  ok(w.getComputedStyle(title).color !== 'rgba(0, 0, 0, 0)', 'the real heading shows again');
+  // Every page's display title.
+  for (const [id, heading] of [['lyricsNav', 'lyricsHeading'], ['historyNav', 'historyHeading'], ['updatesNav', 'settingsHeading'], ['homeNav', 'hubTitle']]) {
+    click(id);
+    const real = d.getElementById(heading).textContent.trim(), words = real.split(/\s+/);
+    eq([...flight('in').children].map(s => s.textContent).join(''), real.replace(/\s/g, ''), id + ': ' + real + ', every letter');
+    eq(sequence('in')[0].g, words.at(-1).at(-1), id + ': from the trailing letter of the trailing word');
+    await landed();
+  }
+  // Home's views.
+  for (const name of ['My tasks', 'Projects', 'Services']) {
+    dock(name).click();
+    eq(word(sequence('in')), [...name.replace(/\s/g, '')].reverse().join(''), name + ': letter by letter, from the trailing end');
+    await landed();
+    dock(name).click();
+    await landed();
+  }
+  clean('after every title');
+});
+
+test('Motion: graphemes stay whole, punctuation settles with its word, long titles land with the view', async () => {
+  await onToday();
+  const title = d.getElementById('lyricsHeading'), text = title.lastChild, original = text.data;
+  try {
+    text.data = 'Café \u{1F469}\u{1F3FD}‍\u{1F4BB} ready.';
+    click('lyricsNav');
+    const letters = sequence('in');
+    eq(letters.length, 11, 'one moving piece per grapheme: ' + letters.map(c => c.g).join('|'));
+    ok(letters.some(c => c.g === 'é') && letters.some(c => c.g === '\u{1F469}\u{1F3FD}‍\u{1F4BB}'), 'an accent and an emoji stay whole');
+    eq(letters[0].g, 'y', 'the trailing letter leads, not the full stop');
+    eq(letters.find(c => c.g === '.').at, letters[0].at, 'the full stop settles with its word');
+    eq(text.data, 'Café \u{1F469}\u{1F3FD}‍\u{1F4BB} ready.', 'never typed out or rearranged');
+    await landed();
+    click('homeNav');
+    await landed();
+    text.data = 'A deliberately long made-up display title that keeps going for a while';
+    click('lyricsNav');
+    const long = sequence('in'), heading = scripted().find(a => a.effect.target.matches('#lyricsTab .page-head h1'));
+    // A sweep's groups end by the heading's start + 320 ms + a 120 ms ripple at the most.
+    const viewEnd = heading.effect.getTiming().delay + 320 + 120;
+    const lettersEnd = Math.max(...long.map(c => c.at + timing(c.span).duration));
+    ok(lettersEnd <= viewEnd + 1, `the ripple is bounded: letters end at ${Math.round(lettersEnd)} ms, the view by ${Math.round(viewEnd)} ms`);
+    ok(long.slice(1).every((c, i) => c.at - long[i].at < 80), 'by tightening the ripple');
+    ok(long[0].at >= heading.effect.getTiming().delay, 'the title starts with its heading');
+    await landed();
+    click('homeNav');
+    await landed();
+    text.data = 'x'.repeat(95);
+    click('lyricsNav');
+    ok(!flight('in') && scripted().some(a => a.effect.target.matches('#lyricsTab .page-head h1')), 'a title too long to split moves whole');
+    await landed();
+  } finally {
+    text.data = original;
+  }
+  clean('after the odd titles');
+});
+
+test('Motion: rapid input retargets from what is on screen and leaves nothing behind', async () => {
+  await onToday();
+  dock('My tasks').click();
+  const content = d.getElementById('hubContent');
+  const row = inHome().map(a => a.effect.target).find(t => d.getElementById('hubGrid').contains(t));
+  const path = [...content.getElementsByTagName('*')].indexOf(row);
+  scripted().forEach(a => { a.pause(); a.currentTime = 150; });
+  const pose = poseOf(w.getComputedStyle(row).transform);
+  ok(pose.y > 1 && pose.y < 45, 'a row is mid-rise: ' + pose.y);
+  const lead = sequence('in')[0];
+  const letterPose = poseOf(w.getComputedStyle(lead.span).transform);
+  const index = [...flight('in').children].indexOf(lead.span);
+  dock('Calendar').click();
+  eq(d.getElementById('hubTitle').textContent, 'Calendar', 'the newer choice is committed at once');
+  const copy = ghost();
+  eq(copy.shadowRoot.querySelector('#hubTitle').textContent, 'My tasks', 'the half-arrived view is what leaves');
+  const copyRow = copy.shadowRoot.querySelector('#hubContent').getElementsByTagName('*')[path];
+  ok(Math.abs(poseOf(copyRow.style.transform).y - pose.y) < .5, 'its rows leave from where they were on screen: ' + copyRow.style.transform);
+  const handed = poseOf(flight('out').children[index].getAnimations()[0].effect.getKeyframes()[0].transform);
+  ok(Math.abs(handed.y - letterPose.y) < .5, `a letter mid-flight leaves from where it was (${handed.y} vs ${letterPose.y})`);
+  eq(d.querySelectorAll('.vfLetters[data-role="in"]').length, 1, 'one set of arriving letters');
+  const older = d.querySelectorAll('.vfOutgoing')[1];
+  ok(!older || older.getAnimations().some(a => a.effect.getTiming().duration <= 120 && +a.effect.getKeyframes().at(-1).opacity === 0), 'Today’s copy, still leaving, fades out quickly');
+  // A burst of clicks, keys and the Back arrow, every one committed at once, then nothing left over.
+  for (const step of [() => dock('Projects').click(), () => dock('Projects').click(), () => dock('Services').click(),
+                      () => key('Escape', d.body), () => dock('Calendar').click(), () => dock('My tasks').click(),
+                      () => click('hubReturn'), () => dock('Services').click()]) {
+    step();
+    ok(d.querySelectorAll('.vfOutgoing').length <= 2, 'never a pile of copies');
+  }
+  eq(d.getElementById('hubTitle').textContent, 'Services', 'the last choice wins');
+  eq(dock('Services').getAttribute('aria-current'), 'page', 'and is selected');
+  await landed();
+  for (let i = 0; i < 20 && d.querySelector('.vfOutgoing'); i++) await sleep(25);
+  clean('after the burst');
+  // A resize settles everything at once.
+  dock('Calendar').click();
+  ok(ghost() && flight('in'), 'a gesture is running');
+  w.dispatchEvent(new w.Event('resize'));
+  ok(!inHome().length, 'a resize lands the view');
+  clean('after a resize');
+  await onToday();
 });
 
 test('Motion: no entrance on Chaser results, background redraws or same-view redraws', async () => {
@@ -1474,35 +1723,77 @@ test('Motion: no entrance on Chaser results, background redraws or same-view red
   eq(inHome().length, 0, 'new data draws in place');
   w.vfChaserResult({rows:[...rows,{key:'chaser:m2',source:'Chaser',title:'Made-up audio check',due:dayKey(0),acknowledged:true}],connected:true,valid:true,message:'Chaser'});
   eq(inHome().length, 0, 'changed data too');
+  ok(!d.querySelector('.vfLetters'), 'no title replays');
   dock('Calendar').click();
   const running = new Set(inHome());
-  ok(running.size && trailNode(), 'an entrance is running');
+  ok(running.size && flight('in'), 'an entrance is running');
   w.vfChaserResult({rows:[...rows,{key:'chaser:m3',source:'Chaser',title:'Made-up light check',due:dayKey(3),acknowledged:true}],connected:true,valid:true,message:'Chaser'});
   ok(inHome().every(a => running.has(a)), 'a refresh mid-entrance never starts or replays one');
   w.vf.enterView(0);
-  ok(!inHome().length && !trailNode(), 'a redraw settles it: no motion and no trail left');
+  ok(!inHome().length, 'a redraw settles it: no motion');
+  clean('after a redraw');
   d.querySelector('#hubGrid .calMode')?.click();
   eq(inHome().length, 0, 'a same-view redraw (week view) does not replay');
+  ok(!d.querySelector('.vfLetters, .vfOutgoing'), 'nor its title');
+  w.vf.renderHome();
+  ok(!scripted().length, 'nor a plain redraw');
   await onToday();
 });
 
-test('Motion: reduced motion is instant everywhere, with no trail', async () => {
+test('Motion: reduced motion (the app’s setting) is instant everywhere, with no layers', async () => {
   await onToday();
+  dock('My tasks').click();   // a gesture under way when motion is turned off
+  ok(ghost(), 'a gesture is running');
   click('updatesNav');
   click('motionToggle');
   click('lessMotion');
   ok(d.documentElement.classList.contains('quietMotion'), 'motion off');
+  clean('turning motion off');
   for (const id of ['homeNav', 'lyricsNav', 'downloadNav', 'homeNav']) { click(id); eq(scripted().length, 0, id + ': no animation'); }
   dock('My tasks').click();
+  eq(d.getElementById('hubTitle').textContent, 'My tasks', 'the final state at once');
   dock('Calendar').click();
   dock('Calendar').click();
-  eq(scripted().length, 0, 'the dock gestures are instant');
-  ok(!trailNode(), 'and leave no trail');
+  eq(scripted().length, 0, 'the bottom gestures are instant');
+  clean('reduced motion');
   click('updatesNav');
   click('lessMotion');
   ok(!d.documentElement.classList.contains('quietMotion'), 'motion back on');
   click('homeNav');
   finishAll();
+});
+
+test('Motion: reduced motion (the system’s) is instant everywhere, with no layers', async () => {
+  const old = {frame, w, d};
+  try {
+    const source = await (await fetch('../index.html')).text();
+    const initial = {preferences: {destination: '', kind: 'mp4', accent: 'blue', warmth: 50, lightness: 0}, history: [],
+                     build: {version: '0.0.0', commit: 'test', built: '2030-01-01T00:00:00Z', bundled: true}};
+    // The system says reduce: matchMedia answers yes for that one query.
+    const still = function () { const real = window.matchMedia.bind(window); window.matchMedia = q => real(/reduced-motion/.test(q) ? 'all' : q); };
+    const page = source
+      .replaceAll('/assets/', '../assets/')
+      .replace('__BOOTSTRAP__', JSON.stringify(initial))
+      .replaceAll('__ACCENT_HUE__', '274').replaceAll('__GREY_HUE__', '286').replaceAll('__LIGHTNESS__', '0')
+      .replace('<head>', '<head><script>(' + harness + ')(' + CAP + ',false);(' + still + ')()<\/script>');
+    frame = document.createElement('iframe');
+    document.body.append(frame);
+    await new Promise(r => { frame.onload = r; frame.srcdoc = page; });
+    w = frame.contentWindow; d = frame.contentDocument;
+    for (let i = 0; i < 50 && !d.querySelector('#hubNav .hubNavItem'); i++) await sleep(20);
+    frame.scrollIntoView();
+    await sleep(50);
+    for (const go of [() => dock('My tasks').click(), () => dock('Calendar').click(), () => click('hubReturn'),
+                      () => click('lyricsNav'), () => click('downloadNav'), () => click('homeNav')]) {
+      go();
+      eq(scripted().length, 0, 'no animation');
+      clean('system reduced motion');
+    }
+    eq(d.getElementById('hubTitle').textContent, 'Today', 'the final state at once');
+  } finally {
+    if (frame !== old.frame) frame.remove();
+    ({frame, w, d} = old);
+  }
 });
 
 test('Motion: Home keeps its underline on launch, resize and repeated clicks', async () => {
@@ -1527,22 +1818,37 @@ test('Motion: Home keeps its underline on launch, resize and repeated clicks', a
   for (let i = 0; i < 3; i++) click('homeNav');
   finishAll();
   ok(visible() && (under() || !live) && d.getElementById('homeNav').classList.contains('active'), 'after repeated clicks');
+  // Through Home's own gestures the Home tab keeps its underline.
+  dock('Projects').click();
+  ok(visible() && d.getElementById('homeNav').classList.contains('active'), 'during a gesture below');
+  dock('Calendar').click();
+  key('Escape', d.body);
+  finishAll();
+  ok(visible() && (under() || !live), 'and after them');
 });
 
-test('Motion: controls work mid-animation; the trail never takes a click', async () => {
+test('Motion: controls and focus work mid-animation; the copy of the view left never takes a click or focus', async () => {
   await onToday();
   dock('My tasks').click();
-  const trail = trailNode().getBoundingClientRect();
-  const hit = d.elementFromPoint(trail.left + trail.width / 2, trail.top + trail.height / 2);
-  ok(hit && !hit.closest('.vfRiseTrail') && hit.closest('#hubNav'), 'under the trail is the dock: ' + hit?.className);
+  const copy = ghost(), box = copy.getBoundingClientRect();
+  const hit = d.elementFromPoint(box.left + box.width / 2, box.top + 40);
+  ok(hit && hit !== copy && !copy.contains(hit), 'under the copy is the real view: ' + hit?.className);
+  copy.shadowRoot.querySelector('button')?.focus();
+  ok(!copy.shadowRoot.activeElement && d.activeElement !== copy, 'nothing in the copy takes focus');
   const target = dock('Projects').getBoundingClientRect();
   d.elementFromPoint(target.left + target.width / 2, target.top + target.height / 2).closest('button').click();
   eq(d.getElementById('hubTitle').textContent, 'Projects', 'a click mid-rise opens the next view straight away');
   ok(!d.getElementById('hubNew').disabled, 'New task is usable at once');
+  key('Escape', d.body);
+  eq(d.activeElement?.id, 'homeNav', 'Escape mid-gesture returns, with focus on Home');
+  dock('Services').click();
+  click('hubReturn');
+  eq(d.activeElement, dock('Services'), 'Back mid-gesture returns focus to the button left');
   click('lyricsNav');
   click('homeNav');
   ok(d.getElementById('homeNav').classList.contains('active') && scripted().length, 'tabs answer mid-sweep');
-  finishAll();
+  await landed();
+  clean('after the controls');
   await onToday();
 });
 

@@ -1,0 +1,48 @@
+# Compiles Media Tools' Swift on a GitHub-hosted Mac on every push to main and every pull request, runs the Chaser
+# Swift tests and the Python and browser suites. Unsigned and unpackaged: no credentials, nothing installed.
+# The swiftc line mirrors build_app.py; test_ci.py fails if their files, frameworks or target drift apart.
+name: Mac build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile the app
+        working-directory: Media Downloader
+        run: |
+          swiftc -parse-as-library -target "$(uname -m)-apple-macos13.0" \
+            App.swift Chaser.swift -o "$RUNNER_TEMP/MediaDownloader" \
+            -framework Cocoa -framework WebKit -framework EventKit -framework ServiceManagement -framework Security
+
+      - name: Chaser Swift tests
+        working-directory: Media Downloader
+        run: |
+          swiftc -parse-as-library -target "$(uname -m)-apple-macos13.0" \
+            Chaser.swift test/ChaserTests.swift -o "$RUNNER_TEMP/ChaserTests" \
+            -framework Cocoa -framework WebKit -framework Security
+          "$RUNNER_TEMP/ChaserTests"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Python and browser tests
+        run: |
+          python -m pip install -q -r "Media Downloader/requirements.txt"
+          python scripts/run_tests.py all

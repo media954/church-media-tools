@@ -361,17 +361,19 @@ button.calDayHead:hover:not(:disabled) { background:var(--control); transform:no
 .hubPopDueLine input { flex:1 1 140px; min-width:0; }
 .hubPopProblem { color:var(--danger); font-size:12px; }
 .hubPopProblem:empty { display:none; }
-/* Upcoming on Home: small date · count pairs, the nearest with its first title when there's room. */
-.hubUpcoming { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-top: 12px; font-size: 13px; }
-.hubUpcoming .hubLabel { margin: 0 4px 0 0; }
-button.hubUpcomingDay {
-  display: inline-flex; align-items: baseline; gap: 0; min-height: 28px; padding: 3px 8px; max-width: 100%;
-  border: 0; background: transparent; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap;
+/* Upcoming on Home: the nearest date, then each of its tasks in full, wrapping to the last word at any width.
+   One quiet block control; block layout (never baseline or -webkit-box) so WebKit sizes wrapped text exactly. */
+.hubUpcoming { margin-top: 12px; min-width: 0; font-size: 13.5px; }
+#hubGrid button.hubUpcomingOpen {
+  display: block; width: 100%; min-height: 0; padding: 6px 4px; border: 0; border-radius: 6px;
+  background: transparent; text-align: left; white-space: normal; font-weight: 400;
 }
-button.hubUpcomingDay:hover:not(:disabled) { background: var(--control); transform: none; }
-#hubGrid button.hubUpcomingDay:active:not(:disabled) { transform: none; }
-.hubUpcomingTitle { margin-left: 8px; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-weight: 400; }
-@media (max-width: 640px) { .hubUpcomingTitle { display: none; } }
+#hubGrid button.hubUpcomingOpen:is(:hover, :active):not(:disabled) { background: var(--control); transform: none; }
+.hubUpcomingOpen > span { display: block; min-width: 0; overflow-wrap: break-word; }
+.hubUpcomingOpen .hubLabel { margin-bottom: 2px; }
+.hubUpcomingDate { font-weight: 600; font-variant-numeric: tabular-nums; }
+.hubUpcomingTitle { margin-top: 2px; line-height: 1.35; color: var(--muted); }
+#hubGrid button.hubUpcomingOpen:hover .hubUpcomingTitle { color: var(--ink); }
 
 .chaserLine { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
 .chaserLine button.ghost { font-size:12px; min-height:24px; padding:2px 7px; }
@@ -384,6 +386,9 @@ button.actionToggle.ghost { display:flex; width:100%; align-items:center; justif
 #hubGrid .hubRow .hubMeta, #hubGrid .hubRow .hubDue { font-size: 13.5px; line-height: 1.4; }
 /* WebKit can inflate a baseline-aligned grid row by thousands of pixels with wrapped button text. */
 .chaserRow button.hubTitle { display: block; max-height: calc(2.64em + 2px); }
+/* My tasks shows every title whole, wrapping at any width (Home's Today list keeps the two-line bound above).
+   Still block-level and top-aligned for Chaser rows; a Chaser brief stays in the detail. */
+.hubMine button.hubTitle, .hubMine .chaserRow button.hubTitle { display: block; -webkit-line-clamp: none; max-height: none; overflow: visible; }
 .hubRow.chaserRow { grid-template-columns: minmax(0,1fr) auto; gap: 7px 12px; padding-block: 11px; align-items: start; padding-left: 36px; }
 .hubRenderError { display: block; max-width: 60ch; margin-top: 6px; overflow-wrap: anywhere; font-size: 12px; }
 .chaserActions { grid-column: 1/-1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
@@ -412,10 +417,11 @@ button.actionToggle.ghost { display:flex; width:100%; align-items:center; justif
   .chaserActions button.slackOpen { margin-left: 0; }
 }
 
-/* Motion: bottom navigation. Between destinations the dock mark slides a little longer so it visibly leads the
-   low wave that follows it through the content (interface.js, enter()). Reduced motion: no slide. */
+/* Motion: bottom navigation. Between destinations the dock mark slides on the same time and curve as the view's
+   sideways sway (interface.js, enter(); --view-time follows Speed), so selection and page move together.
+   Reduced motion: no slide. */
 .hubDockMark.on {
-  transition:transform calc(var(--hover-time,.19s) * 1.35) cubic-bezier(.22,.85,.28,1),
+  transition:transform var(--view-time,.42s) cubic-bezier(.3,.1,.12,1),
              opacity calc(var(--hover-time,.18s) * .75) ease;
 }
 @media (prefers-reduced-motion:reduce) { .hubDockMark.on { transition:none; } }

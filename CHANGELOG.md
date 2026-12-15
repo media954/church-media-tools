@@ -2,6 +2,16 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.36.0: Swaying navigation, moving letters, full Upcoming titles
+
+- Today and the bottom buttons now hand off in one motion: up on the way out, down on the way back.
+- Moving between bottom buttons sways sideways in button order instead of launching again.
+- Big titles arrive letter by letter, last letter first, and leave in reverse.
+- Home's Upcoming shows every task on the next date in full, wrapped, instead of a cut-off line.
+- Clicking Upcoming opens every future task in My tasks, earliest first, with old filters cleared.
+- My tasks shows long titles in full.
+- GitHub now compiles the Mac app and runs its tests on every push.
+
 ## 1.35.0: To acknowledge, livelier navigation, update check on open
 
 - Home: a “To acknowledge” section shows the newest Chaser assignment you haven’t acknowledged, with Acknowledge right there, even when it’s due later or has no date.

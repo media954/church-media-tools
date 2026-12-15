@@ -124,24 +124,25 @@
     return entries.length;
   }
 
-  /* Upcoming on Home: the next `days` dates after today that have open work, from the whole queue (never just
-     what didn't fit): [{due, label, count, first}]. label is short: "Tue 15" within two weeks, else "Feb 12". */
+  /* Upcoming: the next `days` dates after today that have open work (all of them when days is omitted), from
+     the whole queue (never just what didn't fit): [{due, label, count, first, rows}]. rows are that day's open
+     tasks in the order they came in; label is short: "Tue 15" within two weeks, else "Feb 12". */
   function upcoming(queueRows, today, days, locale) {
     const now = dayNumber(today), out = [];
     for (const row of queueRows) {
       const d = dayNumber(row.due);
       if (d === null || d <= now || row.done) continue;
       const hit = out.find(x => x.due === row.due);
-      if (hit) { hit.count++; continue; }
-      out.push({due: row.due, d, count: 1, first: row.title});
+      if (hit) { hit.rows.push(row); continue; }
+      out.push({due: row.due, d, rows: [row]});
     }
     out.sort((a, b) => a.d - b.d);
-    return out.slice(0, days).map(({due, d, count, first}) => {
+    return out.slice(0, days ?? out.length).map(({due, d, rows}) => {
       const date = dayDate(due);
       const label = d - now < 14
         ? date.toLocaleDateString(locale, {weekday: 'short'}) + ' ' + date.getDate()
         : date.toLocaleDateString(locale, due.slice(0, 4) === today.slice(0, 4) ? {month: 'short', day: 'numeric'} : {month: 'short', day: 'numeric', year: 'numeric'});
-      return {due, label, count, first};
+      return {due, label, count: rows.length, first: rows[0].title, rows};
     });
   }
 
@@ -192,7 +193,7 @@
   }
 
   // ---- My tasks: one filter model for the list, its counts and Home's View all ----
-  // day: one date (YYYY-MM-DD) from Home's Upcoming; '' for any.
+  // day: one date (YYYY-MM-DD); '' for any. Home's Upcoming used to set it and now opens UPCOMING_FILTER.
   const FILTER = {ack: 'any', status: 'open', due: 'any', source: 'any', project: '', starred: false, text: '', day: ''};
   function inDue(row, due, today) {
     if (due === 'any') return true;
@@ -214,8 +215,12 @@
       && (!text || (r.title + ' ' + r.project + ' ' + r.source + ' ' + (r.channel || '')).toLowerCase().includes(text)));
   }
   const isDefault = f => Object.keys(FILTER).every(k => f[k] === FILTER[k]);
+  /* What Home's Upcoming opens: every open task due after today, weeks or months out included, earliest first
+     (queue order). A whole filter, so a day, search, acknowledgment or other choice left from before never
+     narrows it. Today, overdue, completed and undated work stay out. */
+  const UPCOMING_FILTER = {...FILTER, due: 'upcoming'};
 
-  root.VFWork = {dayNumber, localKey, dueKey, bucket, rows, queue, completed, toAcknowledge, ACK_FILTER,
+  root.VFWork = {dayNumber, localKey, dueKey, bucket, rows, queue, completed, toAcknowledge, ACK_FILTER, UPCOMING_FILTER,
     chaserWait, chaserRefreshDue, dueLabel, fullDate, fitCount, upcoming,
     addDays, addMonths, weekday, weekStart, weekDays, monthWeeks, sameMonth, calendarItems, byDay, cellFit,
     FILTER, filterRows, isDefault, WEEK_START};

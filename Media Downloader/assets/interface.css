@@ -1071,13 +1071,12 @@ body.tools-running #lyricsNav .tab-icon { color: var(--accent); animation: jobPu
 .login-error { color: var(--danger); }
 .login-switch input:disabled { opacity: .5; cursor: default; }
 
-/* Motion: the trail a bottom button leaves as its view rises from Today (made and removed by enter() in
-   interface.js). Decorative only: hidden from assistive tech, never in the way of a click. */
-.vfRiseTrail {
-  position: fixed; z-index: 30; width: 44px; height: 44px; display: grid; place-items: center;
-  border-radius: 14px; pointer-events: none; color: var(--accent); background: var(--control);
-  background: color-mix(in srgb, var(--accent) 16%, transparent); will-change: transform, opacity;
-}
-.vfRiseTrail svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6;
-  stroke-linecap: round; stroke-linejoin: round; }
-.quietMotion .vfRiseTrail { display: none; }
+/* Motion layers (made and removed by enter() in interface.js), all hidden from assistive tech and never in the
+   way of a click. A display title in flight: its real heading keeps its place, text and name but goes
+   see-through, and a copy of its letters moves over it, clipped to the workspace. On Home, the view being left:
+   a copy in the content's place (in its own shadow tree, styled there), behind the new view. */
+.vfLettering { color: transparent !important; text-shadow: none !important; }
+.vfLetters { position: fixed; z-index: 6; overflow: hidden; pointer-events: none; contain: layout style; }
+.vfLetters > span { position: absolute; margin: 0; padding: 0; white-space: pre; will-change: transform, opacity; }
+.vfOutgoing { position: absolute; z-index: -1; margin: 0; pointer-events: none; }
+.quietMotion :is(.vfLetters, .vfOutgoing) { display: none; }

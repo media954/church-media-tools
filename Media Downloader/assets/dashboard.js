@@ -537,15 +537,17 @@
      {filter} (My tasks with that filter). A fresh Calendar visit opens this month; a fresh My tasks visit
      starts with Open. */
   function open(name, target) {
-    // Measured before anything changes: the dock button this view lives under (or the one being left for
-    // Today), and whether the dock itself was clicked (only then does a trail rise from it).
-    const anchor = dock.find(item => item.dataset.view === (name === 'Home' ? view : name));
-    const origin = page === 'home' && anchor?.offsetWidth ? anchor.getBoundingClientRect() : null;
-    const fromDock = !!window.event?.target?.closest?.('#hubNav');
     calendarVisit(name);
-    const fromView = view, wasHome = page === 'home';
+    const fromView = view, wasHome = page === 'home', fromProject = selectedProject;
     closePops(false);
     selectedProject = name === 'Projects' && typeof target === 'string' ? target : '';
+    // Within Home, one gesture (interface.js enter()): from Today the view rises as Today lifts away, back to
+    // Today the reverse, and between views (or into and out of a project) it sways sideways in the dock's order.
+    // The view being left is taken now, before anything redraws. From another page tab() sweeps Home in instead.
+    const kind = !wasHome ? '' : fromView === name ? (name === 'Projects' && fromProject !== selectedProject ? 'sway' : '')
+      : fromView === 'Home' ? 'rise' : name === 'Home' ? 'back' : 'sway';
+    const direction = fromView === name ? (selectedProject ? 1 : -1) : ORDER.indexOf(name) > ORDER.indexOf(fromView) ? 1 : -1;
+    if (kind) window.vf.leaveView?.();
     if (name === 'Calendar') {
       if (target?.day) { selectedDay = target.day; calMode = target.mode || 'month'; }
       else if (fromView !== 'Calendar') { selectedDay = today; calMode = 'month'; }
@@ -558,14 +560,7 @@
     canvas.scrollTop = 0;
     // tab calls renderHome even when already inside the planner.
     tab('home');
-    // Within Home: from Today a view rises out of its button, between views a low wave travels along the
-    // dock from the side the mark moved to, and back to Today a short drop settles toward the button left.
-    // Coming from another page, tab() already swept it in from the side.
-    if (wasHome && fromView !== name) window.vf.enterView?.({
-      kind: fromView === 'Home' ? 'rise' : name === 'Home' ? 'settle' : 'dock',
-      direction: ORDER.indexOf(name) > ORDER.indexOf(fromView) ? 1 : -1,
-      origin, glyph: fromDock && fromView === 'Home' ? anchor?.querySelector('svg') : null,
-    });
+    if (kind) window.vf.enterView?.({kind, direction});
   }
   $('brandHome').onclick = $('homeNav').onclick = () => open('Home');
 
@@ -585,6 +580,9 @@
   });
 
   // ---- Rows ----
+  // A task's own words, whole. Chaser summaries can include the full brief and a Slack URL after the headline
+  // line: those stay in the detail.
+  const headline = row => liveTask(row) ? row.title.trim().split(/\r?\n/, 1)[0] : row.title;
   function taskRow(parent, row) {
     const item = el('div', parent, null, 'hubRow' + (row.readOnly ? ' synced' : ''));
     item.setAttribute('role', 'listitem');
@@ -602,9 +600,7 @@
       mark.title = 'From ' + (row.source || 'another app');
     }
     const text = el('div', item, null, 'hubText');
-    // Chaser summaries can include the full brief and a Slack URL after the headline.
-    const label = liveTask(row) ? row.title.trim().split(/\r?\n/, 1)[0] : row.title;
-    const title = focusKey(button(text, label, e => detail(row, e.currentTarget), 'hubTitle'), 'task:' + row.key);
+    const title = focusKey(button(text, headline(row), e => detail(row, e.currentTarget), 'hubTitle'), 'task:' + row.key);
     title.title = row.title;
     title.setAttribute('aria-haspopup', 'dialog');
     if (row.done) title.classList.add('hubDone');
@@ -965,24 +961,21 @@
     return featured;
   }
 
-  /* Upcoming: a few quiet "Tue 15 · 2" pairs for the next dates with open work, from the whole future queue
-     (never just what didn't fit). The nearest shows its first title when there's room. A click shows that
-     day's tasks in My tasks. Nothing ahead: no line at all. */
+  /* Upcoming: the nearest date after today with open work, from the whole future queue (never just what didn't
+     fit), with every task that day in its own words, wrapping in full under a plain date. Nothing else: no
+     counts or badges. The whole block is one control that opens My tasks on Upcoming (every open future task,
+     earliest first). Nothing ahead: no section at all. */
   function upcomingLine(parent) {
-    const days = W.upcoming(allOpen, today, 4);
-    if (!days.length) return;
-    const line = el('nav', parent, null, 'hubUpcoming');
-    line.setAttribute('aria-label', 'Upcoming');
-    el('span', line, 'Upcoming', 'hubLabel');
-    days.forEach((d, i) => {
-      const link = button(line, '', () => open('My tasks', {filter: {day: d.due}}), 'hubUpcomingDay');
-      focusKey(link, 'up:' + d.due);
-      el('span', link, d.label);
-      el('span', link, ' · ' + d.count, 'hubMuted');
-      if (i === 0) el('span', link, d.first, 'hubUpcomingTitle');
-      link.setAttribute('aria-label', `${W.fullDate(d.due)}: ${d.count === 1 ? '1 task' : d.count + ' tasks'}${i === 0 ? ', first ' + d.first : ''}`);
-      link.title = W.fullDate(d.due);
-    });
+    const [next] = W.upcoming(allOpen, today, 1);
+    if (!next) return;
+    const box = el('section', parent, null, 'hubUpcoming');
+    box.setAttribute('aria-label', 'Upcoming');
+    const link = focusKey(button(box, '', () => open('My tasks', {filter: {...W.UPCOMING_FILTER}}), 'hubUpcomingOpen'), 'up:all');
+    el('span', link, 'Upcoming', 'hubLabel');
+    el('span', link, W.dueLabel(next.due, today), 'hubUpcomingDate').title = W.fullDate(next.due);
+    const titles = next.rows.map(headline);
+    for (const t of titles) el('span', link, t, 'hubUpcomingTitle');
+    link.setAttribute('aria-label', `Upcoming, ${W.fullDate(next.due)}: ${titles.join('; ')}. Show all upcoming tasks`);
   }
 
   // ---- My tasks: search, one Filter menu, grouping, and Reset ----
@@ -1060,7 +1053,8 @@
     if (groupBy === 'due') {
       const attention = r => r.bucket === 'overdue' || r.bucket === 'today' || (liveTask(r) && !r.acknowledged);
       const urgent = openRows.filter(attention);
-      if (urgent.length && chaser.rows.length) {
+      // Upcoming is one list by date, earliest first: nothing in it is lifted out as action needed.
+      if (urgent.length && chaser.rows.length && filter.due !== 'upcoming') {
         const toggle = focusKey(button(mineResults, '', () => {
           hideAction = !hideAction;
           mineUpdate();
@@ -1129,8 +1123,7 @@
     if (selectedProject && names.includes(selectedProject)) {
       focusKey(button(main, '‹ All projects', () => {
         const from = selectedProject;
-        open('Projects');
-        window.vf.enterView?.(-1);   // back out: the list comes in from the left
+        open('Projects');   // back out: the list sways in from the left
         home.querySelector(`[data-focus="${CSS.escape('proj:' + from)}"]`)?.focus({preventScroll: true});
       }, 'ghost hubBack'), 'proj:back');
       const rows = all.filter(r => r.project === selectedProject);
@@ -1144,8 +1137,7 @@
     for (const name of names) {
       const list = all.filter(r => r.project === name);
       const row = focusKey(button(holder, '', () => {
-        open('Projects', name);
-        window.vf.enterView?.(1);   // into a project: it comes in from the right
+        open('Projects', name);   // into a project: it sways in from the right
         home.querySelector('[data-focus="proj:back"]')?.focus({preventScroll: true});
       }, 'hubRow hubProjectRow'), 'proj:' + name);
       el('strong', row, name);
@@ -1539,7 +1531,9 @@
         return entry;
       });
       const footer = footNode.getBoundingClientRect().bottom - prev;
-      const reserve = [...work.querySelectorAll('.hubSource, .hubUpcoming')].reduce((s, n) => s + n.offsetHeight + 10, 0);
+      // Upcoming's full titles get up to 40% of the height; any more scrolls below rather than hiding Today.
+      const reserve = [...work.querySelectorAll('.hubSource, .hubUpcoming')].reduce((s, n) =>
+        s + (n.matches('.hubUpcoming') ? Math.min(n.offsetHeight, canvas.clientHeight * .4) : n.offsetHeight) + 10, 0);
       return W.fitCount(entries, canvas.clientHeight - (top - canvas.getBoundingClientRect().top + canvas.scrollTop) - reserve - 3, footer);
     })();
     const focused = rows.findIndex(r => r.contains(document.activeElement));

@@ -226,6 +226,50 @@ test('To acknowledge: View all filter finds every waiting assignment, future and
   eq(keys, W.toAcknowledge(rows, WED).map(r => r.key).sort(), 'the same set Home counts');
 });
 
+// ---- Upcoming: Home's nearest date, and My tasks' whole future list ----
+const LONG = 'Remember we have a team meeting after the made-up service on Sunday, so bring the camera batteries and the spare tripod plate';
+const futureRows = () => W.rows([
+  task('over', 'Overdue made-up task', '2030-01-07'), task('today', 'Today made-up task', WED), task('none', 'Undated made-up task', ''),
+  task('doneSoon', 'Completed made-up task', '2030-01-10', true),
+  task('t1', LONG, '2030-01-10'), task('t2', 'Second task tomorrow', '2030-01-10'),
+  task('d3', 'Third date', '2030-01-12'), task('d4', 'Fourth date', '2030-01-14'), task('d5', 'Fifth date', '2030-01-20'),
+  task('far', 'Two months away', '2030-03-11'), task('d5b', 'Also the fifth date', '2030-01-20'),
+], [{key: 'chaser:x', source: 'Chaser', title: 'Made-up assignment next week', due: '2030-01-15', acknowledged: false}]);
+
+test('Upcoming on Home: the nearest date with every task that day, titles whole, in the order they came', () => {
+  const [next, ...rest] = W.upcoming(W.queue(futureRows(), WED), WED, 1);
+  eq(rest.length, 0, 'one date only');
+  eq(next.due, '2030-01-10', 'tomorrow, the nearest');
+  eq(next.rows.map(r => r.title), [LONG, 'Second task tomorrow'], 'both tasks tomorrow, the long one untouched');
+  eq([next.count, next.first], [2, LONG], 'count and first agree with the rows');
+  eq(W.upcoming(W.queue(W.rows([task('a', 'Only today', WED), task('b', 'Undated', '')], []), WED), WED, 1), [], 'nothing ahead: nothing');
+});
+
+test('Upcoming: no four-date cutoff; a fifth date and a task two months away are still there', () => {
+  const days = W.upcoming(W.queue(futureRows(), WED), WED);
+  eq(days.map(d => d.due), ['2030-01-10', '2030-01-12', '2030-01-14', '2030-01-15', '2030-01-20', '2030-03-11'], 'every future date, soonest first');
+  eq(days[4].rows.map(r => r.title), ['Fifth date', 'Also the fifth date'], 'the fifth date keeps its order');
+  eq(days[5].label, 'Mar 11', 'two months out has a short date');
+  eq(W.upcoming(W.queue(futureRows(), WED), WED, 4).length, 4, 'a limit still limits');
+});
+
+test('My tasks Upcoming filter: every open future task, earliest first, same-day order kept; no today, overdue, completed or undated', () => {
+  const list = W.queue(W.filterRows(futureRows(), {...W.FILTER, ...W.UPCOMING_FILTER}, WED, []), WED).map(r => r.title);
+  eq(list, [LONG, 'Second task tomorrow', 'Third date', 'Fourth date', 'Made-up assignment next week', 'Fifth date',
+    'Also the fifth date', 'Two months away'], 'the whole future list');
+  eq(W.UPCOMING_FILTER.due, 'upcoming', 'My tasks’ own Upcoming');
+  const again = W.queue(W.filterRows(futureRows().reverse(), W.UPCOMING_FILTER, WED, []), WED).map(r => r.title);
+  eq(again.slice(0, 2), ['Second task tomorrow', LONG], 'same day: the order they came in (a refresh keeps the source order)');
+});
+
+test('Opening Upcoming clears a stale day, search, acknowledgment and other narrowing', () => {
+  const stale = {...W.FILTER, day: '2030-01-12', text: 'third', ack: 'no', status: 'done', source: 'local', project: 'Old', starred: true};
+  const fresh = W.filterRows(futureRows(), {...W.FILTER, ...W.UPCOMING_FILTER}, WED, []).map(r => r.key);
+  eq(W.filterRows(futureRows(), {...stale, ...W.UPCOMING_FILTER}, WED, []).map(r => r.key), fresh, 'laid over a stale filter: the same list');
+  eq(fresh.length, 8, 'all eight');
+  ok(Object.keys(W.FILTER).every(k => k in W.UPCOMING_FILTER), 'a whole filter, every field set');
+});
+
 test('Chaser background reads: 5 minutes healthy, 2 on return when stale, then 5, 10, 20 after failures', () => {
   const M = 60000, at = (minutes, extra = {}) => W.chaserRefreshDue({now: minutes * M, lastTry: 0, lastGood: 0, fails: 0, ...extra});
   ok(!at(4.9) && at(5), 'foreground poll every five minutes');
