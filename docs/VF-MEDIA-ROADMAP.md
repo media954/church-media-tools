@@ -1,0 +1,22 @@
+# VF Media shared roadmap
+
+Updated 2026-12-14. Claude and ChatGPT read this at the start of a session and update it when a status changes. Link the issue, commit and test evidence as they become available. Keep private details out of this public repo.
+
+| Work | Status | Next owner | Done when |
+| --- | --- | --- | --- |
+| [Barrel motion and Upcoming](claude-prompts/2026-12-14-barrel-motion-and-upcoming.md) | Brief ready | Claude | The brief passes a local Mac review at compact and full window sizes, including rapid tab changes and long titles. |
+| macOS build and tests | Next | Claude | GitHub compiles the app and runs Swift and Python tests. A deliberate failure on a test branch blocks promotion. |
+| Release and updater checks | Planned | Claude | Only the exact verified revision is offered. Failed, pending and unavailable checks leave the installed version intact. |
+| Local diagnostics | Planned | Claude | Preview, cancel and local export work. Privacy tests cover nested data, errors and paths. |
+| Chaser ordering | Needs evidence | ChatGPT | A synthetic fixture preserves verified field names. Tests document ordering and self-assignment behavior when fields are missing. |
+| Issue handoff | Ready for next bug | ChatGPT | One issue follows a bug from reproduction through a linked fix and local retest. |
+
+## How to hand off work
+
+- **Mark** describes the problem or desired result in plain language. Flag design decisions for him only when a real choice remains.
+- **ChatGPT** checks existing issues, records expected and observed behavior, and adds steps to reproduce. Link sanitized evidence only when approved for publication.
+- **Claude** picks up the agreed priority, marks it In progress, links the fix and check results, then marks it Ready for Mac review.
+- **ChatGPT** tests that revision locally when available. Record version, commit, steps and outcome. Reopen failures with evidence. Mark Blocked with the reason if a check cannot run.
+- Mark Done after verification. Record the released version separately. Move finished rows to a short history below. Keep detailed discussion in the issue.
+
+No remote access to Mark’s Mac. GitHub records handoffs. Each assistant reads them when its session runs.
