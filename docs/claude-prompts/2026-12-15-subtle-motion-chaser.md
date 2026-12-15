@@ -1,6 +1,35 @@
-# VF Media 1.37.0 follow-up — quieter titles, smooth slides, direct Chaser actions
+# VF Media 1.37.0 follow-up — Home time tracking, motion and direct Chaser actions
 
 Claude, pick this up on check. Implement and test these refinements on current main. Follow the repo release rules. Mark likes the new motion and finds the app much smoother. Keep that feel and the current layout. The lettering draws too much attention, the occasional slide catches, and task buttons ask for a second click.
+
+## Home · Jibble time tracking
+
+Build the complete interaction now using a local time log. Make it feel like a first-party part of VF Media. Jibble is for time tracking only. Keep the existing task and calendar sources independent.
+
+### Layout and copy
+
+Place a compact control at the upper right of Home, aligned with Today. Use the existing type, palette, focus styles and spacing. Keep Chaser as the main list and Upcoming secondary. Avoid a separate card, large logo, gradient, extra tab or floating controls. Use tabular digits and reserve enough width for the longest state so the header stays still as seconds change.
+
+Show “Jibble · Local only” alongside the action, legible before the first click. A small disclosure opens an anchored summary with “Saved on this Mac. Record your hours separately in Jibble.” Keep the qualifier visible in every state. No connected badge, fake employee data or sync success. At compact widths, move totals into the summary first, then let the control sit below the heading if necessary. Keep status and the primary action visible.
+
+| State | Header | Actions |
+| --- | --- | --- |
+| Off the clock | Today’s net hours | Clock in |
+| Working | Live net session time, e.g. 01:24:08 | Clock out · Start break |
+| On break | On break and elapsed break time | Resume · Clock out |
+
+The summary shows today and this week, worked time and breaks separately, with the current session start and today's actual entries. Start empty. Allow multiple shifts. Keep actions one click with no confirmation dialog. Give a quiet inline response and prevent duplicate transitions from rapid clicks. Make the disclosure keyboard accessible with Escape and focus return. Use text in addition to color. Announce state changes without reading every tick aloud.
+
+### Local behavior and integration boundary
+
+- Use a small time-tracking interface with a local implementation, separate from rendering. Store only the necessary timestamps in app-private local storage. Restore the active shift or break after relaunch. Derive elapsed time from timestamps through sleep and tab changes. End an open break on clock-out and exclude breaks exactly once. Split intervals at local day and week boundaries using Calendar’s week convention. Keep elapsed durations accurate across daylight saving changes.
+- Commit transitions atomically. On a failed save, retain the last valid state and show a concise retry option. Update only the visible clock text while ticking. Dispose of tickers on navigation. Never rebuild the dashboard or disturb a running slide every second.
+- No Jibble API calls, credentials, web scraping, embedded login, Slack commands, phone sync or queued uploads. Never submit local history automatically when an official connection arrives. Keep time entries out of logs, analytics, task lists and calendar events. Existing unrelated integrations continue normally.
+- Test with a controlled clock across two shifts, repeated breaks, clock-out during a break, rapid input, relaunch, sleep, midnight, week rollover and write failure. Example test only — start at 09:00, break 10:00–10:15, stop at 11:00. Expect 1h 45m worked and 15m break. Assert zero external time-tracking requests. Capture compact and fullscreen Home in all three states using synthetic data.
+
+## Preserve the task and calendar boundaries
+
+Keep My Tasks restricted to assigned Chaser tasks from the existing workflow. Calendar combines events and dated task deadlines. Dated Slack mentions belong only in a private “For review” state when an authorized source exists. Keep that dependency documented if unavailable. Never invent mentions, promote them to assigned tasks or write them to a shared calendar.
 
 ## Let the content lead
 
