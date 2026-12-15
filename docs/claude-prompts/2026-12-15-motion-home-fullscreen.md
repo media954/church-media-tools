@@ -9,6 +9,26 @@ Claude, pick this up on “check”. Implement and ship the full app update. Thi
 - Dated Slack mentions outside formal tasks or events appear privately in VF Media Calendar as “For review”. Use only authorized church sources, minimal local metadata, links to originals, dismiss and review controls, and a clear tentative indicator distinct from confirmed items. Never send notifications, create tasks, publish calendar entries or share private messages automatically. Do not invent dates or times. Resolve relative dates from message time and timezone. Update edited mentions without duplicating them or resurfacing dismissed revisions. Keep them out of task counts. If message access is missing, show that coverage gap and finish the rest using fixtures.
 - Test assigned, self-assigned, unassigned, reassigned, local, undated and mirrored tasks, a delayed calendar sync, date edits, a confirmed event, a private mention and dismissal after reload. Verify no external write from reading or reviewing a mention.
 
+## Visual direction from the four-view mockup
+
+The user likes this direction. Use the following as a layout guide, keeping VF branding and the existing navigation. The example content is illustrative. Source and privacy rules above take precedence.
+
+- Shared frame: charcoal canvas, near-white primary text, cooler secondary text, a configurable luminous mint accent and restrained coral for overdue dates. Use colour alongside text or icons. Keep the existing VF logo, thin Home underline and bottom icons with labels. Distinguish the active workspace destination even within Home. Avoid repeating strong dividers between sections and rows.
+- Fullscreen Home: left-align the greeting and date with the main list. Place New task at the far right. Start with roughly 62% of usable width for Needs attention and Due today, the rest for Upcoming above Recent media. Keep dates and primary actions aligned. Use one completion affordance per row, no duplicate checkbox plus Complete. Keep acknowledgement prominent. Put secondary date choices in a menu. Show two useful recent files with small cached thumbnails or type icons. Never block Home on thumbnails. Collapse the secondary column when it would crowd the list.
+- Compact Home: center a short greeting, date, primary action and overdue/today counts over a single left-aligned list. Keep a visible due-today item, Upcoming and View all. Reduce greeting height first when height is tight. Hide Recent media before hiding urgent work.
+- My tasks: left-aligned heading, filters All / Overdue / Today / Upcoming with search aligned right. Use a dense table with Task, Source, Due, Status and overflow actions. Use real source labels. Keep categories separate. Keep the primary action discoverable without hover.
+- Calendar: month chevrons flank the month/year. A square day grid sits left of the selected-day agenda. Use compact markers in tight cells and readable event names where space permits. Give full titles and source context in the agenda. Use distinct styling for today's date, selection and For review. Never imply a time for a date-only item.
+
+### Acceptance scenarios for the integrated build
+
+| Synthetic setup | Observable result |
+| --- | --- |
+| 760×620, ten overdue, one today, one pending acknowledgement due tomorrow, one more due tomorrow | Today is visible, both future assignments reachable, pending title appears once on Home, Upcoming drilldown includes both. |
+| 1440×900 then 1920×1080, resize back without relaunch | Home uses the second column, Tasks stays column-aligned, Calendar shows square cells within one CSS pixel. Selection and scroll survive where applicable. |
+| One personal task mirrored in Slack and Calendar, one unrelated event of the same name, one unassigned task | One task in My tasks, one deadline and the independent event in Calendar. Moving the due date removes the old projection even if the mirror is stale. |
+| One dated message and one undated message, reload after dismissing the dated one | One private review item initially, none after dismissal, zero new tasks and zero external writes. |
+| Rapid Home → Download → Captions → Home → My tasks → Calendar → Escape during refresh | Final view Home, correct underline and focus, no duplicate headings or stale motion layers. Repeat with Reduce Motion. |
+
 ## Work independently
 
 Sync main, read CLAUDE.md, check ownership and CI, then mark this row In progress. Make ordinary design and engineering decisions yourself. No plan approval or routine check-ins. Use agents where useful for independent layout, motion, Appearance and regression review. Assign shared files to one integrator. Preserve unrelated work and local changes.
