@@ -308,14 +308,22 @@
     value && typeof value === 'object' && !Array.isArray(value)
       ? Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]])) : value);
   let chaserRowsSig = '[]';
+  // Background reads (W.chaserRefreshDue): when the last one was asked for, the last good read, failures in a row.
+  const chaserClock = {lastTry: Date.now(), lastGood: 0, fails: 0};
+  // The featured "To acknowledge" task, from the rows alone: changing it (or any acknowledgment) changes the rows'
+  // signature, so chaserQuick never keeps a stale section. Checked again here so that stays true.
+  const featuredKey = rows => W.toAcknowledge(W.rows([], rows), today)[0]?.key || '';
   window.vfChaserResult = result => {
-    const waiting = waitingForTasks(), failed = taskProblem();
+    const waiting = waitingForTasks(), failed = taskProblem(), wasBusy = chaserBusy();
     restoring = false;
     const sig = signature(result?.rows || []);
-    const sameRows = sig === chaserRowsSig;
+    const sameRows = sig === chaserRowsSig && featuredKey(result?.rows || []) === featuredKey(chaser.rows);
     chaser = {rows: [], connected: false, valid: false, message: '', ...result};
     chaserRowsSig = sig;
     chaserKeys = new Set(chaser.rows.map(r => r.key));
+    // A finished read: a good one resets the backoff; a failed one (after "Refreshing…") lengthens it.
+    if (chaser.valid && !chaserBusy()) { chaserClock.lastGood = Date.now(); chaserClock.fails = 0; }
+    else if (wasBusy && chaser.connected && !chaserBusy()) chaserClock.fails++;
     if (!state || view === 'Calendar' || page !== 'home' || saving) return;
     if (dialog.open) { pendingRender = true; return; }
     // "Refreshing…" and an unchanged result only change the status: update that in place instead of rebuilding
@@ -529,6 +537,11 @@
      {filter} (My tasks with that filter). A fresh Calendar visit opens this month; a fresh My tasks visit
      starts with Open. */
   function open(name, target) {
+    // Measured before anything changes: the dock button this view lives under (or the one being left for
+    // Today), and whether the dock itself was clicked (only then does a trail rise from it).
+    const anchor = dock.find(item => item.dataset.view === (name === 'Home' ? view : name));
+    const origin = page === 'home' && anchor?.offsetWidth ? anchor.getBoundingClientRect() : null;
+    const fromDock = !!window.event?.target?.closest?.('#hubNav');
     calendarVisit(name);
     const fromView = view, wasHome = page === 'home';
     closePops(false);
@@ -545,9 +558,14 @@
     canvas.scrollTop = 0;
     // tab calls renderHome even when already inside the planner.
     tab('home');
-    // Within Home, the new view cascades in like a page does, from the side it sits on in the row below.
-    // Coming from another page, tab() already did that.
-    if (wasHome && fromView !== name) window.vf.enterView?.(ORDER.indexOf(name) < ORDER.indexOf(fromView) ? 1 : -1);
+    // Within Home: from Today a view rises out of its button, between views a low wave travels along the
+    // dock from the side the mark moved to, and back to Today a short drop settles toward the button left.
+    // Coming from another page, tab() already swept it in from the side.
+    if (wasHome && fromView !== name) window.vf.enterView?.({
+      kind: fromView === 'Home' ? 'rise' : name === 'Home' ? 'settle' : 'dock',
+      direction: ORDER.indexOf(name) > ORDER.indexOf(fromView) ? 1 : -1,
+      origin, glyph: fromDock && fromView === 'Home' ? anchor?.querySelector('svg') : null,
+    });
   }
   $('brandHome').onclick = $('homeNav').onclick = () => open('Home');
 
@@ -655,10 +673,11 @@
     return item;
   }
   // Open rows under short headings with counts (only when there is more than one kind), in queue order.
-  function groupedRows(parent, list, groupOf = r => r.bucket, names = GROUPS, force = false) {
+  // countFrom: the rows the heading counts describe (Home counts the featured "To acknowledge" task it moved out).
+  function groupedRows(parent, list, groupOf = r => r.bucket, names = GROUPS, force = false, countFrom = list) {
     const holder = el('div', parent, null, 'hubList');
     holder.setAttribute('role', 'list');
-    const counts = list.reduce((m, r) => (m[groupOf(r)] = (m[groupOf(r)] || 0) + 1, m), {});
+    const counts = countFrom.reduce((m, r) => (m[groupOf(r)] = (m[groupOf(r)] || 0) + 1, m), {});
     const several = force || Object.keys(counts).length > 1;
     let last = null;
     for (const row of list) {
@@ -714,6 +733,8 @@
   const upcomingServices = now => [...(state?.services || [])].sort((a, b) => date(a) - date(b)).filter(s => date(s) >= now);
 
   // ---- Render ----
+  // lastQueue: everything overdue and due today (what View all counts); lastShown: the rows Today's list draws.
+  let lastShown = [];
   let lastQueue = [], listNode = null, footNode = null, moreButton = null, asideNode = null;
   let allRows = [], items = [], itemsByDay = {}, lastView = '';
   /* Never a blank view: if drawing fails (unexpected data, a bug), the view says so with the exact error and a
@@ -743,6 +764,7 @@
     // Keep what had focus (and where a search caret was) across the rebuild.
     const active = document.activeElement, keep = home.contains(active) ? active.dataset?.focus : '';
     const caret = keep && active.selectionStart != null ? [active.selectionStart, active.selectionEnd] : null;
+    const fromAck = !!(keep && active.closest?.('.hubAck .chaserActions'));
     const scroll = lastView === view ? canvas.scrollTop : 0;
     $('hubDate').textContent = now.toLocaleDateString(undefined, {weekday: 'long', month: 'long', day: 'numeric'});
     $('hubTitle').textContent = isHome ? 'Today' : view === 'Projects' && selectedProject ? selectedProject : view;
@@ -801,7 +823,12 @@
     if (isHome) fitNow();
     if (isCalendar && calMode === 'month') fillMonth(true);
     if (keep) {
-      const target = home.querySelector(`[data-focus="${CSS.escape(keep)}"]`);
+      // An acknowledged task leaves "To acknowledge": focus the next one waiting, else that task where it now is.
+      const acked = fromAck && !home.querySelector(`[data-focus="${CSS.escape(keep)}"]`);
+      const visible = node => node && !node.closest('[hidden]') ? node : null;
+      const target = acked
+        ? visible(grid.querySelector('.hubAck .chaserActions button')) || visible(home.querySelector(`[data-focus="${CSS.escape('task:' + keep.slice(keep.indexOf(':') + 1))}"]`))
+        : home.querySelector(`[data-focus="${CSS.escape(keep)}"]`);
       if (target) {
         target.focus({preventScroll: true});
         if (caret) try { target.setSelectionRange(...caret); } catch {}
@@ -879,14 +906,23 @@
     const work = el('div', grid, null, 'hubWork');
     const main = el('section', work, null, 'hubMain');
     main.setAttribute('aria-label', 'Today');
-    if (!queue.length && allOpen.length) {
-      emptyNote(main, 'Nothing due today', 'Upcoming and undated work is in My tasks.', () => open('My tasks'), 'View my tasks');
-    } else if (!queue.length) {
+    // The newest assignment waiting for acknowledgment leads, whatever its date; Today's list skips it but its
+    // headings and View all still count it.
+    const featured = acknowledgeSection(main);
+    const shown = featured ? queue.filter(r => r.key !== featured.key) : queue;
+    lastShown = shown;
+    if (!shown.length && allOpen.length) {
+      // The featured task may be the only thing due (or open): never say "nothing due" over it.
+      const others = allOpen.length - (featured ? 1 : 0);
+      if (!featured) emptyNote(main, 'Nothing due today', 'Upcoming and undated work is in My tasks.', () => open('My tasks'), 'View my tasks');
+      else if (others) emptyNote(main, 'Nothing else due today', 'Upcoming and undated work is in My tasks.', () => open('My tasks'), 'View my tasks').classList.add('hubQuiet');
+      else el('p', main, 'Nothing else is open.', 'hubMuted hubQuiet');
+    } else if (!shown.length) {
       const done = W.completed(all).length;
       emptyNote(main, 'All done', 'You can reopen completed tasks in My tasks.',
         () => open('My tasks', {filter: {status: 'done'}}), `View completed (${done})`);
     } else {
-      listNode = groupedRows(main, queue);
+      listNode = groupedRows(main, shown, undefined, GROUPS, false, queue);
       listNode.querySelector('.hubRow').classList.add('lead');
       footNode = el('div', main, null, 'hubFooter');
       moreButton = button(footNode, '', () => open('My tasks', {filter: {due: 'attention'}}), 'hubMore');
@@ -903,6 +939,30 @@
       el('strong', line, next.title);
       el('span', line, `${date(next).toLocaleDateString(undefined, {weekday: 'short', month: 'short', day: 'numeric'})} · ${hour(next)} · ${next.checks.filter(Boolean).length} of ${steps.length} ready`, 'hubMuted');
     }
+  }
+
+  /* To acknowledge: a quiet, bounded section above Today's list when assignments from Chaser wait for this
+     person's acknowledgment (only theirs, open, from the live projection; never calendar or local work). One task,
+     the newest, as a normal Chaser row (same Acknowledge confirmation, actions and detail), plus the count; with
+     more than one, View all opens My tasks on every one still waiting, future and undated included. Cached rows
+     stay read-only until Chaser is read again, like every Chaser row. Nothing waiting: no section. */
+  function acknowledgeSection(parent) {
+    const waiting = W.toAcknowledge(allRows.filter(liveTask), today);
+    if (!waiting.length) return null;
+    const featured = waiting[0], n = waiting.length;
+    const box = el('section', parent, null, 'hubAck');
+    box.setAttribute('aria-label', 'To acknowledge');
+    const head = el('div', box, null, 'hubAckHead');
+    el('h2', head, 'To acknowledge', 'hubAckTitle');
+    el('span', head, String(n), 'hubCount').setAttribute('aria-label', n === 1 ? '1 assignment' : n + ' assignments');
+    if (n > 1) {
+      const all = focusKey(button(head, 'View all ' + n, () => open('My tasks', {filter: {...W.ACK_FILTER}}), 'ghost hubAckAll'), 'ack:all');
+      all.setAttribute('aria-label', `View all ${n} assignments to acknowledge`);
+    }
+    const holder = el('div', box, null, 'hubList');
+    holder.setAttribute('role', 'list');
+    taskRow(holder, featured).classList.add('featured');
+    return featured;
   }
 
   /* Upcoming: a few quiet "Tue 15 · 2" pairs for the next dates with open work, from the whole future queue
@@ -1070,7 +1130,7 @@
       focusKey(button(main, '‹ All projects', () => {
         const from = selectedProject;
         open('Projects');
-        window.vf.enterView?.(1);
+        window.vf.enterView?.(-1);   // back out: the list comes in from the left
         home.querySelector(`[data-focus="${CSS.escape('proj:' + from)}"]`)?.focus({preventScroll: true});
       }, 'ghost hubBack'), 'proj:back');
       const rows = all.filter(r => r.project === selectedProject);
@@ -1085,7 +1145,7 @@
       const list = all.filter(r => r.project === name);
       const row = focusKey(button(holder, '', () => {
         open('Projects', name);
-        window.vf.enterView?.(-1);
+        window.vf.enterView?.(1);   // into a project: it comes in from the right
         home.querySelector('[data-focus="proj:back"]')?.focus({preventScroll: true});
       }, 'hubRow hubProjectRow'), 'proj:' + name);
       el('strong', row, name);
@@ -1488,8 +1548,9 @@
       r.hidden = i >= count;
       if (r.hubHead) r.hubHead.hidden = i >= count;
     });
-    const rest = lastQueue.length - count;
-    const hiddenToday = lastQueue.slice(count).filter(r => r.bucket === 'today').length;
+    // The featured "To acknowledge" task is on screen above the list: View all counts it, "more" doesn't.
+    const rest = lastShown.length - count;
+    const hiddenToday = lastShown.slice(count).filter(r => r.bucket === 'today').length;
     footNode.hidden = rest <= 0;
     // One link: how many more, and whether any of them are due today.
     moreButton.textContent = `View all ${lastQueue.length} · ${rest} more` + (hiddenToday ? `, ${hiddenToday} today` : '');
@@ -1525,9 +1586,21 @@
   setTimeout(() => {
     if (restoring) window.vfChaserResult({message: 'Chaser did not respond. Check your connection.'});
   }, 20000);
-  setInterval(() => {
-    if (chaser.connected && !chaserBusy() && !document.hidden && !pops.length && !dialog.open && !saving) sendChaser('refresh');
-  }, 300000);
+  /* Chaser in the background: every 5 minutes in the foreground, and on coming back to the app when the last good
+     read is over 2 minutes old; after failures 5, 10, then 20 minutes apart. One read at a time (Swift also refuses
+     a second), never under an open detail, editor or save. New assignments show on the next good read. */
+  function chaserPoll(returning = false, now = Date.now()) {
+    if (!chaser.connected || restoring || chaserBusy() || document.hidden || pops.length || dialog.open || saving) return false;
+    if (!W.chaserRefreshDue({now, ...chaserClock, returning})) return false;
+    chaserClock.lastTry = now;
+    sendChaser('refresh');
+    return true;
+  }
+  window.vf.chaserPoll = chaserPoll;
+  window.vf.chaserClock = chaserClock;
+  setInterval(() => chaserPoll(false), 30000);
+  window.addEventListener('focus', () => chaserPoll(true));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) chaserPoll(true); });
   const refreshCalendar = () => calendarRequest('refresh');
   refreshCalendar();
   window.addEventListener('focus', refreshCalendar);

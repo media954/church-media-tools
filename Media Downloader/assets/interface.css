@@ -1070,3 +1070,14 @@ body.tools-running #lyricsNav .tab-icon { color: var(--accent); animation: jobPu
 .login-state p { margin: 0; font-size: 12px; line-height: 1.35; }
 .login-error { color: var(--danger); }
 .login-switch input:disabled { opacity: .5; cursor: default; }
+
+/* Motion: the trail a bottom button leaves as its view rises from Today (made and removed by enter() in
+   interface.js). Decorative only: hidden from assistive tech, never in the way of a click. */
+.vfRiseTrail {
+  position: fixed; z-index: 30; width: 44px; height: 44px; display: grid; place-items: center;
+  border-radius: 14px; pointer-events: none; color: var(--accent); background: var(--control);
+  background: color-mix(in srgb, var(--accent) 16%, transparent); will-change: transform, opacity;
+}
+.vfRiseTrail svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6;
+  stroke-linecap: round; stroke-linejoin: round; }
+.quietMotion .vfRiseTrail { display: none; }

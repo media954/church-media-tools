@@ -46,6 +46,33 @@ import Security
             precondition(change.method == action && change.body as? [String:String] == ["task_id":"t1"])
         }
         precondition(Chaser.mutation("delete", id:"t1", due:nil) == nil)
+        // A missing acknowledgment is unknown, never "waiting".
+        let unknown: Chaser.Row = ["id":"t9", "summary":"Made-up task", "assignees":[["id":"U1"] as Chaser.Row]]
+        precondition(Chaser.project(unknown,member:"U1") != nil)
+        precondition(Chaser.project(unknown,member:"U1")?["acknowledged"] == nil)
+        var waiting = unknown
+        waiting["assignees"] = [["id":"U1","has_acknowledged":false] as Chaser.Row]
+        precondition(Chaser.project(waiting,member:"U1")?["acknowledged"] as? Bool == false)
+
+        // First-seen order: the first read is backlog (0), later arrivals count up, and a new API order,
+        // a duplicate key or a relaunch (the sealed store) never promotes an older task.
+        let made = { (ids:[String]) -> [Chaser.Row] in ids.map { ["key":"chaser:"+$0, "title":"Made-up "+$0] } }
+        let seq = { (rows:[Chaser.Row]) -> [Int] in rows.map { $0["seq"] as? Int ?? -1 } }
+        let first = Chaser.firstSeen(made(["a","b"]), seen:nil)
+        precondition(seq(first.rows) == [0, 0])
+        let second = Chaser.firstSeen(made(["c","b","a","c"]), seen:first.seen)
+        precondition(seq(second.rows) == [1, 0, 0, 1])
+        precondition(second.seen == ["chaser:a":0, "chaser:b":0, "chaser:c":1])
+        let third = Chaser.firstSeen(made(["a","d","c"]), seen:second.seen)
+        precondition(seq(third.rows) == [0, 2, 1] && third.seen["chaser:b"] == nil)
+        precondition(seq(Chaser.firstSeen(made(["x"]), seen:[:]).rows) == [1])
+        precondition(Chaser.firstSeen([["title":"No key"]], seen:nil).rows.first?["seq"] == nil)
+        let stored = Chaser.seal(Chaser.seenRows(third.seen), token:"test", member:"U1")!
+        precondition(Chaser.unseal(stored, token:"test", member:"U1").map(Chaser.seenMap) == third.seen)
+        precondition(Chaser.unseal(stored, token:"test", member:"U2") == nil)
+        precondition(Chaser.seenRows(third.seen).allSatisfy { Set($0.keys) == ["key", "seq"] })
+        let empty = Chaser.seal(Chaser.seenRows([:]), token:"test", member:"U1")!
+        precondition(Chaser.unseal(empty, token:"test", member:"U1").map(Chaser.seenMap) == [:])
         print("Chaser projection and mutation checks passed")
     }
 }

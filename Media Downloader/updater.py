@@ -12,6 +12,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -158,6 +159,38 @@ def check(root, fetch=urlopen_json, storage=None, fetch_text=urlopen_text):
     return {'current': current, 'latest': newest, 'available': newer(info, newest),
             'can_update': bundle is not None, 'reason': '' if bundle else DEV_REASON,
             'last_error': failure}
+
+
+_CHECK_LOCK = threading.Lock()
+_check_flight = None   # the check on its way: {'done': Event, 'result' or 'error'}
+
+
+def shared_check(root, storage=None, fetch=urlopen_json, fetch_text=urlopen_text, wait=60):
+    """check(), but checks asked for at the same time share one: the app's quiet check and Check for updates
+    never ask GitHub twice at once, and every caller gets the same answer (a failed install's report included).
+    Checks run one after another, so a slow or failed reply can't land after a newer one."""
+    global _check_flight
+    with _CHECK_LOCK:
+        flight = _check_flight
+        leader = flight is None
+        if leader:
+            flight = _check_flight = {'done': threading.Event()}
+    if not leader:
+        if not flight['done'].wait(wait):
+            raise RuntimeError('Could not reach GitHub: the check took too long. Try again in a moment.')
+        if 'error' in flight:
+            raise flight['error']
+        return flight['result']
+    try:
+        flight['result'] = check(root, fetch, storage, fetch_text)
+        return flight['result']
+    except BaseException as error:
+        flight['error'] = error
+        raise
+    finally:
+        with _CHECK_LOCK:
+            _check_flight = None
+        flight['done'].set()
 
 
 def safe_extract(zip_path, dest):

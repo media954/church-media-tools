@@ -2,6 +2,20 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.35.0: To acknowledge, livelier navigation, update check on open
+
+- Home: a “To acknowledge” section shows the newest Chaser assignment you haven’t acknowledged, with Acknowledge right there, even when it’s due later or has no date.
+- View all opens My tasks with every assignment still waiting for acknowledgment.
+- Newer assignments come first by when Media Tools first saw them, so a refresh never moves old ones to the top.
+- Chaser refreshes when you come back to the app after a couple of minutes, and backs off after failures.
+- Navigation moves again: top tabs sweep sideways, the bottom buttons rise into their view, and moving between them sends a low wave across.
+- Reduce Motion keeps all of it instant.
+- Media Tools checks for updates as soon as it opens and marks Settings when one is ready. It never installs on its own.
+
+## 1.34.3: Long Chaser tasks no longer hide Home
+
+- A Chaser task with a long multi-line title no longer pushes the rest of Home off screen (the cause of the blank Home).
+
 ## 1.34.2: Chaser startup and tab motion
 
 - Home and My tasks distinguish a pending Chaser read from a confirmed empty list and show connection errors with a recovery action.

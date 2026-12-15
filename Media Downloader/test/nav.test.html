@@ -1060,6 +1060,492 @@ test('Home keeps its underline, including after leaving and coming back', async 
   ok(d.getElementById('homeNav').classList.contains('active'), 'clicking Home on Home keeps it selected');
 });
 
+// Update checks from the moment the page opens: the frame's /update/check answers from window.__updateRoute
+// (made-up data; throwing stands for being offline), every request is recorded and timings are shortened.
+const NEWER = {available: true, can_update: true, current: '0.0.0', last_error: '',
+  latest: {version: '9.9.9', label: '9.9.9', message: '9.9.9: Made-up release', date: '2030-01-01T00:00:00Z'}};
+const CURRENT = {available: false, can_update: true, current: '9.9.9', last_error: '',
+  latest: {version: '9.9.9', label: '9.9.9', message: '9.9.9: Made-up release', date: '2030-01-01T00:00:00Z'}};
+function updateHooks() {
+  const base = window.fetch;
+  window.__paths = [];
+  window.__updateChecks = 0;
+  window.vfUpdateTiming = parent.__updateTiming;
+  window.fetch = async (path, options) => {
+    const key = String(path).split('?')[0];
+    window.__paths.push(key);
+    if (key !== '/update/check') return base(path, options);
+    window.__updateChecks++;
+    const body = await parent.__updateRoute(window.__updateChecks);
+    return new Response(JSON.stringify(body), {status: 200, headers: {'Content-Type': 'application/json'}});
+  };
+}
+async function updateFrame(route, timing, fn) {
+  const old = {frame, w, d};
+  window.__updateRoute = route;
+  window.__updateTiming = timing;
+  try {
+    const source = await (await fetch('../index.html')).text();
+    const initial = {preferences: {destination: '', kind: 'mp4', accent: 'blue', warmth: 50, lightness: 0}, history: [],
+                     build: {version: '0.0.0', commit: 'test', built: '2030-01-01T00:00:00Z', bundled: true}};
+    const page = source
+      .replaceAll('/assets/', '../assets/')
+      .replace('__BOOTSTRAP__', JSON.stringify(initial))
+      .replaceAll('__ACCENT_HUE__', '274').replaceAll('__GREY_HUE__', '286').replaceAll('__LIGHTNESS__', '0')
+      .replace('<head>', '<head><script>(' + harness + ')(' + CAP + ',false);(' + updateHooks + ')()<\/script>');
+    frame = document.createElement('iframe');
+    document.body.append(frame);
+    await new Promise(r => { frame.onload = r; frame.srcdoc = page; });
+    w = frame.contentWindow; d = frame.contentDocument;
+    for (let i = 0; i < 50 && !d.querySelector('#hubNav .hubNavItem'); i++) await sleep(20);
+    await fn();
+  } finally {
+    if (frame !== old.frame) frame.remove();
+    ({frame, w, d} = old);
+  }
+}
+const dotted = () => d.getElementById('updatesNav').classList.contains('has-update');
+const installs = () => w.__paths.filter(p => p === '/update' || p === '/update/restart' || p === '/cancel');
+const SLOW = {stale: 60e3, settings: 60e3, retry: [60e3]};
+
+test('Opening the app checks for updates once, quietly: the gear shows the dot without opening Settings', async () => {
+  await updateFrame(() => NEWER, SLOW, async () => {
+    await sleep(400);
+    eq(w.__updateChecks, 1, 'exactly one check at opening');
+    ok(dotted(), 'the gear has its dot');
+    eq(d.getElementById('updatesNav').getAttribute('aria-label'), 'Settings, update available', 'and says so');
+    ok(!activeTabs().includes('updates'), 'Settings was not opened');
+    ok(!/updatesNav|updateNow|updateCheck/.test(d.activeElement?.id || ''), 'focus was not moved');
+    eq(installs(), [], 'nothing downloads, installs or restarts');
+    ok(!w.__paths.includes('/job'), 'no job is followed');
+    await sleep(300);
+    eq(w.__updateChecks, 1, 'still one: no second check by itself');
+    eq(installs(), [], 'still nothing installed');
+  });
+});
+
+test('Check for updates while the opening check is out joins it, then asks again on its own', async () => {
+  const reply = later();
+  await updateFrame(n => n === 1 ? reply.promise : CURRENT, SLOW, async () => {
+    await sleep(100);
+    eq(w.__updateChecks, 1, 'the opening check is out');
+    click('updatesNav');            // opening Settings joins it
+    d.getElementById('updateCheck').onclick();   // and so does Check for updates (pressed by hand)
+    d.getElementById('updateCheck').onclick();
+    await sleep(50);
+    eq(w.__updateChecks, 1, 'no second request while one is on its way');
+    eq(d.getElementById('updateHeadline').textContent, 'Checking GitHub…', 'Settings says it is checking');
+    reply.resolve(CURRENT);
+    await sleep(50);
+    eq(d.getElementById('updateHeadline').textContent, 'Media Tools is up to date', 'the shared answer shows');
+    ok(!dotted() && hidden('updateNow'), 'no dot and no Update now when current');
+    click('updateCheck');
+    await sleep(50);
+    eq(w.__updateChecks, 2, 'a later Check for updates asks again');
+    eq(installs(), [], 'nothing installed');
+  });
+});
+
+test('Offline at opening: it retries after a backoff, stays quiet, then finds the update', async () => {
+  const offline = () => { throw new TypeError('Made-up offline'); };
+  await updateFrame(n => n <= 2 ? offline() : NEWER, {stale: 60e3, settings: 60e3, retry: [300, 900]}, async () => {
+    await sleep(120);
+    eq(w.__updateChecks, 1, 'one check at opening');
+    ok(!dotted(), 'no dot while offline');
+    ok(!activeTabs().includes('updates'), 'no page opens for a failure');
+    w.dispatchEvent(new w.Event('focus'));
+    await sleep(20);
+    eq(w.__updateChecks, 1, 'focus before the retry is due doesn’t ask again');
+    await sleep(300);
+    eq(w.__updateChecks, 2, 'retried after the first wait');
+    await sleep(400);
+    eq(w.__updateChecks, 2, 'the second wait is longer');
+    await sleep(500);
+    eq(w.__updateChecks, 3, 'retried again');
+    ok(dotted(), 'the update found once back online shows on the gear');
+    eq(installs(), [], 'and is not installed by itself');
+  });
+});
+
+test('A failed check keeps a found update and the failed install message', async () => {
+  const found = {...NEWER, last_error: 'Made-up install failure.'};
+  await updateFrame(n => { if (n === 1) return found; throw new TypeError('Made-up offline'); },
+                    {stale: 60e3, settings: 60e3, retry: [200]}, async () => {
+    await sleep(150);
+    click('updatesNav');
+    await sleep(50);
+    ok(!hidden('updateNow') && dotted(), 'Update now and the dot after the first check');
+    click('updateCheck');
+    await sleep(50);
+    eq(d.getElementById('updateHeadline').textContent, 'Could not check for updates', 'a failed check by hand says so');
+    ok(!hidden('updateNow') && dotted(), 'the update found earlier is still offered');
+    ok(/Made-up install failure/.test(d.getElementById('updateMessage').textContent), 'the install failure is still shown');
+    await sleep(300);
+    eq(w.__updateChecks, 3, 'a quiet retry followed');
+    ok(!hidden('updateNow') && dotted(), 'and kept the update on offer');
+    ok(/Made-up install failure/.test(d.getElementById('updateMessage').textContent), 'and the install failure');
+    eq(installs(), [], 'nothing installed');
+  });
+});
+
+test('Back to a window left open past the stale time checks once; focus and page switches before that don’t', async () => {
+  await updateFrame(() => CURRENT, {stale: 300, settings: 60e3, retry: [60e3]}, async () => {
+    await sleep(120);
+    eq(w.__updateChecks, 1, 'one check at opening');
+    let away = true;
+    Object.defineProperty(d, 'hidden', {configurable: true, get: () => away});
+    for (const id of ['historyNav', 'updatesNav', 'homeNav', 'updatesNav']) click(id);
+    w.dispatchEvent(new w.Event('focus'));
+    await sleep(400);
+    eq(w.__updateChecks, 1, 'nothing while the window is away or before the stale time');
+    away = false;
+    d.dispatchEvent(new w.Event('visibilitychange'));
+    w.dispatchEvent(new w.Event('focus'));
+    w.dispatchEvent(new w.Event('focus'));
+    await sleep(50);
+    eq(w.__updateChecks, 2, 'coming back after the stale time checks exactly once');
+    w.dispatchEvent(new w.Event('focus'));
+    click('homeNav'); click('updatesNav');
+    await sleep(50);
+    eq(w.__updateChecks, 2, 'more focus and page switches don’t ask again');
+    delete d.hidden;
+  });
+});
+
+// ---- To acknowledge on Home (made-up Chaser rows; seq is Chaser.swift's first-seen number) ----
+const assignment = (id, due, seq, acknowledged = false, extra = {}) => ({key: 'chaser:' + id, source: 'Chaser',
+  title: 'Made-up assignment ' + id, due, seq, acknowledged, channel: 'media-team', ...extra});
+async function ackFrame() {
+  await boot(true);
+  const calls = [];
+  w.webkit = {messageHandlers: {chaser: {postMessage: msg => calls.push(msg)}}};
+  click('homeNav');
+  const send = (rows, valid = true, message = 'Chaser') => w.vfChaserResult({rows: structuredClone(rows), connected: true, valid, message});
+  return {calls, send, grid: d.getElementById('hubGrid'), featured: () => d.querySelector('.hubAck .hubRow')?.dataset.key || ''};
+}
+
+test('To acknowledge: hidden when none; one shows above Today with Acknowledge; many open the View all filter', async () => {
+  const {calls, send, grid, featured} = await ackFrame();
+  send([assignment('seen', dayKey(0), 0, true), assignment('unknown', dayKey(0), 0, null)]);
+  ok(!d.querySelector('.hubAck'), 'nothing waiting (acknowledged, or unknown): no section');
+  send([assignment('one', dayKey(30), 0)]);
+  const box = d.querySelector('.hubAck');
+  ok(box && /To acknowledge/.test(box.textContent) && box.querySelector('.hubCount').textContent === '1', 'the section and its count');
+  ok(!box.querySelector('.hubAckAll'), 'one: no View all');
+  const meta = box.querySelector('.hubMeta').textContent;
+  ok(/Chaser/.test(meta) && /#media-team/.test(meta) && box.querySelector('.hubDue').textContent.length > 0, 'source, channel and due: ' + meta);
+  ok(!/Nothing due today|Nothing on your list|All done/.test(grid.textContent), 'no misleading empty message: ' + grid.textContent.slice(0, 200));
+  const act = box.querySelector('.chaserActions .primary');
+  eq(act.textContent, 'Acknowledge', 'a direct Acknowledge');
+  act.click();
+  eq(calls.at(-1), {action: 'acknowledge', key: 'chaser:one'}, 'through the existing Chaser path');
+  send([assignment('late', dayKey(-3), 0), assignment('today', dayKey(0), 0), assignment('future', dayKey(40), 0),
+        assignment('undated', '', 0), assignment('done', dayKey(0), 0, true)]);
+  eq(featured(), 'chaser:late', 'the backlog leads in due order');
+  eq(d.querySelector('.hubAck .hubCount').textContent, '4', 'count of every waiting assignment');
+  eq(grid.querySelectorAll('[data-key="chaser:late"]').length, 1, 'not repeated in Today');
+  ok(d.querySelector('.hubAck').compareDocumentPosition(grid.querySelector('.hubMain > .hubList')) & 4, 'above Today’s list');
+  ok(/Today/.test(grid.querySelector('.hubMain > .hubList .hubGroup')?.textContent || 'Today'), 'Today keeps its rows');
+  d.querySelector('.hubAckAll').click();
+  eq(d.getElementById('hubTitle').textContent, 'My tasks', 'View all opens My tasks');
+  eq([...d.querySelectorAll('.mineResults .hubRow')].map(r => r.dataset.key).sort(),
+     ['chaser:future', 'chaser:late', 'chaser:today', 'chaser:undated'], 'future and undated included');
+  ok([...d.querySelectorAll('.mineChip')].some(c => /Needs acknowledgment/.test(c.textContent)), 'the filter shows');
+  ok(!d.querySelector('.hubAck'), 'only on Home');
+});
+
+test('To acknowledge: a new assignment shows without a tab switch; reorder never promotes; another account starts over', async () => {
+  const {send, featured} = await ackFrame();
+  const base = [assignment('a', dayKey(-1), 0), assignment('b', '', 0)];
+  send(base);
+  eq(featured(), 'chaser:a', 'backlog: due order');
+  send([...base].reverse());
+  eq(featured(), 'chaser:a', 'an API reorder changes nothing');
+  send([...base, assignment('c', dayKey(60), 1)]);
+  eq(featured(), 'chaser:c', 'the new one leads, right away on Home');
+  eq(d.querySelector('.hubAck .hubCount').textContent, '3', 'counted');
+  send([assignment('c', dayKey(60), 1), ...base, assignment('c', dayKey(60), 1)]);
+  eq(featured(), 'chaser:c', 'still the newest after a reorder');
+  eq(d.querySelector('.hubAck .hubCount').textContent, '3', 'a duplicate key counts once');
+  send([assignment('z', dayKey(2), 0)]);
+  eq(featured(), 'chaser:z', 'another account: its own rows');
+  ok(!/assignment [abc]\b/.test(d.getElementById('hubGrid').textContent), 'none of the old account’s tasks');
+});
+
+test('To acknowledge: confirmed moves it to its due spot and the next shows; failure keeps it; cached rows wait', async () => {
+  const {calls, send, grid, featured} = await ackFrame();
+  const rows = [assignment('first', dayKey(0), 1), assignment('second', dayKey(5), 0)];
+  send(rows, false, 'Refreshing Chaser…');
+  const cached = d.querySelector('.hubAck .chaserActions .primary');
+  eq(cached.getAttribute('aria-disabled'), 'true', 'cached rows are read only');
+  cached.click();
+  eq(calls.length, 0, 'nothing sent from a cached row');
+  send(rows);
+  const act = d.querySelector('.hubAck .chaserActions .primary');
+  ok(act === cached && act.getAttribute('aria-disabled') === 'false', 'verified: usable, same node');
+  act.focus();
+  act.click();
+  eq(calls.at(-1), {action: 'acknowledge', key: 'chaser:first'}, 'sent');
+  send(rows, false, 'Updating Chaser…');
+  eq(featured(), 'chaser:first', 'still there while Chaser works');
+  send(rows, false, 'Update unconfirmed. Refresh before retrying.');
+  eq(featured(), 'chaser:first', 'a failure keeps it');
+  eq(d.activeElement?.dataset.focus, 'Acknowledge:chaser:first', 'focus stays on it');
+  const retry = [...grid.querySelectorAll('button')].find(b => b.textContent === 'Try again');
+  ok(retry, 'with a way to recover');
+  retry.click();
+  eq(calls.at(-1).action, 'refresh', 'Try again reads Chaser');
+  d.querySelector('.hubAck .chaserActions .primary').focus();
+  rows[0].acknowledged = true;
+  send(rows);
+  eq(featured(), 'chaser:second', 'the next one waiting');
+  ok(grid.querySelector('.hubMain > .hubList [data-key="chaser:first"]'), 'the acknowledged task is in Today, its normal spot');
+  eq(d.activeElement?.dataset.focus, 'Acknowledge:chaser:second', 'focus moves to the next Acknowledge');
+});
+
+test('To acknowledge: its height is reserved, a long brief stays bounded and small windows scroll', async () => {
+  const {send, grid} = await ackFrame();
+  const brief = 'Prepare the welcome graphic for the made-up event '.repeat(8) + '\n\n' + 'Include the logo and details. '.repeat(10) +
+    '\n\nOriginal Slack task: <https://example.org/' + 'q'.repeat(180) + '>';
+  send([assignment('long', dayKey(-1), 2, false, {title: brief, link: 'https://example.slack.com/archives/C1/p1'}),
+        ...Array.from({length: 14}, (_, i) => assignment('t' + i, dayKey(0), 0, true))]);
+  const canvas = d.getElementById('hubContent');
+  const check = what => {
+    const row = d.querySelector('.hubAck .hubRow'), title = row.querySelector('.hubTitle').getBoundingClientRect();
+    const actions = row.querySelector('.chaserActions').getBoundingClientRect();
+    ok(title.height > 0 && title.height < 52 && row.offsetHeight < 190, `${what}: bounded (title ${title.height}, row ${row.offsetHeight})`);
+    ok(!row.querySelector('.hubTitle').textContent.includes('example.org'), `${what}: the brief stays in the detail`);
+    const first = grid.querySelector('.hubMain > .hubList .hubRow');
+    ok(first && !first.hidden && first.getBoundingClientRect().top > actions.bottom - 1, `${what}: the first due row shows below it`);
+    return {actions, first: first.getBoundingClientRect(), box: canvas.getBoundingClientRect()};
+  };
+  const normal = check('normal');
+  ok(normal.actions.bottom <= normal.box.bottom && normal.first.bottom <= normal.box.bottom, 'normal: nothing under the edge');
+  const shown = grid.querySelectorAll('.hubMain > .hubList .hubRow:not([hidden])').length;
+  ok(shown < 14 && /View all 15 · \d+ more/.test(grid.querySelector('.hubMore').textContent), 'room is shared: ' + grid.querySelector('.hubMore').textContent);
+  eq(+grid.querySelector('.hubMore').textContent.match(/(\d+) more/)[1], 14 - shown, '“more” counts only the list');
+  frame.style.height = '430px';
+  await sleep(150);
+  check('small');
+  ok(canvas.scrollHeight >= canvas.clientHeight, 'small: the page scrolls rather than clipping');
+  frame.style.height = '';
+  await sleep(50);
+});
+
+test('Chaser background reads: one at a time, 2 minutes on return when stale, backoff after failures', async () => {
+  const {calls, send} = await ackFrame();
+  send([]);
+  const clock = w.vf.chaserClock, poll = w.vf.chaserPoll, M = 60000;
+  ok(!poll(true, clock.lastGood + M), 'a fresh read: nothing on return');
+  ok(poll(true, clock.lastGood + 2 * M + 1), 'stale on return: one read');
+  eq(calls.filter(c => c.action === 'refresh').length, 1, 'sent once');
+  send([], true, 'Refreshing Chaser…');
+  ok(!poll(true, clock.lastTry + 60 * M), 'never two at once');
+  send([], false, 'Chaser is limiting requests. Try again in a minute.');
+  eq(clock.fails, 1, 'a failure counts');
+  ok(!poll(true, clock.lastTry + 4 * M) && poll(false, clock.lastTry + 5 * M), 'then five minutes');
+  send([], true, 'Refreshing Chaser…');
+  send([], false, 'Couldn’t reach api.trychaser.com (network error -1009).');
+  ok(!poll(false, clock.lastTry + 9 * M) && poll(false, clock.lastTry + 10 * M), 'then ten');
+  send([], true, 'Refreshing Chaser…');
+  send([assignment('fresh', '', 5)]);
+  eq(clock.fails, 0, 'a good read resets the backoff');
+  ok(d.querySelector('.hubAck [data-key="chaser:fresh"]'), 'and shows what arrived');
+});
+
+// ---- Motion: three gestures (interface.js enter()) ----
+// Script animations only (CSS transitions such as the dock mark are left out), and where their first frame starts.
+const scripted = () => d.getAnimations().filter(a => a.constructor.name === 'Animation' && a.playState !== 'finished' && a.playState !== 'idle');
+const inHome = () => scripted().filter(a => d.getElementById('hubContent').contains(a.effect?.target));
+const firstFrame = a => {
+  const m = /translate\(\s*(-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(a.effect.getKeyframes()[0].transform || '');
+  return m ? {x: +m[1], y: +m[2]} : {x: NaN, y: NaN};
+};
+const finishAll = () => d.getAnimations().forEach(a => { if (a.effect.getTiming().iterations !== Infinity) a.finish(); });
+const trailNode = () => d.querySelector('.vfRiseTrail');
+// The newest frame is scrolled into view: Chromium pauses frames, observers and animation events offscreen.
+async function onToday() {
+  frame.scrollIntoView();
+  click('homeNav');
+  if (d.querySelector('#hubNav [aria-current=page]')) click('homeNav');
+  finishAll();
+  await sleep(20);
+}
+
+test('Motion: a top tab sweeps in from its own side, heading first, a short ripple, the underline leading', async () => {
+  await boot();
+  frame.scrollIntoView();
+  click('homeNav');
+  finishAll();
+  click('lyricsNav');   // to the right of Home
+  const right = scripted().filter(a => d.getElementById('lyricsTab').contains(a.effect.target));
+  ok(right.length > 1, 'several groups move (' + right.length + ')');
+  ok(right.every(a => firstFrame(a).x >= 20 && firstFrame(a).x <= 32 && firstFrame(a).y === 0), 'from the right, 20–32 px: ' + right.map(a => firstFrame(a).x));
+  const delays = right.map(a => a.effect.getTiming().delay);
+  const heading = right.find(a => a.effect.target.matches('#lyricsTab .page-head h1'));
+  ok(heading && heading.effect.getTiming().delay === Math.min(...delays), 'the heading leads');
+  ok(Math.max(...delays) - Math.min(...delays) <= 120 && new Set(delays).size > 1, 'a ripple of at most 120 ms: ' + delays);
+  ok(right.every(a => a.effect.getTiming().duration >= 280 && a.effect.getTiming().duration <= 350), 'each group 280–350 ms');
+  ok(glider().getAnimations().length && Math.min(...delays) > 0, 'the underline starts first');
+  finishAll();
+  click('downloadNav');   // to the left
+  const left = scripted().filter(a => d.getElementById('downloadTab').contains(a.effect.target));
+  ok(left.length && left.every(a => firstFrame(a).x < 0), 'leftward comes in from the left');
+  finishAll();
+  click('homeNav');
+  ok(!d.getElementById('hubTools').getAnimations().length && !inHome().some(a => a.effect.target.id === 'hubHead'),
+     'the toolbar stays anchored');
+  finishAll();
+});
+
+test('Motion: a bottom button on Today rises from below, its trail leaves on finish and on rapid clicks', async () => {
+  await onToday();
+  dock('My tasks').click();
+  const moving = inHome();
+  ok(moving.length > 1, 'groups rise (' + moving.length + ')');
+  ok(moving.every(a => firstFrame(a).x === 0 && firstFrame(a).y >= 35 && firstFrame(a).y <= 56), 'upward only, 35–56 px: ' + moving.map(a => firstFrame(a).y));
+  ok(moving.every(a => a.effect.getTiming().duration >= 340 && a.effect.getTiming().duration <= 420), '340–420 ms');
+  const trail = trailNode();
+  ok(trail && trail.getAttribute('aria-hidden') === 'true' && w.getComputedStyle(trail).pointerEvents === 'none', 'a decorative, noninteractive trail');
+  const box = trail.getBoundingClientRect(), item = dock('My tasks').getBoundingClientRect();
+  ok(Math.abs(box.left + box.width / 2 - (item.left + item.width / 2)) < 30, 'it starts at the clicked button');
+  finishAll();
+  // On its finish event, or the timer behind it when frames are paused.
+  for (let i = 0; i < 40 && trailNode(); i++) await sleep(25);
+  ok(!trailNode(), 'removed once finished');
+  // Rapid: Today, Calendar (its header leads the trail), then straight to Projects and back to Today.
+  await onToday();
+  dock('Calendar').click();
+  ok(trailNode(), 'Calendar has a trail too (its period title stands in for the hidden heading)');
+  dock('Projects').click();
+  ok(!trailNode(), 'a second click removes it at once');
+  ok(inHome().every(a => firstFrame(a).y < 40 || a.effect.getTiming().delay === 0), 'the new gesture takes over');
+  dock('Projects').click();
+  ok(!trailNode(), 'none left on Today');
+  dock('Services').click();
+  w.dispatchEvent(new w.Event('resize'));
+  ok(!trailNode() && !inHome().length, 'a resize settles everything');
+  finishAll();
+});
+
+test('Motion: bottom to bottom is a low diagonal wave from the clicked side; back to Today a short settle', async () => {
+  await onToday();
+  dock('My tasks').click();
+  finishAll();
+  dock('Calendar').click();   // to the right along the dock
+  let wave = inHome();
+  ok(wave.length > 1, 'groups move (' + wave.length + ')');
+  ok(wave.every(a => { const f = firstFrame(a); return f.x >= 12 && f.x <= 20 && f.y >= 20 && f.y <= 32; }),
+     'right and up: ' + wave.map(a => JSON.stringify(firstFrame(a))));
+  ok(!trailNode(), 'no trail between destinations');
+  ok(d.getElementById('homeNav').classList.contains('active'), 'the top Home selection stays');
+  // The earliest group is nearer the clicked button than the latest.
+  const near = a => { const r = a.effect.target.getBoundingClientRect(), b = dock('Calendar').getBoundingClientRect();
+    return Math.hypot(r.left + r.width / 2 - b.left - b.width / 2, r.top + r.height / 2 - b.top - b.height / 2); };
+  const sorted = [...wave].sort((a, b) => a.effect.getTiming().delay - b.effect.getTiming().delay);
+  ok(near(sorted[0]) <= near(sorted[sorted.length - 1]) + 1, 'nearest group first');
+  finishAll();
+  dock('Projects').click();   // leftward
+  wave = inHome();
+  ok(wave.length && wave.every(a => firstFrame(a).x < 0 && firstFrame(a).y > 0), 'leftward starts from the left');
+  finishAll();
+  dock('Projects').click();   // the selected one again: back to Today
+  const settle = inHome();
+  ok(settle.length && settle.every(a => firstFrame(a).y < 0 && Math.abs(firstFrame(a).y) < 20), 'a short drop: ' + settle.map(a => firstFrame(a).y));
+  ok(settle.every(a => a.effect.getTiming().duration < 300 && a.effect.getTiming().delay <= 72), 'shorter than the way out');
+  finishAll();
+  dock('Services').click();
+  finishAll();
+  key('Escape', d.body);
+  ok(!d.querySelector('#hubNav [aria-current=page]') && inHome().every(a => firstFrame(a).y < 0), 'Escape settles the same way');
+  finishAll();
+  dock('Services').click();
+  finishAll();
+  click('hubReturn');
+  ok(inHome().length && inHome().every(a => firstFrame(a).y < 0), 'and so does Back');
+  finishAll();
+});
+
+test('Motion: no entrance on Chaser results, background redraws or same-view redraws', async () => {
+  await onToday();
+  w.webkit = {messageHandlers:{chaser:{postMessage(){}}}};
+  const rows = [{key:'chaser:m1',source:'Chaser',title:'Made-up stage check',due:dayKey(0),acknowledged:true}];
+  w.vfChaserResult({rows,connected:true,valid:true,message:'Chaser'});
+  eq(inHome().length, 0, 'new data draws in place');
+  w.vfChaserResult({rows:[...rows,{key:'chaser:m2',source:'Chaser',title:'Made-up audio check',due:dayKey(0),acknowledged:true}],connected:true,valid:true,message:'Chaser'});
+  eq(inHome().length, 0, 'changed data too');
+  dock('Calendar').click();
+  const running = new Set(inHome());
+  ok(running.size && trailNode(), 'an entrance is running');
+  w.vfChaserResult({rows:[...rows,{key:'chaser:m3',source:'Chaser',title:'Made-up light check',due:dayKey(3),acknowledged:true}],connected:true,valid:true,message:'Chaser'});
+  ok(inHome().every(a => running.has(a)), 'a refresh mid-entrance never starts or replays one');
+  w.vf.enterView(0);
+  ok(!inHome().length && !trailNode(), 'a redraw settles it: no motion and no trail left');
+  d.querySelector('#hubGrid .calMode')?.click();
+  eq(inHome().length, 0, 'a same-view redraw (week view) does not replay');
+  await onToday();
+});
+
+test('Motion: reduced motion is instant everywhere, with no trail', async () => {
+  await onToday();
+  click('updatesNav');
+  click('motionToggle');
+  click('lessMotion');
+  ok(d.documentElement.classList.contains('quietMotion'), 'motion off');
+  for (const id of ['homeNav', 'lyricsNav', 'downloadNav', 'homeNav']) { click(id); eq(scripted().length, 0, id + ': no animation'); }
+  dock('My tasks').click();
+  dock('Calendar').click();
+  dock('Calendar').click();
+  eq(scripted().length, 0, 'the dock gestures are instant');
+  ok(!trailNode(), 'and leave no trail');
+  click('updatesNav');
+  click('lessMotion');
+  ok(!d.documentElement.classList.contains('quietMotion'), 'motion back on');
+  click('homeNav');
+  finishAll();
+});
+
+test('Motion: Home keeps its underline on launch, resize and repeated clicks', async () => {
+  await boot();
+  frame.scrollIntoView();
+  finishAll();
+  click('homeNav');
+  finishAll();
+  const visible = () => +w.getComputedStyle(glider()).opacity > .5 && +w.getComputedStyle(d.querySelector('.tab-glider > span')).opacity > .5;
+  const under = () => { const g = glider().getBoundingClientRect(), h = d.getElementById('homeNav').getBoundingClientRect();
+    return Math.abs(g.left + g.width / 2 - h.left - h.width / 2) < 2; };
+  ok(visible() && under(), 'on launch');
+  let live = true;
+  for (const width of [800, 1500, 1200]) {
+    frame.style.width = width + 'px';
+    // The header's observer places it on the next frame. Headless Chromium (virtual time) can stop making frames
+    // here; then only visibility is checked and the position is left to the WebKit run.
+    live = await Promise.race([new Promise(r => w.requestAnimationFrame(() => r(true))), sleep(300).then(() => false)]);
+    for (let i = 0; live && i < 40 && !(visible() && under()); i++) { await sleep(25); finishAll(); }
+    ok(visible() && (under() || !live), 'after a resize to ' + width);
+  }
+  for (let i = 0; i < 3; i++) click('homeNav');
+  finishAll();
+  ok(visible() && (under() || !live) && d.getElementById('homeNav').classList.contains('active'), 'after repeated clicks');
+});
+
+test('Motion: controls work mid-animation; the trail never takes a click', async () => {
+  await onToday();
+  dock('My tasks').click();
+  const trail = trailNode().getBoundingClientRect();
+  const hit = d.elementFromPoint(trail.left + trail.width / 2, trail.top + trail.height / 2);
+  ok(hit && !hit.closest('.vfRiseTrail') && hit.closest('#hubNav'), 'under the trail is the dock: ' + hit?.className);
+  const target = dock('Projects').getBoundingClientRect();
+  d.elementFromPoint(target.left + target.width / 2, target.top + target.height / 2).closest('button').click();
+  eq(d.getElementById('hubTitle').textContent, 'Projects', 'a click mid-rise opens the next view straight away');
+  ok(!d.getElementById('hubNew').disabled, 'New task is usable at once');
+  click('lyricsNav');
+  click('homeNav');
+  ok(d.getElementById('homeNav').classList.contains('active') && scripted().length, 'tabs answer mid-sweep');
+  finishAll();
+  await onToday();
+});
+
 (async () => {
   let passed = 0;
   const list = document.getElementById('results');

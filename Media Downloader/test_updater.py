@@ -141,4 +141,52 @@ class UpdaterTests(unittest.TestCase):
   with mock.patch.object(updater.subprocess,'Popen',popen):updater.launch_swap(script)
   self.assertTrue(seen['log'].closed)
   self.assertTrue((self.base/'updates'/'swap.log').exists())
+ def test_checks_at_the_same_time_ask_github_once(self):
+  # The quiet check at opening and Check for updates arrive together: one GitHub request, one shared answer.
+  import threading
+  root=self.tool('a'*40);storage=self.base/'storage';(storage/'updates').mkdir(parents=True)
+  (storage/'updates'/'swap-failed.txt').write_text('mv: Permission denied')
+  asked=[];release=threading.Event();started=threading.Event()
+  def slow(url):asked.append(url);started.set();release.wait(5);return COMMIT
+  results=[None]*3
+  def run(i):results[i]=updater.shared_check(root,storage,slow,TEXT)
+  threads=[threading.Thread(target=run,args=(i,)) for i in range(3)]
+  threads[0].start();self.assertTrue(started.wait(5))
+  for t in threads[1:]:t.start()
+  import time;time.sleep(0.1);release.set()
+  for t in threads:t.join(5)
+  self.assertEqual(len(asked),1,'one GitHub request for three checks')
+  self.assertTrue(all(r is results[0] for r in results),'every caller gets the same answer')
+  self.assertIn('Permission denied',results[1]['last_error'],'the failed install report reaches every caller')
+  # Finished: the next check asks GitHub again.
+  updater.shared_check(root,storage,lambda url:(asked.append(url),COMMIT)[1],TEXT)
+  self.assertEqual(len(asked),2)
+ def test_a_failed_shared_check_fails_for_everyone_waiting_then_clears(self):
+  import threading
+  root=self.tool('a'*40);release=threading.Event();started=threading.Event();asked=[]
+  def offline(url):asked.append(url);started.set();release.wait(5);raise OSError('offline')
+  errors=[]
+  def run():
+   try:updater.shared_check(root,None,offline,TEXT)
+   except RuntimeError as e:errors.append(str(e))
+  threads=[threading.Thread(target=run) for _ in range(2)]
+  threads[0].start();self.assertTrue(started.wait(5));threads[1].start()
+  import time;time.sleep(0.1);release.set()
+  for t in threads:t.join(5)
+  self.assertEqual(len(asked),1);self.assertEqual(len(errors),2)
+  self.assertTrue(all(e.startswith('Could not reach GitHub: offline') for e in errors))
+  # A later check isn't stuck on the failed one, and its newer answer stands.
+  self.assertFalse(updater.shared_check(root,None,lambda url:COMMIT,TEXT)['available'])
+ def test_a_check_that_waits_too_long_gives_up_without_a_second_request(self):
+  import threading
+  root=self.tool('a'*40);release=threading.Event();started=threading.Event();asked=[]
+  def slow(url):asked.append(url);started.set();release.wait(5);return COMMIT
+  leader=threading.Thread(target=lambda:updater.shared_check(root,None,slow,TEXT));leader.start()
+  self.assertTrue(started.wait(5))
+  with self.assertRaisesRegex(RuntimeError,'too long'):updater.shared_check(root,None,slow,TEXT,wait=0.05)
+  release.set();leader.join(5)
+  self.assertEqual(len(asked),1)
+ def test_server_uses_the_shared_check(self):
+  text=(Path(updater.__file__).resolve().parent/'server.py').read_text(encoding='utf-8')
+  self.assertIn("'/update/check': result=updater.shared_check(ROOT,storage=STORAGE)",text)
 if __name__=='__main__':unittest.main()

@@ -52,7 +52,9 @@
       out.push({key: r.key, id: r.key, title: r.title, project: r.project || '', due: dueKey(r), done: !!r.done,
         channel: r.channel || '', source: r.source || '', readOnly: true, link: r.link || '', task: null,
         // Shown only when the source supplies it. Acknowledged never means done.
-        acknowledged: typeof r.acknowledged === 'boolean' ? r.acknowledged : null});
+        acknowledged: typeof r.acknowledged === 'boolean' ? r.acknowledged : null,
+        // First-seen order from Chaser.swift (0 = already open on the first read). Never shown.
+        seq: Number.isFinite(r.seq) ? r.seq : null});
     }
     return out;
   }
@@ -66,6 +68,29 @@
       .map(x => Object.assign(x.row, {bucket: x.b}));
   }
   const completed = list => list.filter(r => r.done);
+
+  /* Home's "To acknowledge": open Chaser assignments whose acknowledgment is known to be missing (false, never
+     null: an absent field is not "new"). Newest first by first-seen number; equal numbers (the backlog found on
+     the first read, or tasks that arrived in the same refresh) keep the queue's due order, so neither a refresh
+     nor a new API order can promote an older task. */
+  function toAcknowledge(list, today) {
+    const waiting = (list || []).filter(r => r && r.source === 'Chaser' && r.acknowledged === false && !r.done);
+    return queue(waiting, today).map((row, i) => ({row, i, s: Number.isFinite(row.seq) ? row.seq : 0}))
+      .sort((a, b) => b.s - a.s || a.i - b.i).map(x => x.row);
+  }
+  // What My tasks shows for Home's "View all": every open assignment still waiting, whatever its date.
+  const ACK_FILTER = {ack: 'no', status: 'open', due: 'any', day: ''};
+
+  /* When to read Chaser again. Healthy: every 5 minutes in the foreground, or on coming back to the app once the
+     last good read is over 2 minutes old. After failures: wait 5, 10, then 20 minutes (the most) between tries,
+     whatever brought the app back. Times are in milliseconds. */
+  const MINUTE = 60000;
+  const chaserWait = fails => (fails > 0 ? Math.min(20, 5 * 2 ** (fails - 1)) : 5) * MINUTE;
+  function chaserRefreshDue({now, lastTry = 0, lastGood = 0, fails = 0, returning = false}) {
+    if (fails > 0) return now - lastTry >= chaserWait(fails);
+    if (returning && now - lastGood >= 2 * MINUTE && now - lastTry >= 2 * MINUTE) return true;
+    return now - lastTry >= chaserWait(0);
+  }
 
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   // "3 days overdue", "Today", "Tomorrow", "Friday", "Dec 28" (with the year when it isn't this year).
@@ -190,7 +215,8 @@
   }
   const isDefault = f => Object.keys(FILTER).every(k => f[k] === FILTER[k]);
 
-  root.VFWork = {dayNumber, localKey, dueKey, bucket, rows, queue, completed, dueLabel, fullDate, fitCount, upcoming,
+  root.VFWork = {dayNumber, localKey, dueKey, bucket, rows, queue, completed, toAcknowledge, ACK_FILTER,
+    chaserWait, chaserRefreshDue, dueLabel, fullDate, fitCount, upcoming,
     addDays, addMonths, weekday, weekStart, weekDays, monthWeeks, sameMonth, calendarItems, byDay, cellFit,
     FILTER, filterRows, isDefault, WEEK_START};
 })(typeof window !== 'undefined' ? window : globalThis);

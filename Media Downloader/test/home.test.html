@@ -184,6 +184,57 @@ test('Chaser status and channel filters keep unassigned local work separate', ()
   eq(matches('no'),['chaser:0'],'waiting');
 });
 
+// ---- To acknowledge on Home ----
+const assigned = (id, due, seq, acknowledged = false, extra = {}) =>
+  ({key: 'chaser:' + id, source: 'Chaser', title: 'Made-up assignment ' + id, due, seq, acknowledged, ...extra});
+const waitingKeys = remote => W.toAcknowledge(W.rows([], remote), WED).map(r => r.key);
+
+test('To acknowledge: none, one and many; only open Chaser work whose acknowledgment is known to be missing', () => {
+  eq(waitingKeys([]), [], 'none');
+  eq(waitingKeys([assigned('a', '', 0, true)]), [], 'acknowledged');
+  eq(waitingKeys([assigned('a', '', 0)]), ['chaser:a'], 'one');
+  eq(waitingKeys([assigned('u', '', 0, null), {...assigned('n', '', 0), acknowledged: undefined}]), [], 'a missing field is not new');
+  eq(waitingKeys([assigned('d', '', 0, false, {done: true})]), [], 'completed');
+  eq(waitingKeys([{...assigned('s', '', 0), source: 'Slack'}]), [], 'other sources');
+  eq(W.toAcknowledge(W.rows([task('l', 'Local', WED)], []), WED), [], 'local tasks');
+  eq(waitingKeys([assigned('a', '', 0), assigned('b', WED, 0), assigned('c', '2030-02-01', 0)]).length, 3, 'many');
+});
+
+test('To acknowledge: backlog in due order (overdue, today, future, undated), newer arrivals first', () => {
+  const backlog = [assigned('none', '', 0), assigned('future', '2030-03-01', 0), assigned('late', '2030-01-02', 0), assigned('today', WED, 0)];
+  eq(waitingKeys(backlog), ['chaser:late', 'chaser:today', 'chaser:future', 'chaser:none'], 'stable due order');
+  eq(waitingKeys([...backlog, assigned('new', '', 1)])[0], 'chaser:new', 'a later, undated arrival leads');
+  eq(waitingKeys([assigned('n2', '2030-04-01', 2), ...backlog, assigned('n1', '2030-01-20', 1)]).slice(0, 2),
+    ['chaser:n2', 'chaser:n1'], 'newest first, whatever the dates');
+  eq(waitingKeys([assigned('x', '2030-02-01', 3), assigned('y', '2030-01-10', 3)]), ['chaser:y', 'chaser:x'], 'same refresh: due order');
+});
+
+test('To acknowledge: an API reorder never promotes an old task; duplicate keys count once', () => {
+  const list = [assigned('a', '2030-01-12', 0), assigned('b', '', 1), assigned('c', '2030-01-05', 0)];
+  const once = waitingKeys(list);
+  eq(waitingKeys([...list].reverse()), once, 'reordered');
+  eq(waitingKeys(structuredClone(list).sort(() => -1)), once, 'again');
+  eq(waitingKeys([...list, assigned('a', '2030-01-12', 0)]), once, 'duplicate key');
+  eq(waitingKeys([assigned('old', '', null), assigned('new', '', 4)])[0], 'chaser:new', 'a row without a number is backlog');
+});
+
+test('To acknowledge: View all filter finds every waiting assignment, future and undated included', () => {
+  const rows = W.rows([task('l', 'Local overdue', '2030-01-01')], [assigned('late', '2030-01-02', 0), assigned('future', '2030-06-01', 0),
+    assigned('none', '', 2), assigned('ok', WED, 0, true), assigned('done', WED, 0, false, {done: true}), assigned('unknown', '', 0, null)]);
+  const keys = W.filterRows(rows, {...W.FILTER, ...W.ACK_FILTER}, WED, []).map(r => r.key).sort();
+  eq(keys, ['chaser:future', 'chaser:late', 'chaser:none'], 'View all');
+  eq(keys, W.toAcknowledge(rows, WED).map(r => r.key).sort(), 'the same set Home counts');
+});
+
+test('Chaser background reads: 5 minutes healthy, 2 on return when stale, then 5, 10, 20 after failures', () => {
+  const M = 60000, at = (minutes, extra = {}) => W.chaserRefreshDue({now: minutes * M, lastTry: 0, lastGood: 0, fails: 0, ...extra});
+  ok(!at(4.9) && at(5), 'foreground poll every five minutes');
+  ok(!at(1.9, {returning: true}) && at(2, {returning: true}), 'return after two minutes');
+  ok(!at(3, {returning: true, lastGood: 2 * M}), 'a recent good read: no read on return');
+  eq([1, 2, 3, 4, 9].map(W.chaserWait).map(ms => ms / M), [5, 10, 20, 20, 20], 'backoff');
+  ok(!at(9.9, {fails: 2, returning: true}) && at(10, {fails: 2}), 'returning doesn’t skip the backoff');
+});
+
 (async () => {
   let passed = 0;
   const list = document.getElementById('results');

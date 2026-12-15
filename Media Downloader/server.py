@@ -1632,7 +1632,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not source['youtube']: raise ValueError('This recording didn’t come from YouTube.')
                 result={'tracks':youtube_tracks(source['url'])}
             elif self.path=='/lyrics/setup': result=start_job(lyrics_setup_job,req)
-            elif self.path=='/update/check': result=updater.check(ROOT,storage=STORAGE)
+            elif self.path=='/update/check': result=updater.shared_check(ROOT,storage=STORAGE)
             elif self.path=='/update': result=start_job(update_job,req)
             elif self.path=='/update/restart': result=restart_for_update(req.get('job'))
             elif self.path=='/cancel':

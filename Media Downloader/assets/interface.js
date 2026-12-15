@@ -83,7 +83,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const motion = {speed: 100, stretch: 65, distance: 18, reduced: false};
 const still = () => reduceMotion.matches || motion.reduced;
 const ms = time => time * 100 / motion.speed;
-let gliderOn, destination, entrance = [];
+let gliderOn, destination, entrance = [], layers = [];
 function placeGlider(animate = true) {
   const active = document.querySelector('.topbar [data-tab].active');
   if (!active) return;
@@ -145,8 +145,7 @@ document.fonts?.ready.then(() => placeGlider(false));
 function syncMotion() {
   document.documentElement.classList.toggle('quietMotion', still());
   if (still()) {
-    entrance.forEach(a => a.cancel());
-    entrance = [];
+    settleMotion();
     placeGlider(false);
   }
 }
@@ -155,8 +154,11 @@ const watchHeader = new ResizeObserver(() => placeGlider(false));
 watchHeader.observe(document.querySelector('.topbar'));
 watchHeader.observe(document.querySelector('.tabs'));
 
-const HOME_VIEW = ['#hubHead', '#hubGrid .hubGroup', '#hubGrid .hubRow', '#hubGrid .hubMore', '#hubGrid .hubSource',
-                   '#hubGrid .hubMain > .hubEmpty', '#hubGrid .hubAside > *', '#hubGrid > :not(.hubWork)'];
+// Home's moving groups: the heading (its tools and New task stay anchored), each task row, group label and side
+// note, and Calendar by its bar, weekday line and weeks (never single dates).
+const HOME_VIEW = ['#hubHead .hubHeading', '#hubGrid .hubGroup', '#hubGrid .hubRow', '#hubGrid .hubMore', '#hubGrid .hubSource',
+                   '#hubGrid .hubMain > .hubEmpty', '#hubGrid .hubAside > *', '#hubGrid > :not(.hubWork, .calMonth)',
+                   '#hubGrid .calWeekdays', '#hubGrid .calWeek'];
 const ENTRANCE = {
   // Home: the heading, then each task row, group label and side note in turn, then the row of destinations.
   home: () => HOME_VIEW,
@@ -173,17 +175,59 @@ const ENTRANCE = {
 };
 // Animate intact text with its icon. Never split glyphs, replace the accessible
 // name or change text metrics while the destination is settling.
+/* One coordinator, three gestures. Selection and content are already committed when it runs; it only moves a few
+   visible groups (opacity and transform) and never holds up a click.
+   - sweep: a top tab. Content starts on the selected tab's side (direction 1 = right) and settles; the heading
+     leads, then each row of groups ripples in, while the underline (placeGlider) leads them all.
+   - rise: a bottom button on Today. Content rises from below; a small decorative trail lifts at the clicked
+     button and carries its icon toward the destination heading (Calendar: its month or week title).
+   - dock: bottom button to bottom button. A low diagonal wave from the side the dock mark moved to, the
+     group nearest the clicked button first.
+   - settle: back to Today (the selected button again, Back, Escape): a shorter drop toward that button.
+   Times are at Speed 100 and scale with it; travel is per px of Slide distance (default 18): sweep 26 px,
+   rise 45 px, dock 16 px across and 26 px up, settle 14 px. 0 px leaves only the fade. */
+const GESTURE = {
+  sweep:  {time: 320, gap: 30, cap: 120, lead: 30, x: 1.45, y: 0, fade: .4, ease: 'cubic-bezier(.22,.8,.26,1)'},
+  rise:   {time: 380, gap: 32, cap: 120, lead: 0, x: 0, y: 2.5, fade: .3, ease: 'cubic-bezier(.16,.84,.3,1)'},
+  dock:   {time: 330, gap: 30, cap: 120, lead: 40, x: .9, y: 1.45, fade: .4, ease: 'cubic-bezier(.2,.8,.28,1)'},
+  settle: {time: 250, gap: 24, cap: 72, lead: 0, x: .35, y: -.8, fade: .55, ease: 'cubic-bezier(.25,.75,.3,1)'},
+};
 function enterPage(name, from) {
-  const direction = TABS.indexOf(name) < TABS.indexOf(from) ? 1 : -1;
-  enter(ENTRANCE[name](), from ? direction : 0);
+  const direction = TABS.indexOf(name) > TABS.indexOf(from) ? 1 : -1;
+  enter(ENTRANCE[name](), from ? {kind: 'sweep', direction} : null);
 }
-// Within Home only the view's own content slides: the header's tools and New task stay put.
-const HOME_SWITCH = HOME_VIEW.map(s => s === '#hubHead' ? '#hubHead .hubHeading' : s);
-window.vf.enterView = direction => { if (page === 'home') enter(HOME_SWITCH, direction); };
-function enter(selectors, direction) {
-  entrance.forEach(a => a.cancel());
+// Within Home only the view's own content moves: the header's tools and New task stay put.
+// enterView(0) settles (render() calls it after every redraw: a refresh, a filter edit or new data never
+// replays an entrance); a number is a sideways sweep; {kind, direction, origin, glyph} is a dock gesture.
+const HOME_SWITCH = HOME_VIEW;
+window.vf.enterView = how => {
+  if (page !== 'home') return;
+  if (typeof how !== 'object') how = how ? {kind: 'sweep', direction: Math.sign(how)} : null;
+  enter(HOME_SWITCH, how);
+};
+// Stop every entrance where it is headed and take away any trail: on interruption, resize and reduced motion.
+function settleMotion() {
+  const running = entrance;
   entrance = [];
-  if (still() || !direction) return;
+  running.forEach(a => a.cancel());
+  layers.forEach(layer => layer.remove());
+  layers = [];
+}
+window.vf.settleMotion = settleMotion;
+addEventListener('resize', settleMotion);
+function enter(selectors, how) {
+  // Read first: where anything still moving is now, so a new gesture continues from there instead of jumping.
+  const visible = new Map();
+  for (const a of entrance) {
+    const target = a.effect?.target;
+    if (!target?.isConnected || visible.has(target) || layers.includes(target)) continue;
+    if (a.playState === 'finished' || a.playState === 'idle') continue;
+    const style = getComputedStyle(target);
+    if (style.transform !== 'none') visible.set(target, {transform: style.transform, opacity: style.opacity});
+  }
+  settleMotion();
+  const g = how && GESTURE[how.kind];
+  if (still() || !g) return;
   const view = $('workspace').getBoundingClientRect();
   const candidates = new Set(document.querySelectorAll(selectors.join(',')));
   const blocks = [];
@@ -194,18 +238,64 @@ function enter(selectors, direction) {
     if (parent) continue;
     if (element.hidden) continue;
     const box = element.getBoundingClientRect();
-    if (box.height && box.top < view.bottom && box.bottom > view.top) blocks.push({element, top: box.top});
+    if (box.height && box.top < view.bottom && box.bottom > view.top) blocks.push({element, box});
   }
-  blocks.sort((a,b) => a.top - b.top);
-  let row = -Infinity, step = -1;
-  for (const {element, top} of blocks) {
-    if (top - row > 12) { row = top; step = Math.min(4, step + 1); }
-    const x = motion.distance * .55 * direction;
-    entrance.push(element.animate([
-      {opacity: .62, transform: 'translateX(' + x + 'px)'},
-      {opacity: 1, transform: 'translateX(0px)'}
-    ], {duration: ms(185), delay: ms(step * 5), easing: 'cubic-bezier(.23,.65,.27,1)', fill: 'backwards'}));
+  const origin = how.origin;
+  const ox = origin ? origin.left + origin.width / 2 : 0, oy = origin ? origin.top + origin.height / 2 : 0;
+  // Calendar hides the regular heading: its own first visible title takes its place.
+  const heading = how.kind === 'rise' && origin && how.glyph
+    ? [...document.querySelectorAll('#hubHead .hubHeading, #hubGrid .calPeriod')].map(e => e.getBoundingClientRect()).find(r => r.height)
+    : null;
+  // Groups whose tops are within 12 px start together. Most gestures lead from the top; the dock wave
+  // starts at the group nearest the clicked button and spreads from there.
+  blocks.sort((a, b) => a.box.top - b.box.top);
+  const rows = [];
+  for (const block of blocks) {
+    block.near = Math.hypot(block.box.left + block.box.width / 2 - ox, block.box.top + block.box.height / 2 - oy);
+    const last = rows[rows.length - 1];
+    if (last && block.box.top - last.top <= 12) { last.blocks.push(block); last.near = Math.min(last.near, block.near); }
+    else rows.push({top: block.box.top, near: block.near, blocks: [block]});
   }
+  if (how.kind === 'dock' && origin) rows.sort((a, b) => a.near - b.near);
+  // Then write.
+  const side = how.kind === 'settle' ? -Math.sign(ox - (view.left + view.width / 2)) : how.direction || 0;
+  const x = motion.distance * g.x * side, y = motion.distance * g.y;
+  const start = {opacity: g.fade, transform: `translate(${x}px, ${y}px)`};
+  const rest = {opacity: 1, transform: 'translate(0px, 0px)'};
+  rows.forEach((row, i) => {
+    const delay = ms(g.lead + Math.min(g.cap, i * g.gap));
+    for (const {element} of row.blocks) {
+      const from = visible.get(element);
+      entrance.push(element.animate([from || start, rest],
+        {duration: ms(g.time), delay: from ? 0 : delay, easing: g.ease, fill: 'backwards'}));
+    }
+  });
+  if (heading) trail(how, ox, oy, heading, g);
+}
+// The rise's trail: a small highlight with the button's icon, decorative only (hidden from assistive tech,
+// never in the way of a click), gone when it finishes or anything settles the motion.
+function trail(how, ox, oy, heading, g) {
+  const layer = document.createElement('div');
+  layer.className = 'vfRiseTrail';
+  layer.setAttribute('aria-hidden', 'true');
+  if (how.glyph) layer.append(how.glyph.cloneNode(true));
+  layer.style.left = ox - 22 + 'px';
+  layer.style.top = oy - 22 + 'px';
+  document.body.append(layer);
+  layers.push(layer);
+  const dx = heading.left + 22 - ox, dy = heading.top + heading.height / 2 - oy;
+  const pose = (tx, ty, scale, opacity, offset) => ({transform: `translate(${tx}px, ${ty}px) scale(${scale})`, opacity, offset});
+  const path = layer.animate([
+    pose(0, 0, .9, 0, 0),
+    pose(0, -10, 1, .9, .16),
+    pose(dx * .55, dy * .55, .86, .55, .58),
+    pose(dx, dy, .7, 0, 1)
+  ], {duration: ms(g.time + 40), easing: 'cubic-bezier(.3,.7,.25,1)'});
+  const done = () => { clearTimeout(backstop); layer.remove(); layers = layers.filter(l => l !== layer); };
+  path.onfinish = path.oncancel = done;
+  // WebKit can pause frames (and so animation events) for a window in the background: never leave it behind.
+  const backstop = setTimeout(done, ms(g.time + 40) + 120);
+  entrance.push(path);
 }
 
 /* Takes the editor to something: opens its tab (with the usual highlight, heading and entrance motion),

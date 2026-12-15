@@ -38,6 +38,39 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
               let value = try? JSONSerialization.jsonObject(with:clear) else { return nil }
         return value as? [Row]
     }
+    // First-seen order for Home's "To acknowledge", by task key within one account. The first read of an account
+    // marks everything already open as backlog (0); each later read numbers the tasks it hasn't seen one above the
+    // highest so far, so a refresh, a relaunch or a new API order never promotes an older task. Chaser's list
+    // doesn't give a verified assignment time, so this is the order. Only task keys and numbers: no titles,
+    // links or credentials. Sealed like the snapshot, so another key or member can't read or reuse it.
+    private static let seenStore = "VFChaserSeenV1"
+    nonisolated static func firstSeen(_ rows:[Row], seen prior:[String:Int]?) -> (rows:[Row], seen:[String:Int]) {
+        var next = 0
+        if let prior { next = (prior.values.max() ?? 0) + 1 }
+        var seen:[String:Int] = [:]
+        var out:[Row] = []
+        for var row in rows {
+            if let id = row["key"] as? String {
+                let number = seen[id] ?? prior?[id] ?? next
+                seen[id] = number
+                row["seq"] = number
+            }
+            out.append(row)
+        }
+        return (out, seen)
+    }
+    nonisolated static func seenRows(_ seen:[String:Int]) -> [Row] {
+        seen.keys.sorted().map { id -> Row in ["key":id, "seq":seen[id] ?? 0] }
+    }
+    nonisolated static func seenMap(_ list:[Row]) -> [String:Int] {
+        var out:[String:Int] = [:]
+        for item in list {
+            if let id = item["key"] as? String, let number = item["seq"] as? Int, out[id] == nil { out[id] = number }
+        }
+        return out
+    }
+    private var seen:[String:Int]?
+    private var seenOwner = ""
     private var refreshTask: Task<Void, Never>?
     private var busy = false
     private var rows: [Row] = []
@@ -88,8 +121,9 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
               me["completed_at"] as? String == nil, task["completed_at"] as? String == nil,
               me["completed"] as? Bool != true, task["completed"] as? Bool != true else { return nil }
         var row: Row = ["key":"chaser:"+id,"source":"Chaser","title":title,
-                        "due":task["due_date"] as? String ?? "",
-                        "acknowledged":me["has_acknowledged"] as? Bool ?? false]
+                        "due":task["due_date"] as? String ?? ""]
+        // Only when Chaser says so: a missing field is unknown, not "waiting to be acknowledged".
+        if let acknowledged = me["has_acknowledged"] as? Bool { row["acknowledged"] = acknowledged }
         if let channel = task["channel"] as? Row, let name = channel["name"] as? String { row["channel"] = name }
         if let link = task["link"] as? String, let url = URL(string:link),
            url.scheme == "https", let host = url.host, host == "slack.com" || host.hasSuffix(".slack.com") {
@@ -173,6 +207,13 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         } while true
     }
 
+    // This account's first-seen numbers from an earlier launch, or nil (another account, or never read).
+    private func loadSeen(key:String, member:String) -> [String:Int]? {
+        guard let data = UserDefaults.standard.data(forKey:Self.seenStore),
+              let list = Self.unseal(data, token:key, member:member) else { return nil }
+        return Self.seenMap(list)
+    }
+
     // Saves [key, member] for the next launch. A fresh item if updating the old one fails (an item made by an
     // earlier ad-hoc-signed copy of the app may not be writable by this one).
     private func save(key:String, member:String) -> Bool {
@@ -212,7 +253,9 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
             let status = SecItemDelete(credential as CFDictionary)
             guard status == errSecSuccess || status == errSecItemNotFound else { report("Couldn’t remove the key from Keychain."); return }
             rows = []; key = ""; member = ""; valid = false
+            seen = nil; seenOwner = ""
             UserDefaults.standard.removeObject(forKey:Self.snapshot)
+            UserDefaults.standard.removeObject(forKey:Self.seenStore)
             UserDefaults.standard.removeObject(forKey:"VFChaser")
             report("")
             return
@@ -293,7 +336,11 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
                 }
                 let found = try await list(key:tryKey, member:tryMember)
                 guard !Task.isCancelled else { return }
-                key = tryKey; member = found.member; rows = found.rows
+                let owner = found.member + "\u{0}" + tryKey
+                let prior = seenOwner == owner ? seen : loadSeen(key:tryKey, member:found.member)
+                let ordered = Self.firstSeen(found.rows, seen:prior)
+                seen = ordered.seen; seenOwner = owner
+                key = tryKey; member = found.member; rows = ordered.rows
                 valid = true
                 if action == "connect" {
                     UserDefaults.standard.removeObject(forKey:Self.snapshot)
@@ -304,6 +351,9 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
                 }
                 if UserDefaults.standard.bool(forKey:"VFChaser") {
                     UserDefaults.standard.set(Self.seal(rows, token:key, member:savedMember), forKey:Self.snapshot)
+                    if let sealed = Self.seal(Self.seenRows(ordered.seen), token:key, member:member) {
+                        UserDefaults.standard.set(sealed, forKey:Self.seenStore)
+                    }
                 }
                 report("Chaser · \(rows.count) open · updated "+DateFormatter.localizedString(from:Date(),dateStyle:.none,timeStyle:.short))
             } catch {

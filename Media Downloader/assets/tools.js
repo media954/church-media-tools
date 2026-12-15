@@ -567,7 +567,7 @@
   const updateUI = {owner: 'updates', message: 'updateMessage', metrics: 'updateMetrics', meter: new vf.Meter('update'),
     details: 'updateDetails', log: 'updateLog'};
   // updateKnown: the last check that worked found an update, so a failed check still offers Update now.
-  let updateJob = null, readyJob = null, checking = false, updateFailure = '', updateKnown = false;
+  let updateJob = null, readyJob = null, updateFailure = '', updateKnown = false;
   const build = initial.build || {};
 
   function versionText() {
@@ -603,21 +603,66 @@
     gear.setAttribute('aria-label', waiting ? 'Settings, update available' : 'Settings');
   }
 
-  async function checkUpdates() {
-    if (checking || updateJob || readyJob) return;
-    checking = true;
+  /* Checking is quiet and shared: the check at opening, the stale check when the window comes back, a retry
+     after a failure and Check for updates all use the one check on its way (updateCheck), so GitHub is asked
+     once. A check only reports: it never downloads, installs, restarts or moves focus. The gear's dot says an
+     update is waiting from any page. Timings can be shortened by the tests (window.vfUpdateTiming). */
+  const UPDATE_TIMING = Object.assign({
+    stale: 6 * 3600 * 1000,                       // a window back after this long checks again
+    settings: 15 * 60 * 1000,                     // opening Settings checks again after this long
+    retry: [60e3, 5 * 60e3, 15 * 60e3, 60 * 60e3] // after a failed check: 1, 5, 15, then every 60 minutes
+  }, window.vfUpdateTiming || {});
+  let updateCheck = null, joinedByHand = false, lastSuccess = 0, failures = 0, autoTimer = 0, autoDue = Infinity;
+
+  // Asks again at `due` (or when the window is next active, if it's hidden then).
+  function scheduleCheck(delay) {
+    clearTimeout(autoTimer);
+    autoDue = Date.now() + delay;
+    autoTimer = setTimeout(autoCheck, delay);
+  }
+  function autoCheck() {
+    if (document.hidden || updateCheck) return;
+    if (Date.now() >= autoDue) checkUpdates({quiet: true});
+  }
+  // Back to the window (focus, shown again, online again): only checks when one is due, never on every focus.
+  const whenActive = () => { if (!document.hidden) autoCheck(); };
+  addEventListener('focus', whenActive);
+  document.addEventListener('visibilitychange', whenActive);
+  addEventListener('online', () => { if (failures) { autoDue = 0; whenActive(); } });
+
+  function checkUpdates({quiet = false} = {}) {
+    if (updateCheck) { if (!quiet) joinedByHand = true; return updateCheck; }
+    if (updateJob || readyJob) return Promise.resolve();
+    joinedByHand = !quiet;
+    updateCheck = runCheck().finally(() => { updateCheck = null; joinedByHand = false; });
+    return updateCheck;
+  }
+
+  async function runCheck() {
     $('updateCheck').disabled = true;
-    show('updateNow', false);
+    // An update already found stays on offer while GitHub is asked again.
+    show('updateNow', updateKnown);
+    const before = [$('updateHeadline').textContent, $('updateDetail').textContent];
     $('updateHeadline').textContent = 'Checking GitHub…';
     $('updateDetail').textContent = '';
     // The server clears a failed install's report once a successful check has delivered it, so keep saying
     // it here (a failed check included) until a new attempt starts.
     $('updateMessage').textContent = updateFailure;
+    // An update started (or picked up after a reload) while this check was out owns the page: the late
+    // answer only notes what GitHub said.
+    const busy = () => updateJob || readyJob;
     try {
       const r = await vf.api('/update/check', {});
+      if (r.last_error) updateFailure = r.last_error;
+      updateKnown = !!(r.can_update && r.available);
+      lastSuccess = Date.now();
+      failures = 0;
+      scheduleCheck(UPDATE_TIMING.stale);
+      markUpdate(updateKnown, r.latest);
+      if (busy()) return;
       const latest = r.latest;
       const when = new Date(latest.date).toLocaleString();
-      if (r.last_error) updateFailure = r.last_error;
+      show('updateNow', updateKnown);
       if (updateFailure) {
         $('updateMessage').textContent = updateFailure;
         show('updateDetails', true);
@@ -628,30 +673,35 @@
       } else if (r.available) {
         $('updateHeadline').textContent = `${named(latest)} is ready`;
         $('updateDetail').textContent = `${summary(latest)} You have ${named(r.current)}. It takes a minute or two, then the app restarts when no job is running.`;
-        show('updateNow', true);
       } else {
         $('updateHeadline').textContent = 'Media Tools is up to date';
         $('updateDetail').textContent = `${named(latest)}: ${summary(latest)}`;
       }
-      updateKnown = !!(r.can_update && r.available);
-      markUpdate(updateKnown, latest);
     } catch (error) {
-      $('updateHeadline').textContent = 'Could not check for updates';
-      $('updateDetail').textContent = error.message;
+      // Offline or GitHub busy: try again after 1, 5, 15, then every 60 minutes, or sooner when back online.
+      scheduleCheck(UPDATE_TIMING.retry[Math.min(failures, UPDATE_TIMING.retry.length - 1)]);
+      failures++;
+      if (busy()) return;
+      if (!joinedByHand && lastSuccess) {
+        // A quiet retry that failed keeps what the last good check said.
+        [$('updateHeadline').textContent, $('updateDetail').textContent] = before;
+      } else {
+        $('updateHeadline').textContent = 'Could not check for updates';
+        $('updateDetail').textContent = error.message;
+      }
       show('updateNow', updateKnown);
       if (updateFailure) {
         $('updateMessage').textContent = updateFailure;
         show('updateDetails', true);
       }
     } finally {
-      checking = false;
       lastChecked = Date.now();
       showChecked();
-      $('updateCheck').disabled = false;
+      if (!busy()) $('updateCheck').disabled = false;
     }
   }
 
-  $('updateCheck').onclick = checkUpdates;
+  $('updateCheck').onclick = () => checkUpdates();
   $('updateNow').onclick = async () => {
     if (updateJob || $('updateNow').disabled) return;
     let id;
@@ -753,15 +803,17 @@
   // ---------- Navigation ----------
   $('lyricsNav').onclick = () => vf.tab('lyrics');
   $('updatesNav').onclick = () => vf.tab('updates');
-  // Look for an app update a little after opening and every six hours, quietly; Settings shows the result.
-  setTimeout(checkUpdates, 5000);
-  setInterval(() => { if (!document.hidden) checkUpdates(); }, 6 * 3600 * 1000);
+  // Look for an app update quietly as soon as the page and its server are up (opening the app by hand and
+  // Open at Login both come here), then again when due (above); Settings and the gear's dot show the result.
+  const firstCheck = () => setTimeout(() => { if (!lastChecked) checkUpdates({quiet: true}); }, 0);
+  if (document.readyState === 'complete') firstCheck();
+  else addEventListener('load', firstCheck, {once: true});
   vf.onTab = name => {
     currentTab = name;
     window.fileDragEnd();
     if (name === 'lyrics') refreshLyrics();
-    // Settings checks GitHub on the first visit, then only when asked or after 15 minutes.
-    if (name === 'updates' && Date.now() - lastChecked > 15 * 60 * 1000) checkUpdates();
+    // Settings checks GitHub again only when asked or after 15 minutes (it joins a check already on its way).
+    if (name === 'updates' && Date.now() - lastChecked > UPDATE_TIMING.settings) checkUpdates({quiet: true});
   };
   // A lyrics, setup or update job was running when the page reloaded: follow it again.
   // At page load the job's page opens; a job picked up later (below) is followed without moving the
