@@ -1,0 +1,42 @@
+# VF Media overnight implementation · motion, Home and fullscreen
+
+Claude, pick this up on “check”. Implement and ship the full app update. This is the user's follow-up to 1.36.0 and takes priority over unrelated roadmap work after release-blocking failures. Keep the previous brief's behavior wherever compatible. The user finds tab changes stiff, Home too similar to My tasks, fullscreen Calendar stretched and colours dull.
+
+## Work independently
+
+Sync main, read CLAUDE.md, check ownership and CI, then mark this row In progress. Make ordinary design and engineering decisions yourself. No plan approval or routine check-ins. Use agents where useful for independent layout, motion, Appearance and regression review. Assign shared files to one integrator. Preserve unrelated work and local changes.
+
+If a real permission or credential is required, leave that specific request pending for morning. Respect the boundary. Keep working on independent pieces, tests, accessibility, profiling, fixes and a second visual review. Retry incomplete checks when unblocked. Finish when verified or only genuine blockers remain. Leave one concise handoff with outstanding decisions. No remote Mac access or private data in GitHub.
+
+## Motion reference
+
+Use test_1.mp4 if available locally. The following observations from the user's 5.255 s, 23.976 fps clip are sufficient to start without the file. Do not publish the attachments. Match “Download a video” first, then apply the same easing and visual rhythm throughout. Preserve the app typography.
+
+- At 0.00 the final “o” leads, “video” is becoming visible and the left end is nearly black. By ~0.08 the right end is bright and the left letters are visible but dim. Through ~0.25–0.5 the left side brightens as the lettering glides right and tracking tightens. Around 1.0–1.5 it rests, crisp and stable. No bounce or hard stop.
+- At ~1.63 the direction is mirrored. “D” is bright, the tail dim and extended to the right. By 1.9 “video” is legible but still catching up. Around 2.2–2.6 it settles left into the same final position. Later passes near 3.25 and 4.25 demonstrate shorter repeats. Match individual entrances on navigation. Never loop a resting title.
+- Inspect Media Downloader/assets/interface.js, GESTURE, arcPath, .vfLetters, .vfOutgoing and callers. Current 420/440 ms view timing compresses the lettering. Give display type its own settling time. Animate individual opacity and horizontal offsets toward measured final glyph positions, preserving kerning, word spaces and wrapping. Mirror by direction. Keep the same soft progression for up/down with much less travel (start around 3–6 px for text including parent movement). Avoid double movement. Compare sampled poses against the beats above and tune by eye.
+- Make selection and input immediate. One continuous directional handoff between pages, gentle acceleration and a long smooth deceleration. Home rises into destinations and returns down. Adjacent views move horizontally in tab order. Keep the active underline including Home, active-button return, Back and Escape. No Home flash, delayed indicator, ghost text, weight change, clipped date or last-frame snap.
+- Carry the feel through panel open/close, accordions, inner content, filters, month changes, hover and focus. Scale duration to distance. Keep everyday controls quick and stable. No repetitive title replay on refresh. Batch layout reads, prefer transform/opacity, avoid heavy clones and forced layout per frame. Interrupt from the visible pose. Last input wins even on rapid reversals, resize, scrolling and async redraw. Clean up temporary layers, focus and hit testing. Keep a single accessible heading. Honor macOS Reduce Motion throughout.
+- Enlarge the Paste a link bar subtly on hover (try 1.015×), anchored in place with no layout shift, clipping, flicker or caret jump. Preserve paste and keyboard focus. Disable accidental text selection on titles, decorative labels, navigation and chrome including WebKit. Keep real fields, URLs, transcripts, errors and useful copyable content selectable. Preserve keyboard focus indicators.
+
+## Home and My tasks
+
+Home should answer “What needs me today?” Keep the compact hierarchy familiar. Use a small personalized “Welcome, [first name]” from existing local profile data with a neutral fallback, date and a restrained summary. No new sign-in or hardcoded personal data. A vertical action list leads with overdue then today, clear acknowledgement/approval/completion actions and a small Upcoming area. Keep important counts, next due work, quick access and View all reachable even at 760×620. Preserve full wrapping nearest-date Upcoming titles and the future-only drilldown from 1.36.0. Avoid duplicated entries and keep Today reachable.
+
+Fullscreen Home uses a broad vertical priority list and a narrower secondary column for Upcoming, useful quick actions and recent or active media work when present. Reveal meaningful context and actions previously tucked away. Keep the calendar grid in Calendar. Use whitespace, alignment, type and occasional hairlines. Remove thick outlines and stacked boxes. Collapse gracefully at intermediate widths and short heights. Give empty, loading, offline and error states a useful next action. No blank Home or blocking network waits.
+
+My tasks is the complete working list. Use horizontal rows with aligned title, due date, status and actions, exposing search and useful filters when space permits. Wrap long titles, collapse secondary metadata first. Preserve personal assignment scope, overdue-first order, future tasks, filters and live task behavior. Keep Home and Tasks consistent after actions and refresh. Test with synthetic data only.
+
+## Calendar and Appearance
+
+- Keep the month/year and two arrows. Both arrows move by exactly one calendar month across year boundaries, including in compact mode. Remove the Today button and its empty space. Make today and the selected date distinct even when coincident. Retain accessible labels and existing date/event interactions.
+- In fullscreen use a seven-column month grid with truly square day cells. Size from available width AND height including weekday header, gaps and actual week count. Align a selected-day agenda alongside it where space allows. Use spare width for event detail and overflow access. Keep the grid stable with long events, six weeks and February. Collapse secondary content before sacrificing usability. Avoid stretched boxes, huge dead areas and crowded controls.
+- Rework Appearance around a live preview, palette first, brighter defaults and independent brightness and saturation controls with sensible bounds and reset. Preserve saved choices, readable text, status distinctions and focus contrast at extremes. Keep the compact panel stable with one section open at a time. Use extra width to show preview and relevant controls together. Remove the Motion tab, speed controls, stale navigation targets and dependencies on legacy timing values. Migrate safely and preserve accessibility preferences.
+- Review every destination at full size. Expose useful hidden controls where they save clicks. Keep consistent margins, readable line lengths, subtle dividers and a clean hierarchy. Avoid stretching a compact form across the display.
+
+## Verify and deliver
+
+1. Run the repo's relevant suites including python scripts/run_tests.py all if that is the current entry point. Extend Chromium and WebKit coverage for the new behavior. Update obsolete speed and Today tests while preserving accessibility and navigation assertions.
+2. Inspect synthetic screenshots at 760×620, intermediate, 1440×900 and 1920×1080. Check live resize, long and empty data, overflow, square cell dimensions, leap February, year rollover, mouse selection, keyboard navigation, hover layout stability and persisted preferences.
+3. Review motion in real time and sampled frames, including interrupted transitions, slow data, reduced motion and repeated panel switches. Profile frame stalls and leftover layers. Do a second pass after integration, fix regressions and rerun. Report browser evidence separately from native WKWebView checks.
+4. Follow CLAUDE.md app release rules, changelog and release script. Push finished work to main without force, verify remote SHA and Mac Actions, investigate failures. Update roadmap and leave a short Mac checklist with version, commit, evidence, remaining issues and next owner. Keep native verification open for ChatGPT until actually tested.
