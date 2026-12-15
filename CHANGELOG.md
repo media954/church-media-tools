@@ -2,6 +2,12 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.34.2: Chaser startup and tab motion
+
+- Home and My tasks distinguish a pending Chaser read from a confirmed empty list and show connection errors with a recovery action.
+- Restore encrypted task snapshots after Keychain access. Cached rows remain read-only until verified. A task action can interrupt a periodic refresh without waiting for the network.
+- Skip redundant Home draws and hidden row measurements. Shorten the stagger and soften movement across tabs.
+
 ## 1.34.1: Home never blank, smoother refreshes
 
 - Home and My tasks never stay blank: if a view can’t be drawn, it says so, shows the error and offers Try again.

@@ -117,7 +117,7 @@ function placeGlider(animate = true) {
   const amount = motion.stretch / 100;
   if (returning && alpha < .05) {
     glider.animate([pose(box.width * .28, .44, 0), pose(0, 1)],
-      {duration: ms(210), easing: 'cubic-bezier(.2,.8,.3,' + (1 + .38 * amount) + ')'});
+      {duration: ms(210), easing: 'cubic-bezier(.2,.8,.3,1)'});
     return;
   }
   const dx = visible.left - box.left;
@@ -138,7 +138,7 @@ function placeGlider(animate = true) {
     pose((line.left - visible.left) / ratio - 12, line.width / ratio / width),
     {...pose(-Math.sign(travel) * extra * .12, 1), offset: .42},
     pose(0, 1)
-  ], {duration: ms(260), easing: 'ease-in-out'});
+  ], {duration: ms(210), easing: 'cubic-bezier(.22,.65,.26,1)'});
 }
 placeGlider(false);
 document.fonts?.ready.then(() => placeGlider(false));
@@ -192,6 +192,7 @@ function enter(selectors, direction) {
     let parent = element.parentElement;
     while (parent && !candidates.has(parent)) parent = parent.parentElement;
     if (parent) continue;
+    if (element.hidden) continue;
     const box = element.getBoundingClientRect();
     if (box.height && box.top < view.bottom && box.bottom > view.top) blocks.push({element, top: box.top});
   }
@@ -199,11 +200,11 @@ function enter(selectors, direction) {
   let row = -Infinity, step = -1;
   for (const {element, top} of blocks) {
     if (top - row > 12) { row = top; step = Math.min(4, step + 1); }
-    const x = motion.distance * direction;
+    const x = motion.distance * .55 * direction;
     entrance.push(element.animate([
-      {opacity: .36, transform: 'translateX(' + x + 'px)'},
+      {opacity: .62, transform: 'translateX(' + x + 'px)'},
       {opacity: 1, transform: 'translateX(0px)'}
-    ], {duration: ms(200), delay: ms(step * 10), easing: 'cubic-bezier(.23,.65,.27,1)', fill: 'backwards'}));
+    ], {duration: ms(185), delay: ms(step * 5), easing: 'cubic-bezier(.23,.65,.27,1)', fill: 'backwards'}));
   }
 }
 

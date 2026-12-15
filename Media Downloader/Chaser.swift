@@ -1,5 +1,6 @@
 import Cocoa
 import Security
+import CryptoKit
 
 // Chaser never follows a redirect: the key only ever goes to api.trychaser.com.
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
@@ -20,10 +21,29 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         kSecAttrService as String:"ca.victoryfaith.media-downloader.chaser",
         kSecAttrAccount as String:"personal"
     ]
+    // Only cache the projected rows. The saved Keychain credential and member
+    // must match before any snapshot can be decrypted, even after a crash.
+    private static let snapshot = "VFChaserSnapshotV1"
+    nonisolated static func snapshotKey(_ token:String, _ member:String) -> SymmetricKey {
+        SymmetricKey(data: SHA256.hash(data: Data(("VFChaser/v1\0" + member + "\0" + token).utf8)))
+    }
+    nonisolated static func seal(_ rows:[Row], token:String, member:String) -> Data? {
+        guard let data = try? JSONSerialization.data(withJSONObject:rows),
+              let box = try? AES.GCM.seal(data, using:snapshotKey(token, member)) else { return nil }
+        return box.combined
+    }
+    nonisolated static func unseal(_ data:Data, token:String, member:String) -> [Row]? {
+        guard let box = try? AES.GCM.SealedBox(combined:data),
+              let clear = try? AES.GCM.open(box, using:snapshotKey(token, member)),
+              let value = try? JSONSerialization.jsonObject(with:clear) else { return nil }
+        return value as? [Row]
+    }
+    private var refreshTask: Task<Void, Never>?
     private var busy = false
     private var rows: [Row] = []
     private var key = ""
     private var member = ""
+    private var savedMember = ""
     private var valid = false
     private var message = ""
     private let session = URLSession(configuration:.ephemeral, delegate:NoRedirect(), delegateQueue:nil)
@@ -179,11 +199,20 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         }
         guard let action = body["action"] as? String else { return }
         // Already working: say so (the answer to that request follows when it finishes).
+        // A confirmed user action takes priority over a periodic read.
+        // Never interrupt a write, restore or account change.
+        if busy && refreshTask != nil && valid && ["complete","acknowledge","reschedule"].contains(action) {
+            refreshTask?.cancel()
+            refreshTask = nil
+            busy = false
+            message = "Chaser"
+        }
         if busy { report(message.isEmpty ? "Refreshing Chaser…" : message); return }
         if action == "disconnect" {
             let status = SecItemDelete(credential as CFDictionary)
             guard status == errSecSuccess || status == errSecItemNotFound else { report("Couldn’t remove the key from Keychain."); return }
             rows = []; key = ""; member = ""; valid = false
+            UserDefaults.standard.removeObject(forKey:Self.snapshot)
             UserDefaults.standard.removeObject(forKey:"VFChaser")
             report("")
             return
@@ -221,7 +250,11 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
                 key = ""; member = ""; rows = []; valid = false
                 report(Self.keychainReason(status == errSecSuccess ? errSecDecode : status)); return
             }
-            key = pair[0]; member = pair[1]
+            key = pair[0]; member = pair[1]; savedMember = member
+            valid = false
+            rows = UserDefaults.standard.data(forKey:Self.snapshot).flatMap {
+                Self.unseal($0, token:key, member:member)
+            } ?? []
             useKey = key; useMember = member
         }
         guard !useKey.isEmpty else { report(message); return }
@@ -237,14 +270,21 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
             confirm.messageText = change.prompt
             confirm.informativeText = title
             confirm.addButton(withTitle:action.capitalized); confirm.addButton(withTitle:"Cancel")
-            guard confirm.runModal() == .alertFirstButtonReturn else { report(message); return }
+            busy = true
+            let confirmed = confirm.runModal() == .alertFirstButtonReturn
+            busy = false
+            guard confirmed else { report(message); return }
             target = change
         }
         let wasValid = valid, tryKey = useKey, tryMember = useMember, mutation = target
-        busy = true; valid = false
+        busy = true
+        if action != "refresh" { valid = false }
+        if mutation != nil { UserDefaults.standard.removeObject(forKey:Self.snapshot) }
         report(mutation == nil ? "Refreshing Chaser…" : "Updating Chaser…")
-        Task { @MainActor in
-            defer { busy = false }
+        let operation = Task { @MainActor in
+            defer {
+                if !Task.isCancelled { busy = false; refreshTask = nil }
+            }
             var accepted = false
             do {
                 if let change = mutation {
@@ -252,15 +292,23 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
                     accepted = true
                 }
                 let found = try await list(key:tryKey, member:tryMember)
+                guard !Task.isCancelled else { return }
                 key = tryKey; member = found.member; rows = found.rows
                 valid = true
                 if action == "connect" {
+                    UserDefaults.standard.removeObject(forKey:Self.snapshot)
+                    savedMember = member
                     let saved = save(key:key, member:member)
                     UserDefaults.standard.set(saved,forKey:"VFChaser")
                     if !saved { report("Chaser connected for this session only."); return }
                 }
+                if UserDefaults.standard.bool(forKey:"VFChaser") {
+                    UserDefaults.standard.set(Self.seal(rows, token:key, member:savedMember), forKey:Self.snapshot)
+                }
                 report("Chaser · \(rows.count) open · updated "+DateFormatter.localizedString(from:Date(),dateStyle:.none,timeStyle:.short))
             } catch {
+                guard !Task.isCancelled else { return }
+                valid = false
                 // A failed reconnect keeps what was working before (the same key Keychain still holds).
                 if action == "connect" { valid = wasValid }
                 report(accepted ? "Saved in Chaser. Refresh to see changes." :
@@ -268,5 +316,6 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
                     Self.reason(error))
             }
         }
+        if action == "refresh" { refreshTask = operation }
     }
 }

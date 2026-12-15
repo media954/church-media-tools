@@ -995,6 +995,9 @@ test('A Chaser refresh with the same tasks updates in place: rows, focus and scr
   click('homeNav');
   const row = d.querySelector('.chaserRow'), action = row.querySelector('.chaserActions button');
   action.focus();
+  const reordered = Object.fromEntries(Object.entries(rows[0]).reverse());
+  w.vfChaserResult({rows:[reordered],connected:true,valid:true,message:'Refreshing Chaser…'});
+  ok(d.querySelector('.chaserRow') === row && action.getAttribute('aria-disabled') === 'false', 'same native row in different key order stays actionable');
   w.vfChaserResult({rows,connected:true,valid:false,message:'Refreshing Chaser…'});
   ok(d.querySelector('.chaserRow') === row, 'the same row node: nothing rebuilt');
   eq(action.getAttribute('aria-disabled'), 'true', 'actions wait while refreshing');
@@ -1005,6 +1008,21 @@ test('A Chaser refresh with the same tasks updates in place: rows, focus and scr
   eq(d.querySelectorAll('.chaserRow').length, 2, 'changed tasks do redraw');
   w.vfChaserResult({rows,connected:true,valid:false,message:'Chaser couldn’t refresh.'});
   ok(/Chaser couldn’t refresh/.test(d.getElementById('hubGrid').textContent), 'a failure line still appears on Home');
+});
+
+test('Cold Chaser restore distinguishes loading, offline and a verified empty list', async () => {
+  await boot(true);
+  w.webkit = {messageHandlers:{chaser:{postMessage(){}}}};
+  click('homeNav');
+  const grid = d.getElementById('hubGrid');
+  const send = (message, valid = false) => w.vfChaserResult({rows:[],connected:true,valid,message});
+  send('Refreshing Chaser…');
+  ok(grid.querySelector('.hubLoading'), 'loading before first reply');
+  send('Network unavailable');
+  ok(grid.textContent.includes('Network unavailable') && grid.textContent.includes('Try again'), 'offline retry');
+  send('Refreshing Chaser…');
+  send('Chaser', true);
+  ok(grid.textContent.includes('Nothing on your list yet'), 'empty only after success');
 });
 
 test('Home keeps its underline, including after leaving and coming back', async () => {

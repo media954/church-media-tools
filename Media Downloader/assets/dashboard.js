@@ -78,14 +78,26 @@
     el('span', box, e.message || String(e));
     button(box, 'Reload', () => { box.replaceChildren(); load(); }, 'ghost');
   }
+  let reading = false;
   async function load() {
+    if (reading || saving) return;
+    reading = true;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    const before = state;
     try {
-      state = await api('/dashboard', {});
+      const incoming = await api('/dashboard', {}, controller.signal);
+      if (saving || before !== state) return;
+      state = incoming;
       loadError = '';
       error(null);
     } catch (e) {
-      loadError = e.message || 'The planner couldn’t be read.';
+      if (saving || before !== state) return;
+      loadError = controller.signal.aborted ? 'The planner timed out.' : e.message || 'The planner couldn’t be read.';
       if (state) error(new Error(loadError));   // already showing work: keep it, and say the reload failed
+    } finally {
+      clearTimeout(timeout);
+      reading = false;
     }
     render();
   }
@@ -287,9 +299,19 @@
   let chaserKeys = new Set();
   const liveTask = row => row.source === 'Chaser' && chaserKeys.has(row.key);
   const chaserBusy = () => (chaser.message || '').endsWith('…');
+  let restoring = !!window.webkit?.messageHandlers?.chaser;
+  const waitingForTasks = () => restoring || (chaserBusy() && !chaser.rows.length);
+  const taskProblem = () => !chaser.valid && !!chaser.message && !chaserBusy();
+  // Swift dictionaries have no guaranteed key order. Compare the projected
+  // values in stable order so an unchanged refresh preserves row identity.
+  const signature = rows => JSON.stringify(rows, (_, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]])) : value);
   let chaserRowsSig = '[]';
   window.vfChaserResult = result => {
-    const sig = JSON.stringify(result?.rows || []);
+    const waiting = waitingForTasks(), failed = taskProblem();
+    restoring = false;
+    const sig = signature(result?.rows || []);
     const sameRows = sig === chaserRowsSig;
     chaser = {rows: [], connected: false, valid: false, message: '', ...result};
     chaserRowsSig = sig;
@@ -298,7 +320,8 @@
     if (dialog.open) { pendingRender = true; return; }
     // "Refreshing…" and an unchanged result only change the status: update that in place instead of rebuilding
     // every row (which cost a full layout twice per refresh and moved focus and scroll).
-    if (sameRows && !pops.length && chaserQuick()) return;
+    if (sameRows && !pops.length && waiting === waitingForTasks() &&
+        (allRows.length || failed === taskProblem()) && chaserQuick()) return;
     render();
   };
   // Returns false when the change needs a full render (a status line appearing where there was none).
@@ -317,12 +340,13 @@
   // Home only hears about Chaser when something is wrong; connecting and the rest live in My tasks' Chaser menu.
   function chaserLine(parent, problemsOnly) {
     if (!window.webkit?.messageHandlers?.chaser || !chaser.message) return;
-    const problem = chaser.connected && !chaser.valid && !chaserBusy();
+    const problem = taskProblem();
     if (problemsOnly && !problem) return;
     const line = el('p', parent, null, 'hubSource chaserLine' + (problem ? ' failed' : ''));
     line.setAttribute('role', 'status');
     el('span', line, chaser.message);
-    if (problem) button(line, 'Try again', () => sendChaser('refresh'), 'ghost');
+    if (problem) button(line, chaser.connected ? 'Try again' : 'Connect Chaser',
+      () => sendChaser(chaser.connected ? 'refresh' : 'connect'), 'ghost');
   }
   function chaserMenu(anchor) {
     const items = chaser.connected ? [
@@ -836,6 +860,15 @@
   }
   function renderHome(all, queue, now) {
     if (!all.length) {
+      if (waitingForTasks()) {
+        el('p', grid, 'Loading your tasks…', 'hubMuted hubLoading').setAttribute('role', 'status');
+        return;
+      }
+      if (taskProblem()) {
+        emptyNote(grid, 'Chaser tasks unavailable', '');
+        sourceLine(grid);
+        return;
+      }
       emptyNote(grid, 'Nothing on your list yet', 'Add a task with a due date to see what’s next.',
         () => edit('tasks'), 'Add your first task');
       sourceLine(grid);
@@ -951,6 +984,10 @@
     if (filter.project) chip('Project: ' + filter.project, 'project');
     if (filter.starred) chip('Starred', 'starred');
     mineResults.replaceChildren();
+    if (!allRows.length && (waitingForTasks() || taskProblem())) {
+      el('p', mineResults, waitingForTasks() ? 'Loading your tasks…' : 'Chaser tasks unavailable', 'hubMuted mineCount');
+      return;
+    }
     el('p', mineResults, list.length === 1 ? '1 task' : list.length + ' tasks', 'hubMuted mineCount');
     if (!list.length) {
       emptyNote(mineResults, 'No tasks match', W.isDefault(filter) ? 'Use New task to add one.' : 'Change or reset the filters.',
@@ -1480,10 +1517,12 @@
   }, 30000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && page === 'home') scheduleFit(); });
   view = 'Home';
-  tab('home');
-  render();
+  tab('home'); // tab already renders Home
   load();
   sendChaser('restore');
+  setTimeout(() => {
+    if (restoring) window.vfChaserResult({message: 'Chaser did not respond. Check your connection.'});
+  }, 20000);
   setInterval(() => {
     if (chaser.connected && !chaserBusy() && !document.hidden && !pops.length && !dialog.open && !saving) sendChaser('refresh');
   }, 300000);

@@ -5,6 +5,11 @@ import Security
 
 @main struct ChaserTests {
     static func main() {
+        let snapshot = Chaser.seal([["title":"Sound check"]], token:"test", member:"U1")!
+        precondition(Chaser.unseal(snapshot, token:"test", member:"U1")?.first?["title"] as? String == "Sound check")
+        precondition(Chaser.unseal(snapshot, token:"other", member:"U1") == nil)
+        precondition(Chaser.unseal(snapshot, token:"test", member:"U2") == nil)
+        precondition(Chaser.unseal(Data(), token:"test", member:"U1") == nil)
         var task: Chaser.Row = ["id":"t1", "summary":"Sound check", "completed_at": NSNull(),
             "due_date":"2026-12-15", "link":"https://example.slack.com/archives/C1/p2",
             "assignees":[["id":"U1","completed_at":NSNull(),"has_acknowledged":true],
