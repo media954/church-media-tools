@@ -584,7 +584,9 @@
       mark.title = 'From ' + (row.source || 'another app');
     }
     const text = el('div', item, null, 'hubText');
-    const title = focusKey(button(text, row.title, e => detail(row, e.currentTarget), 'hubTitle'), 'task:' + row.key);
+    // Chaser summaries can include the full brief and a Slack URL after the headline.
+    const label = liveTask(row) ? row.title.trim().split(/\r?\n/, 1)[0] : row.title;
+    const title = focusKey(button(text, label, e => detail(row, e.currentTarget), 'hubTitle'), 'task:' + row.key);
     title.title = row.title;
     title.setAttribute('aria-haspopup', 'dialog');
     if (row.done) title.classList.add('hubDone');

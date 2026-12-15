@@ -1010,6 +1010,30 @@ test('A Chaser refresh with the same tasks updates in place: rows, focus and scr
   ok(/Chaser couldn’t refresh/.test(d.getElementById('hubGrid').textContent), 'a failure line still appears on Home');
 });
 
+test('Long Chaser descriptions keep task titles and actions on screen', async () => {
+  await boot(true);
+  w.webkit = {messageHandlers:{chaser:{postMessage(){}}}};
+  const rows = Array.from({length:10}, (_, i) => ({
+    key:'chaser:long'+i, source:'Chaser', channel:'production', acknowledged:true,
+    title:'Prepare the welcome graphic'.repeat(12) + '\n\n' + 'Include the logo and contact details. '.repeat(8) +
+      '\n\nOriginal Slack task: <https://example.org/' + 'q'.repeat(160) + '>', due:dayKey(-1)
+  }));
+  w.vfChaserResult({rows,connected:true,valid:true,message:'Chaser'});
+  for (const id of ['homeNav','My tasks']) {
+    if (id === 'homeNav') click(id);
+    else d.querySelector('#hubNav [data-view="My tasks"]').click();
+    const row = d.querySelector('.chaserRow');
+    const button = row.querySelector('.hubTitle');
+    ok(button.title === rows[0].title && !button.textContent.includes('Original Slack'), 'brief retained outside headline');
+    const title = button.getBoundingClientRect();
+    const actions = row.querySelector('.chaserActions').getBoundingClientRect();
+    const canvas = d.getElementById('hubContent').getBoundingClientRect();
+    ok(title.height > 0 && title.height < 52 && title.top >= canvas.top &&
+       actions.bottom <= canvas.bottom && row.offsetHeight < 180,
+       id + ' row height ' + row.offsetHeight + ', title ' + title.top + ', actions ' + actions.bottom);
+  }
+});
+
 test('Cold Chaser restore distinguishes loading, offline and a verified empty list', async () => {
   await boot(true);
   w.webkit = {messageHandlers:{chaser:{postMessage(){}}}};

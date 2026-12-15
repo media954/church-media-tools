@@ -382,7 +382,9 @@ button.actionToggle.ghost { display:flex; width:100%; align-items:center; justif
 #hubGrid .hubRow, #hubGrid .hubRow button { font-family: -apple-system, system-ui, sans-serif; letter-spacing: normal; }
 #hubGrid .hubRow button.hubTitle { font-size: 16px; line-height: 1.32; font-weight: 600; }
 #hubGrid .hubRow .hubMeta, #hubGrid .hubRow .hubDue { font-size: 13.5px; line-height: 1.4; }
-.hubRow.chaserRow { grid-template-columns: minmax(0,1fr) auto; gap: 7px 12px; padding-block: 11px; align-items: baseline;  padding-left: 36px; }
+/* WebKit can inflate a baseline-aligned grid row by thousands of pixels with wrapped button text. */
+.chaserRow button.hubTitle { display: block; max-height: calc(2.64em + 2px); }
+.hubRow.chaserRow { grid-template-columns: minmax(0,1fr) auto; gap: 7px 12px; padding-block: 11px; align-items: start; padding-left: 36px; }
 .hubRenderError { display: block; max-width: 60ch; margin-top: 6px; overflow-wrap: anywhere; font-size: 12px; }
 .chaserActions { grid-column: 1/-1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 #hubGrid .chaserActions button { min-height: 29px; padding: 4px 8px; font-size: 13px; font-weight: 500; border-radius: 4px; }
