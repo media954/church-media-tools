@@ -1,0 +1,11 @@
+/* Settings › Jibble connection (index.html #jibbleSection, assets/provider.js). One line beside the Settings title:
+   the Settings grid has no spare height at the 760 × 620 minimum window, so this adds none. At the narrowest
+   widths the detail is cut short with an ellipsis; the whole text stays in the row's tooltip. */
+#updatesTab > .page-head { grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 18px; }
+#updatesTab .jibble-section {
+  display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; min-width: 0;
+  white-space: nowrap; font-size: 12px;
+}
+#updatesTab .jibble-section > .section-label { margin: 0; flex: none; }
+#updatesTab #jibbleStatus { flex: none; font-weight: 600; }
+#updatesTab #jibbleDetail { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

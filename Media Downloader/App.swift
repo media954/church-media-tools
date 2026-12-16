@@ -63,7 +63,7 @@ func churchDeadlines(store:EKEventStore, id:String) -> [[String:String]]? {
    "source":"Slack","link":url.absoluteString]
  }
 }
-class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler {
  private let chaser = Chaser()
  private var appPort:Int?
  // ---- Church calendar: read-only EventKit, one shared connection flow ----
@@ -407,6 +407,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
   web=DropWebView(frame:.zero,configuration:config); web.navigationDelegate=self; web.underPageBackgroundColor=NSColor(white:0.13,alpha:1)
   window=NSWindow(contentRect:NSRect(x:0,y:0,width:1200,height:820),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
   window.appearance=NSAppearance(named:.darkAqua);window.title="Media Tools";window.minSize=NSSize(width:760,height:620);window.collectionBehavior.insert(.fullScreenPrimary);window.contentView=web;window.center();window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
+  // Closing the window quits (below), so it is asked about first, while the page is still there to answer.
+  window.isReleasedWhenClosed=false;window.delegate=self
+  // Log out, restart and shut down are never held up by a question.
+  NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.willPowerOffNotification,object:nil,queue:.main){ [weak self] _ in
+   self?.poweringOff=true
+   // A log out that was cancelled: questions come back.
+   DispatchQueue.main.asyncAfter(deadline:.now()+60) { self?.poweringOff=false }
+  }
   watchLoginItem()
   // An agent left pointing at another copy of the app now opens this one (see LoginAgent).
   let bundlePath = Bundle.main.bundlePath, bundleID = Bundle.main.bundleIdentifier
@@ -501,6 +509,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
   case "loginItem":
    if let body = message.body as? [String:Any], let action = body["action"] as? String { loginItem(action) }
   case "quitForUpdate":
+   // The update reopens the app at once: a shift under way simply carries on, so only downloads are asked about.
+   updating=true
    NSApp.terminate(nil)
   default:
    return
@@ -512,11 +522,90 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScri
    self.web.evaluateJavaScript("window."+callback+"("+json+"[0])",completionHandler:nil)
   }
  }
+ // ---- Closing the window and quitting: one decision for downloads and the time clock ----
+ // The red button and Quit ask the same single question (never two in a row): a download in progress, and/or a
+ // shift still running (window.vfClockQuit in assets/clockview.js: Clock Out, Leave Running or Cancel). Clock Out
+ // closes only once the page confirms the save; if it fails the window stays, with Retry on the clock. Cancel
+ // leaves everything as it was. Nothing is ever punched on its own: not on sleep, inactivity, quit or shutdown.
+ // The local clock is only this Mac's record, never evidence of what Jibble holds.
+ private var quitConfirmed=false        // the user chose to quit: the close and the terminate after it ask nothing more
+ private var quitDecision:((Bool)->Void)?   // the question being asked (or the clock saving): answered exactly once
+ private var quitRound=0
+ private var poweringOff=false
+ private var updating=false
+ func windowShouldClose(_ sender:NSWindow)->Bool {
+  if quitConfirmed || poweringOff { return true }
+  if quitDecision != nil { return false }
+  decideQuit { quit in
+   guard quit else { return }
+   self.quitConfirmed=true
+   self.window.close()   // the last window: applicationShouldTerminate follows, and asks nothing more
+  }
+  return false
+ }
  func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{return true}
  func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
-  web.evaluateJavaScript("window.downloadActive === true") { value,error in
-   if value as? Bool == true {let a=NSAlert();a.messageText="Cancel the current operation and quit?";a.informativeText="Unfinished downloads will not appear as completed files.";a.addButton(withTitle:"Keep open");a.addButton(withTitle:"Quit");NSApp.reply(toApplicationShouldTerminate:a.runModal() == .alertSecondButtonReturn)}else{NSApp.reply(toApplicationShouldTerminate:true)}
-  };return .terminateLater
+  if quitConfirmed || poweringOff || systemIsQuitting() { return .terminateNow }
+  // Already asking (the window's close question is open): that one decides.
+  if quitDecision != nil { return .terminateCancel }
+  decideQuit { quit in
+   if quit { self.quitConfirmed=true }
+   NSApp.reply(toApplicationShouldTerminate:quit)
+  }
+  return .terminateLater
+ }
+ // Log out, restart or shut down asked for the quit (the Apple event's reason): quit at once.
+ private func systemIsQuitting()->Bool {
+  func code(_ text:String)->UInt32 { var n:UInt32=0; for byte in text.utf8 { n = n << 8 | UInt32(byte) }; return n }
+  guard let event=NSAppleEventManager.shared().currentAppleEvent, event.eventID == code("quit"),
+        let reason=event.attributeDescriptor(forKeyword:code("why?"))?.enumCodeValue else { return false }
+  return ["logo","rlgo","rrst","rest","rsdn","shut"].map(code).contains(reason)
+ }
+ private func finishQuit(_ quit:Bool) {
+  guard let done=quitDecision else { return }
+  quitDecision=nil
+  if !quit { updating=false }
+  done(quit)
+ }
+ private func decideQuit(_ done:@escaping (Bool)->Void) {
+  quitDecision=done
+  quitRound+=1
+  let round=quitRound
+  let ask=updating ? "({downloads: window.downloadActive === true, clock: null})"
+   : "({downloads: window.downloadActive === true, clock: window.vfClockQuit ? window.vfClockQuit.check() : null})"
+  web.evaluateJavaScript(ask) { value,_ in
+   let state=value as? [String:Any] ?? [:]
+   let downloads=state["downloads"] as? Bool == true
+   guard let clock=state["clock"] as? [String:Any], let title=clock["title"] as? String else {
+    if !downloads { self.finishQuit(true); return }
+    let a=NSAlert();a.messageText="Cancel the current operation and quit?";a.informativeText="Unfinished downloads will not appear as completed files.";a.addButton(withTitle:"Keep open");a.addButton(withTitle:"Quit")
+    self.finishQuit(a.runModal() == .alertSecondButtonReturn)
+    return
+   }
+   let a=NSAlert()
+   a.messageText=title
+   a.informativeText=(clock["detail"] as? String ?? "")+(downloads ? "\n\nQuitting also stops the current download. Unfinished downloads will not appear as completed files." : "")
+   a.addButton(withTitle:clock["save"] as? String ?? "Clock Out")
+   a.addButton(withTitle:clock["leave"] as? String ?? "Leave Running")
+   a.addButton(withTitle:"Cancel")
+   switch a.runModal() {
+   case .alertFirstButtonReturn:
+    // Quit only once the page says the change is saved. No answer in time: stay open (the clock shows what happened).
+    DispatchQueue.main.asyncAfter(deadline:.now()+10) { [weak self] in
+     guard let self=self, self.quitRound == round else { return }
+     self.finishQuit(false)
+    }
+    self.web.callAsyncJavaScript("return await window.vfClockQuit.save()",arguments:[:],in:nil,in:.page) { result in
+     guard self.quitRound == round else { return }
+     if case .success(let reply)=result, (reply as? [String:Any])?["ok"] as? Bool == true { self.finishQuit(true) }
+     else { self.finishQuit(false) }
+    }
+   case .alertSecondButtonReturn:
+    self.finishQuit(true)
+   default:
+    self.finishQuit(false)
+   }
+  }
  }
  func applicationWillTerminate(_ notification:Notification){
   guard let helper = process, helper.isRunning else { return }

@@ -22,6 +22,8 @@ ASSET_TYPES = {
     'interface.js': 'text/javascript; charset=utf-8',
     'tools.js': 'text/javascript; charset=utf-8',
     'login.js': 'text/javascript; charset=utf-8',
+    'provider.js': 'text/javascript; charset=utf-8',
+    'provider.css': 'text/css; charset=utf-8',
     'interface.css': 'text/css; charset=utf-8',
     'DM-Sans.ttf': 'font/ttf',
     **dict.fromkeys(('victory-faith-white.png','link.png','play.png'), 'image/png'),
@@ -51,6 +53,8 @@ AUDIO_SUFFIXES = ('.mp3','.m4a','.wav','.aac','.flac','.ogg','.opus')
 SCRIPTS = ROOT/'lyrics' if BUNDLED else ROOT.parent/'Lyric Tools'
 sys.path.insert(0, str(SCRIPTS))
 import caption_tracks, transcript_export, caption_groups
+# Settings › Jibble connection. The shipped app only reports "Local only": no Jibble traffic, no secrets.
+import jibble_provider
 # New recordings go into this folder inside Downloads, one folder each, unless you chose another folder.
 LIBRARY_NAME = 'Media Tools Outputs'
 
@@ -1861,6 +1865,9 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200,{'links':clipboard_links()})
         elif p.path=='/active' and self.headers.get('X-Token')==TOKEN:
             self.reply(200,active_job())
+        elif p.path=='/timeclock/provider' and self.headers.get('X-Token')==TOKEN:
+            # Settings › Jibble connection: a read, always Local only in this version (jibble_provider.py).
+            self.reply(200,jibble_provider.local_status())
         elif p.path=='/job' and self.headers.get('X-Token')==TOKEN:
             # The reply is made under the lock and sent after it, so a slow reader never holds up the job.
             self.reply_text(200,job_reply(parse_qs(p.query).get('id',[''])[0]))
@@ -1892,6 +1899,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Download folder unavailable. Choose a folder in Download.')
                 subprocess.run(['open', str(folder.resolve())], check=True)
                 result = {'ok': True}
+            elif self.path == '/timeclock/provider':
+                result = jibble_provider.action_reply(req)
             elif self.path=='/preferences':
                 result=save_preferences(req)
             elif self.path=='/frame': result=preview_frame(req)

@@ -602,11 +602,11 @@ button.actionToggle.ghost { display:flex; width:100%; align-items:center; justif
 }
 
 /* Motion: bottom navigation. Between destinations the dock mark slides on the same time and curve as the view's
-   sideways sway (interface.js GESTURE.sway: 540 ms, a gentle start and a long deceleration), so selection and
+   sideways sway (interface.js GESTURE.sway: 240 ms, moving at once and decelerating), so selection and
    page move together. Hover and focus: the face lifts and the icon grows on a smooth deceleration, no overshoot.
    Fixed times: nothing here follows a speed setting. Reduced motion: no slide, no lift. */
 .hubDockMark.on {
-  transition:transform .54s cubic-bezier(.32,.08,.14,1), opacity .14s ease;
+  transition:transform .24s cubic-bezier(.2,.65,.25,1), opacity .14s ease;
 }
 .hubDockMark { transition:transform .2s cubic-bezier(.22,.85,.28,1), opacity .14s ease; }
 #hubNav .hubFace { transition:transform .22s cubic-bezier(.2,.7,.2,1), color .14s ease; }

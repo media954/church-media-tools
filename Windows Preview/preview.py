@@ -111,6 +111,7 @@ def preview_timeclock(state='off'):
 
 
 TIMECLOCK = timeclock.fresh()
+REMINDERS = timeclock.no_reminders()   # Settings › Time clock reminders, in memory only
 
 
 def preview_remote():
@@ -364,13 +365,18 @@ class Handler(BaseHTTPRequestHandler):
                            revision=PLANNER['revision'] + 1)
             return self.reply(reply(PLANNER))
         if path == '/timeclock':
-            global TIMECLOCK
+            global TIMECLOCK, REMINDERS
             try:
-                if req:
+                if 'reminders' in req:
+                    doc = timeclock.valid_reminders(req['reminders']) if set(req) == {'reminders'} else None
+                    if doc is None:
+                        raise ValueError('Invalid reminder settings.')
+                    REMINDERS = doc
+                elif req:
                     TIMECLOCK = timeclock.apply(TIMECLOCK, req)
             except ValueError as error:
                 return self.reply({'error': str(error)}, 400)
-            return self.reply(TIMECLOCK)
+            return self.reply(dict(TIMECLOCK, reminders=REMINDERS))
         if path == '/dashboard/destination':
             return self.reply({'ok': True})
         if path == '/download-batch':

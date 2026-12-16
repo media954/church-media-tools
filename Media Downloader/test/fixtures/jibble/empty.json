@@ -1,0 +1,4 @@
+{
+  "@odata.context": "https://time-tracking.prod.jibble.io/v1/$metadata#TimeEntries(id,type,time,localTime,belongsToDate,personId)",
+  "value": []
+}

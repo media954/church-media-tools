@@ -621,11 +621,11 @@
   // Home's direct route to this week, even when the list is empty or compact.
   const weekButton = button($('hubTools').parentElement, 'View the week', () => open('Calendar', {day: today, mode: 'week'}), 'ghost hubWeekButton');
   $('hubTools').after(weekButton);
-  // Home's time clock (timeclock.js, clockview.js): local only, first among the header's actions. Drawn once and
-  // never by render(); it only shows on Today and ticks while it shows.
+  // The time clock (timeclock.js, clockview.js): local only, in the app's chrome on every page (the top bar, or its
+  // own row under it). Drawn once and never by render(); its reminders' settings are a section of Settings.
   const TC = window.VFTimeclock, timeLog = TC?.create({store: TC.serverStore(api)});
-  const timeClock = timeLog && window.VFClockView?.mount($('hubTools').parentElement, {clock: timeLog, before: $('hubTools')});
-  timeClock?.show(false);
+  const timeClock = timeLog && window.VFClockView?.mount($('clockSlot'), {clock: timeLog, row: $('clockRow')});
+  if (timeClock) window.VFClockView.settings($('updatesTab'), {clock: timeLog});
   timeLog?.load();
   window.vf.timeClock = timeClock;
   // Home's greeting and summary, in the heading beside "Today": "Welcome, [first name]" from the display name saved
@@ -680,7 +680,7 @@
     item.addEventListener('pointercancel', clearHover);
   }
   window.addEventListener('blur', clearHover);
-  window.vf.leaveHome = () => { clearHover(); closePops(false); timeClock?.show(false); };
+  window.vf.leaveHome = () => { clearHover(); closePops(false); };
 
   const ORDER = ['Home', ...destinations];
   /* Opens a view. target: a project name (Projects), {day, mode} (Calendar: that day in Month or Week), or
@@ -978,7 +978,6 @@
     profileButton.setAttribute('aria-label', 'Profile: ' + profileButton.title);
     profileButton.disabled = !state || saving;
     weekButton.hidden = !isHome || !state;
-    timeClock?.show(isHome && page === 'home');
     $('hubReturn').hidden = isHome;
     for (const node of dock) {
       const current = !isHome && node.dataset.view === view;
@@ -1608,6 +1607,9 @@
     review = {connected: !!reply?.connected, source: reply?.source || 'Slack',
       items: Array.isArray(reply?.items) ? reply.items : [], read: true, error: ''};
   }
+  // What Calendar shows of the mentions (never the read bookkeeping): the first reply, empty as before, changes
+  // nothing on screen and so redraws nothing.
+  const reviewShown = () => JSON.stringify([review.connected, review.source, review.error, reviewItems()]);
   let reviewSeq = 0;
   async function loadReview() {
     const ask = ++reviewSeq;
@@ -1615,10 +1617,22 @@
     try { reply = await api('/calendar/review', {}); }
     catch (e) { problem = e.message || 'Couldn’t read mentions.'; }
     if (ask !== reviewSeq) return;
-    const before = JSON.stringify(review);
+    const before = reviewShown();
     if (reply) applyReview(reply); else review = {...review, read: true, error: problem};
-    if (JSON.stringify(review) === before) return;
-    if (page === 'home' && view === 'Calendar' && !saving) { if (pops.length || dialog.open) pendingRender = true; else render(); }
+    if (reviewShown() === before) return;
+    if (page === 'home' && view === 'Calendar' && !saving) { if (pops.length || dialog.open) pendingRender = true; else updateCalendar(); }
+  }
+  /* New data for the month on screen: only what changed is redrawn (the dates' counts, the day cells whose items
+     changed, the agenda and its source lines). The bar, the grid and .calBody stay the same nodes, so selection,
+     focus and any motion carry on. The week view, or a month not on screen, draws in full. */
+  function updateCalendar() {
+    if (calMode !== 'month' || !monthBody?.isConnected || !grid.contains(monthBody)) { render(); return; }
+    calendarModel();
+    for (const num of monthBody.querySelectorAll('.calCell .calNum')) {
+      num.setAttribute('aria-label', dayLabel(num.parentElement.dataset.day));
+    }
+    fillMonth(true);
+    paintAgenda();
   }
   async function dismissReview(m, anchor) {
     const before = review.items;
@@ -1830,6 +1844,8 @@
      windows fill the space and open a day list instead. Titles inside the dates where they fit, markers where
      they don't, "+N more" counted from the room each cell really has. */
   let monthBody = null, monthRoom = -1, monthSize = '';
+  const dayLabel = key => { const n = (itemsByDay[key] || []).length;
+    return W.fullDate(key) + (n ? `, ${n} scheduled` : ', nothing scheduled') + (key === today ? ', today' : ''); };
   // The month's own space is watched too, so a resize re-sizes the days before the next paint (no frame wait).
   const monthWatch = new ResizeObserver(() => { if (page === 'home' && view === 'Calendar' && calMode === 'month') fillMonth(false); });
   function renderMonth() {
@@ -1858,9 +1874,8 @@
         cell.dataset.day = key;
         if (!W.sameMonth(key, selectedDay)) cell.classList.add('outside');
         if (key === today) cell.classList.add('today');
-        const n = (itemsByDay[key] || []).length;
         const num = focusKey(button(cell, String(+key.slice(8)), e => { e.stopPropagation(); showDay(key, e.currentTarget); }, 'calNum'), 'day:' + key);
-        num.setAttribute('aria-label', W.fullDate(key) + (n ? `, ${n} scheduled` : ', nothing scheduled') + (key === today ? ', today' : ''));
+        num.setAttribute('aria-label', dayLabel(key));
         num.setAttribute('aria-haspopup', 'dialog');
         if (key === today) num.setAttribute('aria-current', 'date');
         num.onkeydown = e => dayKeys(e, key);
@@ -1956,17 +1971,19 @@
   }
   /* Square days: the largest whole-pixel size where the weekday row, the gaps and this month's weeks fit the height
      and seven days plus the agenda's narrowest width fit the width. Below the smallest useful square the month
-     fills the space instead. Returns whether anything changed. */
+     fills the space instead. Returns whether anything changed. Reads the layout once, then only writes. */
   const CAL_GAP = 4, SIDE_GAP = 24, AGENDA_MIN = 260, SQUARE_MIN = 64;
+  let monthBox = '';
   function sizeMonth() {
     const body = monthBody?.closest('.calBody'), month = body?.querySelector('.calMonth');
-    if (!body || !body.clientWidth || !body.clientHeight) return false;
+    if (!body || !body.clientWidth || !body.clientHeight) { monthBox = ''; return false; }
     const weeks = monthBody.children.length;
+    const width = body.clientWidth, height = body.clientHeight;
     const head = month.querySelector('.calWeekdays').offsetHeight + CAL_GAP;
+    monthBox = width + 'x' + height + ':' + head;
     // The agenda gets a fair share of a wide window (about 28%, 260 to 420 px) before the days grow further.
-    const agenda = Math.min(420, Math.max(AGENDA_MIN, body.clientWidth * .28));
-    const s = Math.floor(Math.min((body.clientHeight - head - CAL_GAP * (weeks - 1)) / weeks,
-      (body.clientWidth - agenda - SIDE_GAP - CAL_GAP * 6) / 7));
+    const agenda = Math.min(420, Math.max(AGENDA_MIN, width * .28));
+    const s = Math.floor(Math.min((height - head - CAL_GAP * (weeks - 1)) / weeks, (width - agenda - SIDE_GAP - CAL_GAP * 6) / 7));
     const square = s >= SQUARE_MIN;
     const sig = (square ? s : 'fill') + ':' + weeks;
     if (sig === monthSize) return false;
@@ -1978,26 +1995,44 @@
     monthBody.style.gridTemplateRows = square ? `repeat(${weeks}, ${s}px)` : `repeat(${weeks}, minmax(var(--cal-row-min), 1fr))`;
     return true;
   }
-  // How many titles fit, measured from the real cell and line heights. Only redone when that number changes.
+  /* How many titles fit, measured from the real cell and line heights. The answer is kept for the size, the zoom
+     and the type it was measured at, so drawing the same month again (or another one the same size) measures
+     nothing more after sizeMonth()'s one read. Only cells whose items or room changed are rebuilt. */
+  const roomCache = new Map();
+  // Everything a cell's buttons show or act on (whole rows, so a click never acts on an older copy of a task).
+  const cellSig = (key, here, fits) => JSON.stringify([fits, today, review.source, here]);
   function fillMonth(force) {
     if (!monthBody?.isConnected) return;
     if (sizeMonth()) force = true;
     const cell = monthBody.querySelector('.calCell'), list = cell?.querySelector('.calItems');
-    if (!cell || !cell.clientHeight) return;
-    const probe = el('button', list, 'Ag', 'calItem');
-    const line = probe.offsetHeight + parseFloat(getComputedStyle(list).rowGap || 0);
-    probe.remove();
-    const room = Math.max(0, Math.floor((list.clientHeight + parseFloat(getComputedStyle(list).rowGap || 0)) / Math.max(1, line)));
-    // Too narrow for a readable name: compact markers, one per item up to three, and the count.
-    const tight = room <= 1 || cell.clientWidth < 72;
-    const fits = tight ? -1 : room;
+    if (!cell || !monthBox) return;
+    const type = getComputedStyle(list);
+    const where = [monthSize, monthBox, devicePixelRatio, type.fontSize, type.fontFamily, type.rowGap].join('|');
+    let fits = roomCache.get(where);
+    if (fits === undefined) {
+      if (!cell.clientHeight) return;
+      const gap = parseFloat(type.rowGap || 0), space = list.clientHeight, narrow = cell.clientWidth < 72;
+      const probe = el('button', list, 'Ag', 'calItem');
+      const line = probe.offsetHeight + gap;
+      probe.remove();
+      const room = Math.max(0, Math.floor((space + gap) / Math.max(1, line)));
+      // Too narrow for a readable name, or no line at all: compact markers, one per item up to three, and the count.
+      fits = room < 1 || narrow ? -1 : room;
+      if (roomCache.size > 40) roomCache.clear();
+      roomCache.set(where, fits);
+    }
+    const room = fits;
     if (!force && fits === monthRoom) return;
     monthRoom = fits;
     const had = monthBody.contains(document.activeElement) ? document.activeElement.dataset.focus : '';
     for (const c of monthBody.querySelectorAll('.calCell')) {
       const box = c.querySelector('.calItems'), key = c.dataset.day, here = itemsByDay[key] || [];
+      const sig = cellSig(key, here, fits);
+      if (box.vfSig === sig) continue;
+      box.vfSig = sig;
       box.replaceChildren();
-      if (tight) { if (here.length) markers(box, key, here); continue; }
+      // Room for one line (the smallest windows): a lone item keeps its name, a busier day gets markers.
+      if (fits < 0 || (room === 1 && here.length > 1)) { if (here.length) markers(box, key, here); continue; }
       const fit = W.cellFit(here.length, room);
       // A roomy day with few items: names may take two lines each, so they read whole more often.
       const cls = here.length * 2 <= room ? 'calItem two' : 'calItem';

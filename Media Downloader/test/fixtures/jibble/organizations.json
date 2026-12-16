@@ -1,0 +1,19 @@
+{
+  "@odata.context": "https://workspace.prod.jibble.io/v1/$metadata#Organizations",
+  "value": [
+    {
+      "name": "Example Organization",
+      "status": "Active",
+      "id": "22222222-2222-4222-8222-222222222222",
+      "ICultureSettings/TimeZone": "America/New_York",
+      "ICalculationSettings/TimeSheetTimeZone": "America/New_York",
+      "ITimeTrackingSettings/AllowedDevices": [
+        "Mobile",
+        "Web"
+      ],
+      "ITimeTrackingSettings/IsActivityRequired": false,
+      "ITimeTrackingSettings/IsLocationRequired": false,
+      "ITimeTrackingSettings/IsSelfieRequired": false
+    }
+  ]
+}

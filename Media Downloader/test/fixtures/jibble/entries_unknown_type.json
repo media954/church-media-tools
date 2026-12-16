@@ -1,0 +1,13 @@
+{
+  "@odata.context": "https://time-tracking.prod.jibble.io/v1/$metadata#TimeEntries(id,type,time,localTime,belongsToDate,personId)",
+  "value": [
+    {
+      "id": "33333333-3333-4333-8333-000000000004",
+      "personId": "11111111-1111-4111-8111-111111111111",
+      "type": "SomethingNew",
+      "time": "2026-12-15T15:00:00Z",
+      "localTime": "2026-12-15T10:00:00-05:00",
+      "belongsToDate": "2026-12-15"
+    }
+  ]
+}

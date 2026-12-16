@@ -1,6 +1,6 @@
-// Home's time clock: a local log of clock-in, break, resume and clock-out times on this Mac. Labelled for Jibble,
+// The app's time clock: a local log of clock-in, break, resume and clock-out times on this Mac. Labelled for Jibble,
 // but nothing here talks to Jibble or any other service: the hours are only shown, for entering in Jibble by hand.
-// The rules (state, totals, day and week splits) are pure and take the time as an argument, so
+// The rules (state, totals, day and week splits, reminders) are pure and take the time as an argument, so
 // Media Downloader/test/timeclock.test.html runs them on a pretend clock. Storage is a separate store object:
 // serverStore() keeps the log in the app's own timeclock.json (timeclock.py); tests pass their own.
 // Drawing lives in clockview.js.
@@ -8,7 +8,14 @@
   const NEXT = {in: 'working', break: 'break', resume: 'working', out: 'off'};
   // Which events each state allows: off the clock, working or on a break.
   const ALLOWED = {off: ['in'], working: ['break', 'out'], break: ['resume', 'out']};
+  const NAME = {in: 'Clock in', break: 'Start break', resume: 'Resume', out: 'Clock out'};
   const DAY = 86400000;
+  // A click may land this far before the last entry (the clock nudged back) and still count, at that entry's time.
+  // Further back, the Mac's clock is wrong: nothing is saved until it is checked.
+  const SKEW = 2 * 60000;
+  // A reminder whose time passed this long ago (the Mac asleep, the app closed) is skipped, not shown late.
+  const STALE = 2 * 3600000;
+  const SNOOZE = 10 * 60000;
 
   const mode = events => events.length ? NEXT[events[events.length - 1].type] : 'off';
   const allowed = (events, type) => ALLOWED[mode(events)].includes(type);
@@ -53,10 +60,12 @@
   const total = (segments, now) => segments.reduce((sum, s) => sum + Math.max(0, (s.end ?? now) - s.start), 0);
 
   /* The Mac's calendar: local midnight starting the day that holds t (add days on), from the calendar date and
-     never t + 24 h, so a daylight-saving day has 23 or 25 hours; and t's weekday. Tests pass another zone. */
+     never t + 24 h, so a daylight-saving day has 23 or 25 hours; t's weekday; and a local wall time on t's day
+     (minutes after midnight, also by the calendar date). Tests pass another zone. */
   const LOCAL = {
     dayStart: (t, add = 0) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + add).getTime(); },
     weekday: t => new Date(t).getDay(),
+    at: (t, minutes) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, minutes).getTime(); },
   };
   const dayStart = LOCAL.dayStart;
   // The week holding t, starting on Calendar's day (VFWork.WEEK_START: 0 = Sunday).
@@ -64,8 +73,15 @@
     const offset = (calendar.weekday(t) - weekStart + 7) % 7;
     return [calendar.dayStart(t, -offset), calendar.dayStart(t, 7 - offset)];
   }
+  const pad = n => String(n).padStart(2, '0');
+  // The local date holding t, as 2026-12-15 (the key a reminder or cue is remembered under).
+  function dateKey(t, calendar = LOCAL) {
+    if (calendar.key) return calendar.key(t);
+    const d = new Date(calendar.dayStart(t));
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
 
-  /* Everything Home shows at time now. A clock that went backwards never makes time negative: an open segment
+  /* Everything the clock shows at time now. A clock that went backwards never makes time negative: an open segment
      runs to at least the last event. */
   function summarize(saved, now, options = {}) {
     const events = clean(saved).events;
@@ -82,18 +98,18 @@
     return {
       mode: mode(events),
       now: at,
+      day: today0,
       today: {worked: sum('work', today0, today1), breaks: sum('breaks', today0, today1)},
       week: {worked: sum('work', week0, week1), breaks: sum('breaks', week0, week1)},
       // The shift under way: when it started, its time worked so far (breaks excluded) and the break running now.
       session: current ? {start: current.start, worked: total(current.work, at), breakStart: openBreak?.start ?? null,
-                          onBreak: openBreak ? at - openBreak.start : 0} : null,
+                          onBreak: openBreak ? at - openBreak.start : 0, sinceToday: current.start >= today0} : null,
       // Today's shifts (any that touch today), with the part of each inside today.
       entries: all.filter(x => x.start < today1 && (x.end ?? at) > today0).map(x => ({
         start: x.start, end: x.end, worked: within(x.work, at, today0, today1), breaks: within(x.breaks, at, today0, today1)})),
     };
   }
 
-  const pad = n => String(n).padStart(2, '0');
   // 01:24:08 (hours keep counting past 99).
   function clock(ms) {
     const s = Math.floor(Math.max(0, ms) / 1000);
@@ -105,24 +121,94 @@
     return `${Math.floor(m / 60)}h ${pad(m % 60)}m`;
   }
 
+  /* ---- Reminders (Settings › Time clock reminders): optional, in the app only, never a punch ----
+     {days: [0–6], start: {on, at: 'HH:MM'}, end: {on, at}, seen: {start, end, cue: date}, snooze: {kind, date, until}}.
+     Nothing is assumed: no days, no times until the person picks them. */
+  const NO_REMINDERS = () => ({days: [], start: {on: false, at: ''}, end: {on: false, at: ''}, seen: {}, snooze: null});
+  const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/, DATE = /^\d{4}-\d{2}-\d{2}$/;
+  function cleanReminders(doc) {
+    const out = NO_REMINDERS();
+    if (!doc || typeof doc !== 'object') return out;
+    if (Array.isArray(doc.days)) out.days = [...new Set(doc.days.filter(d => Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b);
+    for (const kind of ['start', 'end']) {
+      const part = doc[kind];
+      if (part && typeof part === 'object') out[kind] = {on: part.on === true, at: HHMM.test(part.at) ? part.at : ''};
+    }
+    if (doc.seen && typeof doc.seen === 'object') {
+      for (const key of ['start', 'end', 'cue']) if (DATE.test(doc.seen[key] || '')) out.seen[key] = doc.seen[key];
+    }
+    const s = doc.snooze;
+    if (s && ['start', 'end'].includes(s.kind) && DATE.test(s.date || '') && Number.isInteger(s.until) && s.until > 0) {
+      out.snooze = {kind: s.kind, date: s.date, until: s.until};
+    }
+    return out;
+  }
+  const minutes = hhmm => +hhmm.slice(0, 2) * 60 + +hhmm.slice(3);
+  // A reminder that is on and complete (a day and a time chosen).
+  const active = (doc, kind) => doc[kind].on && !!doc[kind].at && doc.days.length > 0;
+
+  /* The reminder due at now, if any: {kind, date, at}. Start only while off the clock with no shift yet today; end
+     only while working or on a break. Once per day each (seen), again once after a snooze, never when stale. */
+  function reminderDue(doc, view, now, calendar = LOCAL) {
+    doc = cleanReminders(doc);
+    for (const kind of ['start', 'end']) {
+      if (!active(doc, kind) || !doc.days.includes(calendar.weekday(now))) continue;
+      if (kind === 'start' ? view.mode !== 'off' || view.entries.length > 0 : view.mode === 'off') continue;
+      const date = dateKey(now, calendar), at = calendar.at(now, minutes(doc[kind].at));
+      const snoozed = doc.snooze?.kind === kind && doc.snooze.date === date ? doc.snooze.until : 0;
+      const when = snoozed || at;
+      if (now < when || now - when > STALE) continue;
+      if (doc.seen[kind] === date && !snoozed) continue;
+      return {kind, date, at, snoozed};
+    }
+    return null;
+  }
+  // When a reminder could next come due (so an idle clock knows when to look again), or Infinity.
+  function nextReminder(doc, now, calendar = LOCAL) {
+    doc = cleanReminders(doc);
+    let next = Infinity;
+    for (let add = 0; add < 8; add++) {
+      const day = calendar.dayStart(now, add) + 3600000;   // an hour into that day: its weekday and date, whatever DST does
+      if (!doc.days.includes(calendar.weekday(day))) continue;
+      for (const kind of ['start', 'end']) {
+        if (!active(doc, kind)) continue;
+        const at = calendar.at(day, minutes(doc[kind].at));
+        if (at > now) next = Math.min(next, at);
+      }
+      if (next < Infinity) break;
+    }
+    if (doc.snooze && doc.snooze.until > now) next = Math.min(next, doc.snooze.until);
+    return next;
+  }
+
   // The app's store: timeclock.json through the local server. Only {type, at} pairs are sent, to 127.0.0.1.
   const serverStore = api => ({
     load: () => api('/timeclock', {}),
     save: change => api('/timeclock', change),
   });
 
+  // The change was saved after all: the log holds exactly this event, at exactly this time, after that revision.
+  // A newer revision alone proves nothing (another window may have moved the clock on).
+  const landed = (log, change) => log.revision > change.revision &&
+    log.events.some(e => e.type === change.add.type && e.at === change.add.at);
+
   /* The clock itself: the last saved log, one change at a time. act() takes the moment of the click, saves it and
      only then shows the new state; while a save is out, further clicks do nothing. A failed save keeps the last
-     saved state and remembers the change for retry() (with its original time). */
+     saved state and holds the change (with its original time) until it is retried or discarded: no other change
+     can replace it meanwhile. When the answer was lost, the log is read again and decides. */
   function create({store, now = () => Date.now(), weekStart, calendar} = {}) {
-    let saved = {revision: 0, events: []}, loaded = false, pending = false, failed = null, error = '';
+    let saved = {revision: 0, events: []}, loaded = false, pending = false, failed = null, error = '', uncertain = false;
+    let reminders = NO_REMINDERS();
     const listeners = new Set();
     const emit = (what) => { for (const fn of listeners) fn(what); };
+    const keep = reply => { if (reply && typeof reply === 'object' && 'reminders' in reply) reminders = cleanReminders(reply.reminders); };
     async function load() {
       try {
-        saved = clean(await store.load());
+        const reply = await store.load();
+        saved = clean(reply);
+        keep(reply);
         loaded = true;
-        error = '';
+        if (!failed) error = '';
       } catch (e) {
         error = 'Time clock couldn’t be read. ' + (e?.message || '');
       }
@@ -133,21 +219,34 @@
       pending = true;
       emit({type: 'pending'});
       try {
-        const reply = clean(await store.save(change));
-        saved = reply;
-        failed = null;
-        error = '';
+        const reply = await store.save(change);
+        saved = clean(reply);
+        keep(reply);
+        failed = null; error = ''; uncertain = false;
         emit({type: 'saved', event: change.add});
         return true;
       } catch (e) {
+        const message = String(e?.message || e);
+        let fresh = null;
+        try { const reply = await store.load(); fresh = clean(reply); keep(reply); } catch {}
+        if (fresh && landed(fresh, change)) {
+          // Saved after all (only the answer was lost): one success, exactly as if it had come back.
+          saved = fresh; failed = null; error = ''; uncertain = false;
+          emit({type: 'saved', event: change.add, confirmed: 'reread'});
+          return true;
+        }
+        if (fresh && fresh.revision !== change.revision) {
+          // Another window moved the clock on and this change was refused: show that, and say so.
+          saved = fresh; failed = null; uncertain = false;
+          error = `Not saved: the time clock changed in another window. Check it before you ${NAME[change.add.type].toLowerCase()}.`;
+          emit({type: 'failed', message, conflict: true});
+          return false;
+        }
+        // Not saved (the log is unchanged), or the log couldn't be read: keep the change for retry or discard.
         failed = change;
-        error = 'Not saved.';
-        // Another window may have moved the clock on: if the saved log changed, show it and drop this change.
-        try {
-          const fresh = clean(await store.load());
-          if (fresh.revision !== saved.revision) { saved = fresh; failed = null; error = ''; }
-        } catch {}
-        emit({type: 'failed', message: String(e?.message || e)});
+        uncertain = !fresh;
+        error = uncertain ? 'Couldn’t confirm it was saved.' : 'Not saved.';
+        emit({type: 'failed', message});
         return false;
       } finally {
         pending = false;
@@ -155,23 +254,51 @@
       }
     }
     function act(type) {
-      if (pending || !loaded || !allowed(saved.events, type)) return Promise.resolve(false);
-      const last = saved.events.length ? saved.events[saved.events.length - 1].at : 0;
-      return send({revision: saved.revision, add: {type, at: Math.max(Math.round(now()), last)}});
+      if (pending || !loaded) return Promise.resolve(false);
+      // An unsaved change comes first: the same action saves it at its own time; nothing else replaces it.
+      if (failed) return failed.add.type === type ? send(failed) : Promise.resolve(false);
+      if (!allowed(saved.events, type)) return Promise.resolve(false);
+      const last = saved.events.length ? saved.events[saved.events.length - 1].at : 0, t = Math.round(now());
+      if (t < last - SKEW) {
+        error = 'This Mac’s clock is earlier than your last entry. Check the date and time in System Settings.';
+        emit({type: 'failed', message: error, behind: true});
+        return Promise.resolve(false);
+      }
+      return send({revision: saved.revision, add: {type, at: Math.max(t, last)}});
     }
     const retry = () => (pending || !failed) ? Promise.resolve(false) : send(failed);
+    // Drop an unsaved change on purpose (the person chose Discard), or clear a message.
+    function discard() {
+      if (pending) return false;
+      failed = null; error = ''; uncertain = false;
+      emit({type: 'discard'});
+      return true;
+    }
+    async function saveReminders(doc) {
+      const next = cleanReminders(doc);
+      reminders = next;   // the page uses them at once; a failed save only means they may not survive a relaunch
+      emit({type: 'reminders'});
+      try { keep(await store.save({reminders: next})); return true; }
+      catch { return false; }
+    }
     return {
-      load, act, retry,
+      load, act, retry, discard, saveReminders,
       subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn); },
       get pending() { return pending; },
       get loaded() { return loaded; },
       get error() { return error; },
       get canRetry() { return !!failed; },
+      get uncertain() { return uncertain; },
+      get unsaved() { return failed ? {...failed.add} : null; },
+      get reminders() { return cleanReminders(reminders); },
       get events() { return saved.events.slice(); },
       view: (at = now()) => summarize(saved, at, {weekStart, calendar}),
+      due: (at = now()) => reminderDue(reminders, summarize(saved, at, {weekStart, calendar}), at, calendar),
+      nextReminder: (at = now()) => nextReminder(reminders, at, calendar),
       now,
     };
   }
 
-  root.VFTimeclock = {mode, allowed, clean, shifts, summarize, weekRange, dayStart, LOCAL, clock, hours, serverStore, create, DAY};
+  root.VFTimeclock = {mode, allowed, clean, shifts, summarize, weekRange, dayStart, dateKey, LOCAL, clock, hours, serverStore,
+                      create, cleanReminders, reminderDue, nextReminder, NO_REMINDERS, NAME, DAY, SKEW, STALE, SNOOZE};
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -2,6 +2,22 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.39.0: Clock on every page, reminders, faster switching
+
+- The time clock sits in the top bar on every page, or in its own row in a small window.
+- Clock in, Clock out and Resume are the clear main button when a punch is due.
+- "Ready to clock in?" shows once at the start of the day.
+- Optional start and end reminders in Settings, shown in the app only.
+- Quitting or closing the window during a shift asks: Clock Out, Leave Running or Cancel.
+- A double click no longer clocks in and straight back out.
+- A save that worked no longer shows as failed, and a failed change keeps its original time with Retry or Discard.
+- The clock catches up after midnight and after sleep.
+- Times far in the future or a clock set backwards are refused instead of changing the log.
+- Page switches settle in about a quarter of a second, with less movement.
+- Calendar opens with one draw and updates in place when mentions arrive.
+- The spinning and bouncing tab icons are gone.
+- Settings shows the Jibble connection as Local only; a disabled Jibble adapter is ready for later.
+
 ## 1.38.0: Time clock on Home, one-click Chaser, quieter titles
 
 - Home has a time clock (clock in, breaks, clock out) with today's and this week's hours, saved only on this Mac.

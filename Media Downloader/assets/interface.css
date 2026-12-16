@@ -405,8 +405,8 @@ button.icon-button.active, button.icon-button.active:hover:not(:disabled) { back
 .source-text { min-width: 0; display: grid; }
 .source-text h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .source-text > span { font-size: 13px; }
-/* Full video / A section: a pill slides under the choice with a little spring, and the chosen icon acts
-   out its meaning (the film strip settles in, the scissors snip). */
+/* Full video / A section: a pill slides under the choice with a little spring; the icons only lift 1 px on
+   hover, like the tabs' (no act-out on choosing). */
 .toggle {
   position: relative; flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 0;
   padding: 3px; background: var(--bg); border: 1px solid var(--line); border-radius: 11px;
@@ -424,12 +424,8 @@ button.icon-button.active, button.icon-button.active:hover:not(:disabled) { back
 .toggle button:hover:not(:disabled) { color: var(--ink); background: color-mix(in srgb, var(--control) 60%, transparent); }
 .toggle button.active, .toggle button.active:hover:not(:disabled) { color: var(--accent); background: transparent; }
 .toggle-icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
-  transform-box: fill-box; transform-origin: center; transition: transform .4s cubic-bezier(.34, 1.56, .64, 1); }
-.toggle button:hover:not(:disabled) .toggle-icon { transform: scale(1.12); }
-@keyframes film-in { 0% { transform: translateY(-3px) scale(.9); } 60% { transform: translateY(1px) scale(1.06); } 100% { transform: none; } }
-@keyframes snip { 0%, 100% { transform: rotate(0); } 30% { transform: rotate(-16deg) scale(1.1); } 60% { transform: rotate(8deg); } }
-#full.active .toggle-icon { animation: film-in .45s ease-out; }
-#section.active .toggle-icon { animation: snip .5s ease-out; }
+  transform-box: fill-box; transform-origin: center; transition: transform .16s cubic-bezier(.2, .65, .25, 1); }
+.toggle button:hover:not(:disabled) .toggle-icon { transform: translateY(-1px); }
 
 .preview-card { flex: 1 1 auto; display: flex; flex-direction: column; padding: 10px; }
 .screen {
@@ -905,21 +901,13 @@ dialog .row { display: flex; align-items: center; justify-content: space-between
 /* ---------- Motion: icons and small moments ---------- */
 .tab-icon, .gear-icon, .page-icon, #play img, .link-form img {
   transform-box: fill-box; transform-origin: center;
-  transition: transform .4s cubic-bezier(.34, 1.56, .64, 1);
+  transition: transform .16s cubic-bezier(.2, .65, .25, 1);
 }
-/* Each destination's icon acts out what it does when the tab is chosen, and hints at it on hover. */
-@keyframes icon-drop { 0% { transform: none; } 35% { transform: translateY(3px); } 65% { transform: translateY(-1.5px); } 100% { transform: none; } }
-@keyframes icon-pop { 0% { transform: scale(1); } 40% { transform: scale(1.2); } 70% { transform: scale(.94); } 100% { transform: scale(1); } }
-@keyframes icon-rewind { from { transform: rotate(0); } to { transform: rotate(-360deg); } }
-@keyframes gear-turn { from { transform: rotate(0); } to { transform: rotate(180deg); } }
-#downloadNav.active .tab-icon { animation: icon-drop .55s ease-out; }
-#lyricsNav.active .tab-icon { animation: icon-pop .5s ease-out; }
-#historyNav.active .tab-icon { animation: icon-rewind .65s cubic-bezier(.3, .8, .3, 1); }
-#updatesNav.active .gear-icon { animation: gear-turn .65s cubic-bezier(.3, .8, .3, 1); }
-#downloadNav:hover .tab-icon { transform: translateY(1.5px); }
-#lyricsNav:hover .tab-icon { transform: scale(1.1); }
-#historyNav:hover .tab-icon { transform: rotate(-35deg); }
-#updatesNav:hover .gear-icon { transform: rotate(60deg); }
+/* One restrained response for every top destination: the label presses in on click (.tab-label above) and the
+   icon lifts 1 px on hover. Choosing a tab plays nothing of its own (no drop, pop, spin or turn): the underline
+   and the page carry the change, and the pulsing icon stays the sign of a running job. */
+.topbar :is(.tab-icon, .gear-icon) { transition-duration: .14s; }
+.topbar button:hover:not(:disabled) :is(.tab-icon, .gear-icon) { transform: translateY(-1px); }
 /* The page's title icon rides along with its heading's entrance (interface.js), so it has no motion of its own. */
 /* Play and link icons nudge. */
 #play:hover:not(:disabled) img { transform: scale(1.18); }

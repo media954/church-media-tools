@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/assets/interface.css">
   <link rel="stylesheet" href="/assets/dashboard.css">
   <link rel="stylesheet" href="/assets/timeclock.css">
+  <link rel="stylesheet" href="/assets/provider.css">
   <script id="initialState" type="application/json">__BOOTSTRAP__</script>
   <script src="/assets/interface.js" defer></script>
   <script src="/assets/tools.js" defer></script>
@@ -15,6 +16,7 @@
   <script src="/assets/clockview.js" defer></script>
   <script src="/assets/dashboard.js" defer></script>
   <script src="/assets/login.js" defer></script>
+  <script src="/assets/provider.js" defer></script>
 </head>
 <body>
 <!-- One pictogram per destination, drawn on a 24 × 24 grid; shown in the tab and again on its page. -->
@@ -36,6 +38,7 @@
       <button id="lyricsNav" data-tab="lyrics" aria-controls="lyricsTab"><span class="tab-label"><svg class="tab-icon" aria-hidden="true" focusable="false"><use href="#icon-captions"/></svg>Captions</span></button>
     </nav>
     <div class="topbar-end">
+      <div id="clockSlot" class="clockSlot"></div>
       <div class="tabs history-tabs">
         <button id="historyNav" data-tab="history" aria-controls="historyTab"><span class="tab-label"><svg class="tab-icon" aria-hidden="true" focusable="false"><use href="#icon-history"/></svg>History</span></button>
       </div>
@@ -45,6 +48,8 @@
       </button>
     </div>
   </header>
+  <!-- The time clock's own row, used only when the top bar has no room for it (clockview.js). -->
+  <div id="clockRow" hidden></div>
 
   <main id="workspace">
     <section class="page hidden" id="homeTab" aria-label="VF Media">
@@ -53,7 +58,7 @@
           <div class="hubHeading"><h1 id="hubTitle"></h1><span id="hubDate"></span></div>
           <div class="hubActions">
             <div id="hubTools"></div>
-            <button type="button" id="hubNew" class="primary">+ New task</button>
+            <button type="button" id="hubNew">+ New task</button>
           </div>
         </header>
         <p id="hubError" role="alert"></p>
@@ -329,7 +334,16 @@
     </section>
 
     <section id="updatesTab" class="page hidden" aria-labelledby="settingsHeading">
-      <div class="page-head"><h1 id="settingsHeading"><svg class="page-icon" aria-hidden="true" focusable="false"><use href="#icon-settings"/></svg>Settings</h1></div>
+      <div class="page-head"><h1 id="settingsHeading"><svg class="page-icon" aria-hidden="true" focusable="false"><use href="#icon-settings"/></svg>Settings</h1>
+        <!-- Settings › Jibble connection (assets/provider.js and provider.css, jibble_provider.py): Local only in this
+             version. It shares the title row because Settings has no spare height at the 760 × 620 minimum window. -->
+        <section id="jibbleSection" class="jibble-section" aria-labelledby="jibbleHeading" aria-describedby="jibbleNote">
+          <h2 id="jibbleHeading" class="section-label">Jibble connection</h2>
+          <strong id="jibbleStatus">Local only</strong>
+          <span id="jibbleDetail" class="muted">Hours stay on this Mac and are never sent to Jibble. Enter them in Jibble yourself.</span>
+          <span id="jibbleNote" class="sr-only">Connecting to Jibble isn’t available in this version.</span>
+        </section>
+      </div>
       <h3 class="section-label">Updates</h3>
       <div class="card update-card">
         <div class="update-text">

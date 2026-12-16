@@ -32,6 +32,7 @@ function harness() {
     const key = String(path).split('?')[0];
     const body = options?.body ? JSON.parse(options.body) : null;
     if (key === '/calendar/review') {
+      if (top.__reviewDelay) await new Promise(r => setTimeout(r, top.__reviewDelay));
       const store = top.__review;
       if (body?.dismiss) store.dismissed.add(body.dismiss.id);
       return reply({connected: store.connected, source: 'Slack', items: store.items.filter(m => !store.dismissed.has(m.id))});
@@ -605,6 +606,64 @@ test('Chaser: Calendar’s detail sends one update per click too', async () => {
   answer(sent[0], {update: 'saved'}, chaserTasks().map(r => ({...r, acknowledged: true})));
   ok(/Acknowledged in Chaser/.test(toastText()), 'confirmed quietly');
   dock('Calendar').click();
+});
+
+test('First Calendar entry: an empty mentions reply 80 ms later draws nothing; the same .calBody keeps moving', async () => {
+  window.__review = {connected: false, items: [], dismissed: new Set()};
+  window.__reviewDelay = 80;
+  try {
+    await boot();
+    frame.scrollIntoView();   // frames offscreen may pause animations
+    // Every draw of Home clears #hubGrid first: count those.
+    let draws = 0;
+    const grid = d.getElementById('hubGrid'), clear = grid.replaceChildren;
+    grid.replaceChildren = function (...nodes) { draws++; return clear.apply(this, nodes); };
+    await sleep(450);   // a deliberate visit, not a fast repeat
+    dock('Calendar').click();
+    eq(draws, 1, 'one draw on entry, before the reply');
+    const body = d.querySelector('#hubGrid > .calBody');
+    ok(body, 'the month is there at once');
+    const moving = body.getAnimations();
+    eq(moving.length, 1, 'the body moves as one piece');
+    ok([...body.querySelectorAll('*')].every(e => !e.getAnimations().length), 'nothing inside it moves on its own');
+    const parts = [...grid.children].filter(e => e.getAnimations().length).map(e => e.className.split(' ')[0]);
+    eq(parts, ['calBar', 'calBody'], 'the bar and the body');
+    await sleep(140);   // the empty reply (80 ms) lands while the month is still arriving
+    eq(draws, 1, 'the empty reply draws nothing');
+    ok(d.querySelector('#hubGrid > .calBody') === body && body.isConnected, 'the same .calBody');
+    ok(moving[0].playState !== 'idle', 'its motion was never cut: ' + moving[0].playState);
+    finish();
+    // A real change still shows, in place: the day's cell and the agenda, not the whole view.
+    const today = dayKey(0), cell = d.querySelector(`.calCell[data-day="${today}"]`);
+    const bar = d.querySelector('.calBar'), num = cell.querySelector('.calNum');
+    window.__review = {connected: true, dismissed: new Set(), items: [
+      {id: 'f1', revision: '1', text: 'Made-up mention for review', day: today, link: 'https://vf.slack.com/archives/C2/p1700000000000900'}]};
+    num.focus();
+    await w.vf.calendar.reloadReview();
+    eq(draws, 1, 'still no full draw');
+    ok(d.querySelector('.calBar') === bar && d.querySelector(`.calCell[data-day="${today}"]`) === cell, 'the same bar and cells');
+    ok(cell.querySelector('.calItem.review, .calMarks'), 'the new item is in its day');
+    ok(/1 scheduled|\d+ scheduled/.test(num.getAttribute('aria-label')), 'the date says it: ' + num.getAttribute('aria-label'));
+    eq(d.querySelectorAll('.calAgenda .calEntry.review').length, 1, 'and in the agenda');
+    ok(!/mentions aren’t connected/.test(d.querySelector('.calScope').textContent), 'the source lines follow');
+    ok(d.activeElement === num, 'focus stays');
+    // Unchanged data again: nothing is redrawn, not even the cell.
+    const kept = cell.querySelector('.calItems').firstElementChild;
+    await w.vf.calendar.reloadReview();
+    ok(cell.querySelector('.calItems').firstElementChild === kept, 'an identical reply changes nothing');
+    // The week moves as one piece too.
+    d.getElementById('homeNav').click();
+    finish();
+    await sleep(450);
+    w.vf.calendar.show(today, 'week');
+    const week = d.querySelector('#hubGrid > .calWeekView');
+    ok(week && week.getAnimations().length === 1, 'the week moves as one piece');
+    ok([...week.querySelectorAll('*')].every(e => !e.getAnimations().length), 'none of its days on its own');
+    finish();
+  } finally {
+    window.__reviewDelay = 0;
+    window.__review = {connected: false, items: [], dismissed: new Set()};
+  }
 });
 
 (async () => {

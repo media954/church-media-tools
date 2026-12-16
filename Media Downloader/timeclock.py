@@ -7,8 +7,17 @@ talks to Jibble or any other service, writes to the activity log or turns time i
 A change is {"revision": n, "add": {"type": ..., "at": ms}}. It applies only to revision n, so a second click
 or another window acting on an older state is refused instead of being recorded twice. The file is replaced
 in one step: a failed write leaves the last saved state exactly as it was.
+
+A time ahead of this Mac's clock is refused before anything is pruned, so a wrong date can never drop recent
+work; a log whose last entry is ahead of the clock (the clock went back) is reported for the person to check.
+
+Optional reminders (Settings › Time clock reminders) live apart, in timeclock-reminders.json: the days and
+times chosen and which reminders have already been shown. {"reminders": {...}} replaces them; every reply
+carries them under "reminders". timeclock.json itself keeps exactly {"revision", "events"}.
 """
 import json
+import re
+import time
 from pathlib import Path
 
 TYPES = ('in', 'break', 'resume', 'out')
@@ -19,10 +28,24 @@ DAY_MS = 86400000
 # Finished shifts are kept while they can still count towards this week (or the one before, at any offset).
 KEEP_MS = 15 * DAY_MS
 LATEST_MS = 253402300799000   # 9999-12-31: anything later isn't a real time
+# How far a new entry may be ahead of this Mac's clock (the page and this server read the same clock).
+AHEAD_MS = 5 * 60000
+
+HHMM = re.compile(r'^([01]\d|2[0-3]):[0-5]\d$')
+DATE = re.compile(r'^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$')
 
 
 def fresh():
     return {'revision': 0, 'events': []}
+
+
+def no_reminders():
+    """Nothing chosen: no assumed workday."""
+    return {'days': [], 'start': {'on': False, 'at': ''}, 'end': {'on': False, 'at': ''}, 'seen': {}, 'snooze': None}
+
+
+def now_ms():
+    return int(time.time() * 1000)
 
 
 def mode(events):
@@ -58,8 +81,9 @@ def prune(events, now):
     return events[start:]
 
 
-def apply(state, change):
-    """The state after one change, or ValueError with a short reason. state is never modified."""
+def apply(state, change, now=None):
+    """The state after one change, or ValueError with a short reason. state is never modified. now is this Mac's
+    clock in epoch milliseconds (read here when not given)."""
     if not isinstance(change, dict) or not isinstance(change.get('add'), dict):
         raise ValueError('Invalid time clock change.')
     if change.get('revision') != state['revision']:
@@ -71,10 +95,54 @@ def apply(state, change):
     current = mode(state['events'])
     if kind not in ALLOWED[current]:
         raise ValueError('That doesn’t apply now. The time clock has been refreshed.')
+    now = now_ms() if now is None else now
+    # Checked before pruning: a wrong future time would otherwise drop the shifts it seems to be weeks past.
+    if at > now + AHEAD_MS:
+        raise ValueError('That time is ahead of this Mac’s clock. Check the date and time, then try again.')
     if state['events'] and at < state['events'][-1]['at']:
+        if state['events'][-1]['at'] > now + AHEAD_MS:
+            # The clock went back (or the log holds a future time): say so, keep everything as it is.
+            raise ValueError('The last time clock entry is later than this Mac’s clock. Check the date and time '
+                             'in System Settings. Nothing was changed.')
         raise ValueError('That time is earlier than the last entry.')
     events = prune(state['events'] + [{'type': kind, 'at': at}], at)
     return {'revision': state['revision'] + 1, 'events': events}
+
+
+def valid_reminders(doc):
+    """Reminder settings that follow the format exactly, else None."""
+    if not isinstance(doc, dict) or set(doc) != {'days', 'start', 'end', 'seen', 'snooze'}:
+        return None
+    days = doc['days']
+    if not isinstance(days, list) or len(days) > 7 or any(type(d) is not int or not 0 <= d <= 6 for d in days) \
+            or len(set(days)) != len(days):
+        return None
+    out = {'days': sorted(days)}
+    for kind in ('start', 'end'):
+        part = doc[kind]
+        if not isinstance(part, dict) or set(part) != {'on', 'at'} or type(part['on']) is not bool \
+                or not isinstance(part['at'], str) or not (part['at'] == '' or HHMM.match(part['at'])):
+            return None
+        out[kind] = {'on': part['on'], 'at': part['at']}
+    seen = doc['seen']
+    if not isinstance(seen, dict) or not set(seen) <= {'start', 'end', 'cue'} \
+            or any(not isinstance(v, str) or not DATE.match(v) for v in seen.values()):
+        return None
+    out['seen'] = dict(seen)
+    snooze = doc['snooze']
+    if snooze is not None:
+        if not isinstance(snooze, dict) or set(snooze) != {'kind', 'date', 'until'} or snooze['kind'] not in ('start', 'end') \
+                or not isinstance(snooze['date'], str) or not DATE.match(snooze['date']) \
+                or type(snooze['until']) is not int or not 0 < snooze['until'] <= LATEST_MS:
+            return None
+        snooze = dict(snooze)
+    out['snooze'] = snooze
+    return out
+
+
+def reminders_path(path):
+    path = Path(path)
+    return path.with_name(path.stem + '-reminders.json')
 
 
 def read(path, aside=None):
@@ -94,12 +162,35 @@ def read(path, aside=None):
     return state
 
 
-def handle(path, change, write, aside=None):
-    """Read ({}) or apply one change and save it with write(path, state). Returns the state now saved."""
-    state = read(path, aside)
-    if not change:
-        return state
-    new = apply(state, change)
-    write(path, new)
-    return new
+def read_reminders(path, aside=None):
+    """The saved reminder settings (beside the log). A damaged file is set aside and none are on."""
+    path = reminders_path(path)
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return no_reminders()
+    except ValueError:
+        data = None
+    doc = valid_reminders(data)
+    if doc is None:
+        if aside:
+            aside(path)
+        return no_reminders()
+    return doc
 
+
+def handle(path, change, write, aside=None, now=None):
+    """Read ({}), apply one change or replace the reminders ({"reminders": ...}) and save with write(path, data).
+    Returns the state now saved, with the reminders under "reminders"."""
+    state = read(path, aside)
+    notes = read_reminders(path, aside)
+    if isinstance(change, dict) and 'reminders' in change:
+        doc = valid_reminders(change['reminders']) if set(change) == {'reminders'} else None
+        if doc is None:
+            raise ValueError('Invalid reminder settings.')
+        write(reminders_path(path), doc)
+        return dict(state, reminders=doc)
+    if change:
+        state = apply(state, change, now)
+        write(path, state)
+    return dict(state, reminders=notes)

@@ -2,10 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Media Tools: Home time clock</title>
+<title>Media Tools: time clock</title>
 <!-- Run by scripts/run_tests.py (set "timeclock") in headless Edge, and in WebKit by the Playwright runner. The rules
-     (assets/timeclock.js) run on a pretend clock first; then the real index.html runs in a frame with a pretend
-     server whose time clock store lives in this page, so reloading the frame is a relaunch. Made-up times only. -->
+     (assets/timeclock.js) run on a pretend clock first, with a pretend store that can fail, lose its answer or be
+     unreadable; then the real index.html runs in a frame with a pretend server whose time clock store lives in
+     this page, so reloading the frame is a relaunch. Made-up times only. -->
 <style>iframe { width: 1440px; height: 900px; border: 0; }</style>
 <script src="../assets/work.js"></script>
 <script src="../assets/timeclock.js"></script>
@@ -106,10 +107,13 @@ const ZONE = (() => {
     const guess = Date.UTC(y, mo, d, h, mi) - offset(Date.UTC(y, mo, d, h, mi));
     return Date.UTC(y, mo, d, h, mi) - offset(guess);
   };
+  const two = n => String(n).padStart(2, '0');
   return {
     toUtc,
     dayStart: (t, add = 0) => { const w = wall(t); return toUtc(w.getUTCFullYear(), w.getUTCMonth(), w.getUTCDate() + add); },
     weekday: t => wall(t).getUTCDay(),
+    at: (t, minutes) => { const w = wall(t); return toUtc(w.getUTCFullYear(), w.getUTCMonth(), w.getUTCDate(), 0, minutes); },
+    key: t => { const w = wall(t); return `${w.getUTCFullYear()}-${two(w.getUTCMonth() + 1)}-${two(w.getUTCDate())}`; },
   };
 })();
 
@@ -140,17 +144,26 @@ test('A stored log that breaks the rules is read as empty', () => {
   eq(T.clean({revision: 1, events: [{type: 'in', at: 5, note: 'x'}]}).events, [{type: 'in', at: 5}], 'only type and time are kept');
 });
 
-// A store on the pretend clock: a promise per save, released by the test (or failed).
+// A store on the pretend clock: a promise per save, released by the test (or failed). fail: refused, nothing
+// written. lose: written, then the answer is lost. unreadable: the next reads fail. elsewhere(): another window.
 function fakeStore(initial = {revision: 0, events: []}) {
-  const store = {saved: JSON.parse(JSON.stringify(initial)), saves: [], fail: 0, hold: false, waiting: []};
-  store.load = async () => JSON.parse(JSON.stringify(store.saved));
+  const copy = x => JSON.parse(JSON.stringify(x));
+  const store = {saved: copy(initial), saves: [], fail: 0, lose: 0, unreadable: 0, hold: false, waiting: [], rem: T.NO_REMINDERS(), loads: 0};
+  store.load = async () => {
+    store.loads++;
+    if (store.unreadable) { store.unreadable--; throw new Error('Unreadable (made up)'); }
+    return {...copy(store.saved), reminders: copy(store.rem)};
+  };
+  store.elsewhere = (type, at) => { store.saved = {revision: store.saved.revision + 1, events: [...store.saved.events, {type, at}]}; };
   store.save = change => {
-    store.saves.push(JSON.parse(JSON.stringify(change)));
+    store.saves.push(copy(change));
     const run = () => {
+      if (change.reminders) { store.rem = copy(change.reminders); return {...copy(store.saved), reminders: copy(store.rem)}; }
       if (store.fail) { store.fail--; throw new Error('Disk full (made up)'); }
       if (change.revision !== store.saved.revision) throw new Error('changed elsewhere');
       store.saved = {revision: store.saved.revision + 1, events: [...store.saved.events, change.add]};
-      return JSON.parse(JSON.stringify(store.saved));
+      if (store.lose) { store.lose--; if (store.loseThen) store.loseThen(); throw new Error('The answer was lost (made up)'); }
+      return copy(store.saved);
     };
     if (!store.hold) return Promise.resolve().then(run);
     return new Promise((resolve, reject) => store.waiting.push(() => { try { resolve(run()); } catch (e) { reject(e); } }));
@@ -158,6 +171,7 @@ function fakeStore(initial = {revision: 0, events: []}) {
   store.release = () => { const w = store.waiting.splice(0); w.forEach(f => f()); };
   return store;
 }
+const record = clock => { const seen = []; clock.subscribe(e => seen.push(e.type)); return seen; };
 
 test('Rapid input: one change while a save is out; the next waits for it', async () => {
   let now = at(15, 9);
@@ -189,12 +203,101 @@ test('Write failure keeps the last saved state and retries with the original tim
   ok(!(await clock.act('out')), 'the save failed');
   eq(clock.view().mode, 'working', 'still working: the last saved state');
   eq(clock.error, 'Not saved.', 'a short message');
-  ok(clock.canRetry, 'retry offered');
+  ok(clock.canRetry && !clock.uncertain, 'retry offered; the log was read again and is unchanged');
   eq(store.saved.events.length, 1, 'nothing half-written');
   now = at(15, 11, 3);
   ok(await clock.retry(), 'retry saves');
   eq(store.saved.events[1], {type: 'out', at: at(15, 11)}, 'with the time of the click, not of the retry');
   eq([clock.error, clock.canRetry, clock.view().mode], ['', false, 'off'], 'cleared');
+});
+
+test('Lost answer, matching reread: the change landed, so it is one success, never “Not saved”', async () => {
+  let now = at(15, 9);
+  const store = fakeStore(), clock = T.create({store, now: () => now});
+  await clock.load();
+  const seen = record(clock);
+  store.lose = 1;   // stored as revision 1, then the answer never arrives
+  ok(await clock.act('in'), 'act reports the save');
+  eq(seen.filter(t => t === 'saved').length + seen.filter(t => t === 'failed').length, 1, 'one outcome: ' + seen.join());
+  ok(seen.includes('saved') && !seen.includes('failed'), 'that outcome is saved');
+  eq([clock.view().mode, clock.error, clock.canRetry], ['working', '', false], 'working, no message, no retry');
+  eq(store.saved, {revision: 1, events: [{type: 'in', at: at(15, 9)}]}, 'stored once, revision 1');
+});
+
+test('Lost answer, unrelated change elsewhere: a conflict, shown as such; a newer revision is not proof', async () => {
+  let now = at(15, 9);
+  const store = fakeStore(), clock = T.create({store, now: () => now});
+  await clock.load();
+  // Our clock-in is refused because another window clocked in a minute earlier (a different event).
+  store.elsewhere('in', at(15, 8, 59));
+  ok(!(await clock.act('in')), 'not ours');
+  ok(/another window/.test(clock.error), 'says another window changed it: ' + clock.error);
+  ok(!clock.canRetry, 'nothing to retry: the log has moved on');
+  eq([clock.view().mode, clock.view().session.start], ['working', at(15, 8, 59)], 'the log as it really is');
+  // Same with the answer lost after another window wrote something else.
+  const store2 = fakeStore(), clock2 = T.create({store: store2, now: () => now});
+  await clock2.load();
+  store2.fail = 1;
+  store2.loseThen = null;
+  const failing = clock2.act('in');
+  store2.elsewhere('in', at(15, 8, 58));
+  ok(!(await failing), 'a revision bump with another event is not a confirmation');
+  ok(/another window/.test(clock2.error) && !clock2.canRetry, 'conflict');
+});
+
+test('Lost answer, unreadable reread: kept as uncertain; a later retry confirms without saving twice', async () => {
+  let now = at(15, 9);
+  const store = fakeStore(), clock = T.create({store, now: () => now});
+  await clock.load();
+  store.lose = 1; store.unreadable = 1;
+  ok(!(await clock.act('in')), 'can’t tell yet');
+  ok(clock.canRetry && clock.uncertain, 'held, as uncertain');
+  ok(/confirm/i.test(clock.error), 'says it couldn’t confirm: ' + clock.error);
+  eq(clock.view().mode, 'off', 'the last known state, not a guess');
+  now = at(15, 9, 5);
+  ok(await clock.retry(), 'retry: refused as a repeat, then the reread finds it');
+  eq(store.saved.events, [{type: 'in', at: at(15, 9)}], 'one clock-in, at the original time');
+  eq([clock.view().mode, clock.canRetry, clock.error], ['working', false, ''], 'confirmed');
+});
+
+test('A failed clock-out at +60 min, then Clock out again at +70: saved at +60, never replaced', async () => {
+  let now = at(15, 9);
+  const store = fakeStore(), clock = T.create({store, now: () => now});
+  await clock.load();
+  await clock.act('in');
+  now = at(15, 10);
+  store.fail = 1;
+  ok(!(await clock.act('out')), 'failed');
+  now = at(15, 10, 10);
+  ok(!(await clock.act('break')), 'another action can’t replace the unsaved one');
+  eq(store.saves.length, 2, 'not even sent');
+  ok(await clock.act('out'), 'the same action saves the unsaved change');
+  eq(store.saved.events[1], {type: 'out', at: at(15, 10)}, 'at its own time');
+  eq(clock.view().today.worked, 60 * M, '60 minutes, not 70');
+  // Discard is the explicit way to drop it.
+  const s2 = fakeStore(), c2 = T.create({store: s2, now: () => now});
+  await c2.load(); await c2.act('in');
+  s2.fail = 1; now = at(15, 11);
+  await c2.act('break');
+  ok(c2.discard() && !c2.canRetry && !c2.error, 'discarded on purpose');
+  now = at(15, 11, 5);
+  ok(await c2.act('out'), 'then a new action works');
+  eq(s2.saved.events.map(e => e.type), ['in', 'out'], 'the discarded break is gone');
+});
+
+test('A Mac clock set back is caught, not clamped into the future; a small nudge still counts', async () => {
+  let now = at(15, 10);
+  const store = fakeStore(), clock = T.create({store, now: () => now});
+  await clock.load();
+  await clock.act('in');
+  now = at(15, 9);   // an hour behind the last entry
+  ok(!(await clock.act('out')), 'refused');
+  ok(/earlier than your last entry/.test(clock.error), clock.error);
+  eq(store.saves.length, 1, 'nothing sent');
+  clock.discard();
+  now = at(15, 10) - 30000;   // half a minute behind: the Mac's clock was nudged
+  ok(await clock.act('out'), 'saved');
+  eq(store.saved.events[1].at, at(15, 10), 'at the last entry’s time, never before it');
 });
 
 test('Relaunch restores an open shift or break from the store', async () => {
@@ -218,13 +321,64 @@ test('Formatting uses fixed-width numbers', () => {
   eq([T.clock(0), T.clock(5048000), T.hours(0), T.hours(65 * M), T.hours(59999)], ['00:00:00', '01:24:08', '0h 00m', '1h 05m', '0h 00m'], 'formats');
 });
 
-// ---- The control on Home, in the real page ----
+// ---- Reminders: the rules ----
+
+const REM = (over = {}) => ({...T.NO_REMINDERS(), days: [1, 2, 3, 4, 5], start: {on: true, at: '09:00'}, end: {on: true, at: '17:00'}, ...over});
+const off = T.summarize({events: []}, at(15, 9));
+const working = (t = at(15, 12)) => T.summarize(log(['in', at(15, 9, 5)]), t);
+
+test('Reminders: nothing is assumed; start comes due at its time, off the clock, on a chosen day', () => {
+  eq(T.reminderDue(T.NO_REMINDERS(), off, at(15, 9)), null, 'no days, no times: nothing');
+  eq(T.reminderDue(REM({days: []}), off, at(15, 9)), null, 'a time without a day is not on');
+  eq(T.reminderDue(REM({start: {on: true, at: ''}}), off, at(15, 9)), null, 'on without a time is not on');
+  eq(new Date(at(15, 9)).getDay(), 2, 'the 15th is a Tuesday');
+  eq(T.reminderDue(REM(), off, at(15, 8, 59)), null, 'not before 09:00');
+  eq(T.reminderDue(REM(), off, at(15, 9)), {kind: 'start', date: '2026-12-15', at: at(15, 9), snoozed: 0}, 'due at 09:00');
+  eq(T.reminderDue(REM({days: [0, 6]}), off, at(15, 9, 1)), null, 'not on a day that isn’t chosen');
+  eq(T.reminderDue(REM(), off, at(15, 11, 1)), null, 'stale after two hours (the Mac was asleep): skipped');
+  eq(T.reminderDue(REM({start: {on: false, at: '09:00'}}), off, at(15, 9, 1)), null, 'turned off');
+});
+
+test('Reminders: once per day, after a snooze once more, and never after the work it reminds about', () => {
+  eq(T.reminderDue(REM({seen: {start: '2026-12-15'}}), off, at(15, 9, 5)), null, 'already shown today (wake, focus, relaunch)');
+  ok(T.reminderDue(REM({seen: {start: '2026-12-14'}}), off, at(15, 9, 5)), 'yesterday’s doesn’t count');
+  const snoozed = REM({seen: {start: '2026-12-15'}, snooze: {kind: 'start', date: '2026-12-15', until: at(15, 9, 15)}});
+  eq(T.reminderDue(snoozed, off, at(15, 9, 14)), null, 'snoozed: quiet until then');
+  eq(T.reminderDue(snoozed, off, at(15, 9, 15))?.snoozed, at(15, 9, 15), 'then once more');
+  eq(T.reminderDue(REM(), working(at(15, 9, 10)), at(15, 9, 10)), null, 'start: not while clocked in');
+  const done = T.summarize(log(['in', at(15, 7)], ['out', at(15, 8)]), at(15, 9, 1));
+  eq(T.reminderDue(REM(), done, at(15, 9, 1)), null, 'start: not after a shift today');
+  eq(T.reminderDue(REM(), off, at(15, 17, 1)), null, 'end: not while off the clock (clocked out already)');
+  eq(T.reminderDue(REM(), working(at(15, 17, 1)), at(15, 17, 1))?.kind, 'end', 'end: while working');
+  const resting = T.summarize(log(['in', at(15, 9)], ['break', at(15, 16, 50)]), at(15, 17, 1));
+  eq(T.reminderDue(REM(), resting, at(15, 17, 1))?.kind, 'end', 'end: on a break too');
+  eq(T.nextReminder(REM(), at(15, 9, 30)), at(15, 17), 'next: the end today');
+  eq(T.nextReminder(REM(), at(18, 18)), at(21, 9), 'next: Monday morning after a Friday evening');
+  eq(T.nextReminder(T.NO_REMINDERS(), at(15, 9)), Infinity, 'none');
+});
+
+test('Reminders: a daylight-saving morning keeps the local time', () => {
+  const z = ZONE, t = z.toUtc(2026, 2, 8, 9);   // Sunday 8 March 2026, 09:00 after the clocks went forward
+  const rem = REM({days: [0]});
+  eq(T.reminderDue(rem, off, t, z)?.at, t, '09:00 local, not 08:00 or 10:00');
+  eq(T.reminderDue(rem, off, t, z)?.date, '2026-03-08', 'that day’s date');
+  eq(T.nextReminder(rem, z.toUtc(2026, 2, 7, 18), z), t, 'next from Saturday evening');
+});
+
+test('Reminder settings are cleaned: unknown keys and bad values never reach the store', () => {
+  const r = T.cleanReminders({days: [5, 1, 1, 9, 'x'], start: {on: true, at: '9:00'}, end: {on: 'yes', at: '17:30'}, seen: {cue: 'today', start: '2026-12-15'}, extra: 1});
+  eq(r, {days: [1, 5], start: {on: true, at: ''}, end: {on: false, at: '17:30'}, seen: {start: '2026-12-15'}, snooze: null}, 'cleaned');
+});
+
+// ---- The control, in the real page ----
 
 window.__tc = {revision: 0, events: []};   // the pretend server's timeclock.json
+window.__rem = T.NO_REMINDERS();           // and timeclock-reminders.json
 window.__now = at(15, 9);                  // the frame's Date.now()
 window.__requests = [];                    // every request the frame makes
 window.__writes = [];                      // planner, calendar and other writes (none expected from the clock)
 window.__failNext = 0;
+window.__loseNext = 0;
 
 function harness() {
   const top = window.parent;
@@ -237,14 +391,17 @@ function harness() {
     const key = String(path).split('?')[0];
     const body = options?.body ? JSON.parse(options.body) : null;
     if (key === '/timeclock') {
-      if (body?.add) {
+      if (body?.reminders) { top.__remSaves = (top.__remSaves || 0) + 1; top.__rem = JSON.parse(JSON.stringify(body.reminders)); }
+      else if (body?.add) {
         if (top.__failNext) { top.__failNext--; return reply({error: 'Could not save (made up).'}, 400); }
         if (body.revision !== top.__tc.revision) return reply({error: 'changed elsewhere'}, 400);
         top.__tc = {revision: top.__tc.revision + 1, events: [...top.__tc.events, body.add]};
+        if (top.__loseNext) { top.__loseNext--; throw new TypeError('Load failed (made up)'); }
       }
-      return reply(top.__tc);
+      return reply({...top.__tc, reminders: top.__rem});
     }
-    if (body && Object.keys(body).length && key !== '/preferences') top.__writes.push([key, body]);
+    // Settings › Jibble connection asks its own route for a status: not a write, and not the clock's.
+    if (body && Object.keys(body).length && key !== '/preferences' && key !== '/timeclock/provider') top.__writes.push([key, body]);
     if (key === '/dashboard') return reply({...planner, remote: [
       {key: 'chaser:t1', id: 'chaser:t1', title: 'Made-up assignment', assigned: true, due: '', source: 'Chaser', acknowledged: true}]});
     return reply({'/history': [], '/preferences': {}, '/active': {}, '/clipboard': {links: []},
@@ -269,8 +426,13 @@ async function boot(width = 1440, height = 900) {
   document.body.append(frame);
   await new Promise(r => { frame.onload = r; frame.srcdoc = page; });
   w = frame.contentWindow; d = frame.contentDocument;
-  for (let i = 0; i < 100 && !(d.querySelector('.tcClock:not([hidden])') && w.vf.timeClock && d.querySelector('.tcTime').textContent); i++) await sleep(20);
-  await sleep(100);
+  for (let i = 0; i < 100 && !(d.querySelector('.tcClock') && w.vf.timeClock && d.querySelector('.tcClock').getAttribute('aria-busy') === 'false' && d.querySelector('.tcLabel').textContent); i++) await sleep(20);
+  await sleep(120);
+}
+async function resize(width, height = parseInt(frame.style.height)) {
+  frame.style.width = width + 'px';
+  frame.style.height = height + 'px';
+  await sleep(90);
 }
 async function until(check, what, ms = 2000) {
   for (let t = 0; t < ms && !check(); t += 20) await sleep(20);
@@ -279,26 +441,72 @@ async function until(check, what, ms = 2000) {
 const q = s => d.querySelector(s);
 const label = () => q('.tcLabel').textContent;
 const timeText = () => q('.tcTime').textContent;
-const visible = el => !!el && !el.hidden && el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none';
-const key = (name, target = d.activeElement) => target.dispatchEvent(new w.KeyboardEvent('keydown', {key: name, bubbles: true, cancelable: true}));
+const visible = el => !!el && !el.hidden && el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none'
+  && w.getComputedStyle(el).visibility !== 'hidden';
+const key = (name, target = d.activeElement, extra = {}) => target.dispatchEvent(new w.KeyboardEvent('keydown', {key: name, bubbles: true, cancelable: true, ...extra}));
+const clickAt = (el, detail = 1) => el.dispatchEvent(new w.MouseEvent('click', {bubbles: true, cancelable: true, detail}));
 const settle = async () => { await sleep(60); for (let i = 0; i < 50 && w.vf.timeClock && q('.tcClock').getAttribute('aria-busy') === 'true'; i++) await sleep(20); await sleep(30); };
+const GUARD = 520;   // past the same-gesture guard: a deliberate new click
+const rect = el => el.getBoundingClientRect();
+const overlap = (a, b) => a.left < b.right - .5 && b.left < a.right - .5 && a.top < b.bottom - .5 && b.top < a.bottom - .5;
+function setHidden(on) {
+  Object.defineProperty(d, 'hidden', {configurable: true, get: () => on});
+  Object.defineProperty(d, 'visibilityState', {configurable: true, get: () => on ? 'hidden' : 'visible'});
+  d.dispatchEvent(new w.Event('visibilitychange'));
+}
+// The clock never covers a tab, History or Settings, and stays inside the window.
+function chromeIsClear(what) {
+  const box = rect(q('.tcClock'));
+  for (const id of ['downloadNav', 'homeNav', 'lyricsNav', 'historyNav', 'updatesNav', 'brandHome'])
+    ok(!overlap(box, rect(d.getElementById(id))), `${what}: the clock is clear of #${id}`);
+  ok(box.left >= 0 && box.right <= w.innerWidth + .5, `${what}: inside the window (${box.left}–${box.right} of ${w.innerWidth})`);
+  ok(!d.querySelector('#workspace .tcClock') && !d.querySelector('#hubHead .tcClock'), `${what}: not in a page or Home’s header`);
+}
 
-test('Home starts off the clock, empty, with “Jibble · Local only” visible', async () => {
+test('Off the clock: in the chrome, “Jibble · Local only” first, then the state, then a solid Clock in', async () => {
   window.__tc = {revision: 0, events: []};
   window.__now = at(15, 8, 59, 30);
   await boot();
-  ok(visible(q('.tcClock')), 'the control shows on Today');
-  eq(label(), 'Off the clock', 'state in words');
+  ok(visible(q('.tcClock')), 'the control shows');
+  chromeIsClear('1440×900');
+  const order = [...q('.tcClock').children].filter(visible).map(c => c.className.split(' ').find(n => n.startsWith('tc')));
+  eq(order.slice(0, 3), ['tcMore', 'tcStatus', 'tcActions'], 'reading order');
+  ok(rect(q('.tcMore')).right <= rect(q('.tcStatus')).left && rect(q('.tcStatus')).right <= rect(q('.tcPrimary')).left, 'left to right too');
+  eq(q('.tcMore').textContent, 'Jibble · Local only', 'the qualifier, before any click');
+  eq(label(), 'Off the clock', 'state in words (no use yet today: no “Ready” cue for a login launch)');
   eq(timeText(), 'Today 0h 00m', 'today’s net hours');
   eq(q('.tcPrimary').textContent, 'Clock in', 'one action');
-  ok(!visible(q('.tcSecond')), 'no second action');
-  ok(visible(q('.tcMore')) && q('.tcMore').textContent === 'Jibble · Local only', 'the qualifier, before any click');
+  ok(!visible(q('.tcSecond')) && q('.tcSecond').getAttribute('aria-hidden') === 'true' && q('.tcSecond').tabIndex === -1, 'no second action, but its room is kept');
+  const p = w.getComputedStyle(q('.tcPrimary'));
+  const accent = w.getComputedStyle(d.documentElement).getPropertyValue('--accent');
+  const probe = d.createElement('i'); probe.style.color = accent; d.body.append(probe);
+  eq(p.backgroundColor, w.getComputedStyle(probe).color, 'the primary is solid accent');
+  probe.remove();
+  const h = rect(q('.tcPrimary')).height;
+  ok(h >= 33.5 && h <= 36.5, 'about 34–36 px high: ' + h);
+  ok(!q('#hubNew').classList.contains('primary'), '+ New task is quiet now (the clock has the strong action)');
   ok(!visible(q('.tcSummary')), 'the summary starts closed');
   ok(!w.vf.timeClock.ticking, 'nothing ticks off the clock');
-  // Upper right, on the line of Today.
-  const clock = q('.tcClock').getBoundingClientRect(), title = q('#hubTitle').getBoundingClientRect(), head = q('#hubHead').getBoundingClientRect();
-  ok(clock.right > head.right - 4 && clock.left > title.right, 'at the right of the header');
-  ok(Math.abs((clock.top + clock.bottom) / 2 - (title.top + title.bottom) / 2) <= 6, 'level with Today: ' + clock.top + ' vs ' + title.top);
+});
+
+test('Visible on every page; the same control, never in a page or in Home’s outgoing copy', async () => {
+  const box = q('.tcClock');
+  const go = async (id) => { d.getElementById(id).click(); await sleep(60); };
+  const dock = name => [...d.querySelectorAll('#hubNav .hubNavItem')].find(b => b.dataset.view === name);
+  await go('homeNav');
+  for (const [what, step] of [['Tasks', () => dock('My tasks').click()], ['Calendar', () => dock('Calendar').click()],
+                              ['Today', () => dock('Calendar').click()]]) {
+    step();
+    for (const host of d.querySelectorAll('.vfOutgoing')) ok(!host.shadowRoot?.querySelector('.tcClock'), what + ': not in the outgoing copy');
+    await sleep(80);
+    ok(q('.tcClock') === box && visible(box), what + ': shown');
+    chromeIsClear(what);
+  }
+  for (const [what, id] of [['Download', 'downloadNav'], ['Captions', 'lyricsNav'], ['History', 'historyNav'], ['Settings', 'updatesNav'], ['Home', 'homeNav']]) {
+    await go(id);
+    ok(q('.tcClock') === box && visible(box), what + ': shown');
+    chromeIsClear(what);
+  }
 });
 
 test('Clock in: one click, one save, no confirmation; rapid clicks do nothing more', async () => {
@@ -306,54 +514,71 @@ test('Clock in: one click, one save, no confirmation; rapid clicks do nothing mo
   const before = window.__tc.revision;
   q('.tcPrimary').click(); q('.tcPrimary').click(); q('.tcPrimary').click();
   await settle();
-  // A click after the save has landed is a new, deliberate action: here, Clock out.
+  await sleep(GUARD);
+  // A click after the save has landed (and after the gesture) is a new, deliberate action: here, Clock out.
   q('.tcPrimary').click();
   await settle();
   eq(window.__tc.events.map(e => e.type), ['in', 'out'], 'three fast clicks were one clock-in; the later click was a clock-out');
   ok(window.__tc.revision === before + 2, 'two saves in all');
   eq(window.__tc.events[0], {type: 'in', at: at(15, 9)}, 'only the type and time are stored');
-  // Start again cleanly for the next tests.
+});
+
+test('A double-click on an instant save: the second click (140 ms later) never reverses it', async () => {
   window.__tc = {revision: 0, events: []};
+  window.__now = at(15, 9);
   await boot();
-  q('.tcPrimary').click(); q('.tcPrimary').click();
+  const primary = q('.tcPrimary');
+  clickAt(primary, 1);
+  await until(() => primary.textContent === 'Clock out', 'saved and the button now says Clock out', 400);
+  await sleep(Math.max(0, 140 - 40));
+  clickAt(primary, 2);   // the same physical double-click
   await settle();
-  eq(window.__tc.events.length, 1, 'a double click is one clock-in');
+  eq(window.__tc.events.map(e => e.type), ['in'], 'one event');
   eq(label(), 'Clocked in', 'a quiet word in place');
+  await until(() => label() === 'Working', 'then Working', 3200);
+  // A held Return repeats: only the first press acts. A fresh press later is deliberate and still works.
+  primary.focus();
+  ok(!key('Enter', primary, {repeat: true}), 'a repeated Return is held back');
   eq(timeText(), '00:00:00', 'the session starts');
   eq([q('.tcPrimary').textContent, q('.tcSecond').textContent], ['Clock out', 'Start break'], 'working actions');
   await until(() => /Clocked in at/.test(q('.tcClock [aria-live]').textContent), 'announced once');
 });
 
 test('While working only the time’s text changes, once a second; the dashboard is not redrawn', async () => {
-  const head = q('#hubHead'), grid = q('#hubGrid');
-  const box = q('.tcClock').getBoundingClientRect(), title = q('#hubTitle').getBoundingClientRect();
+  const box = q('.tcClock'), grid = q('#hubGrid'), head = q('#hubHead');
+  const before = rect(box), headBefore = rect(head);
   const liveText = q('.tcClock [aria-live]').textContent;
   const changes = [];
   const watch = new w.MutationObserver(list => changes.push(...list));
-  watch.observe(head, {subtree: true, childList: true, characterData: true, attributes: true});
+  watch.observe(box, {subtree: true, childList: true, characterData: true, attributes: true});
   watch.observe(grid, {subtree: true, childList: true});
+  watch.observe(q('.topbar'), {subtree: true, childList: true, attributes: true});
   for (let s = 1; s <= 3; s++) { window.__now = at(15, 9, 1, s); await sleep(1050); }
   await until(() => timeText() === '00:01:03', 'the time follows the clock');
   watch.disconnect();
-  // The brief word after clocking in ("Clocked in") turns back into "Working" once: a state word, not a tick.
-  const kinds = changes.filter(c => !(c.target.closest?.('.tcLabel') || c.target.parentNode?.closest?.('.tcLabel')));
+  const kinds = changes.filter(c => !(c.target.closest?.('.tcLabel') || c.target.parentNode?.closest?.('.tcLabel'))
+    && !(c.target.closest?.('.tab-glider')));
   ok(kinds.length && kinds.every(c => c.type === 'characterData' && c.target.parentNode === q('.tcTime')),
     'only the time’s text node: ' + kinds.map(c => c.type + ':' + (c.target.className || c.target.parentNode?.className)).join(', '));
   ok(kinds.length <= 6, 'about once a second: ' + kinds.length);
   eq(q('.tcClock [aria-live]').textContent, liveText, 'ticks are not announced');
-  const after = q('.tcClock').getBoundingClientRect();
-  eq([after.left, after.width, q('#hubTitle').getBoundingClientRect().left], [box.left, box.width, title.left], 'nothing in the header moves');
+  const after = rect(box);
+  eq([after.left, after.width], [before.left, before.width], 'the control doesn’t move or resize');
+  eq(rect(head).height, headBefore.height, 'Home’s header is not resized by the clock (no refit of the task rows)');
 });
 
 test('Start break, then the summary: disclosure, Escape and focus return', async () => {
   window.__now = at(15, 10);
+  const widthBefore = rect(q('.tcClock')).width;
+  await sleep(GUARD);
   q('.tcSecond').click();
   await settle();
   eq(window.__tc.events.map(e => e.type), ['in', 'break'], 'saved');
   ok(/break/i.test(label()), 'on a break, in words');
   window.__now = at(15, 10, 5, 12);
   await until(() => timeText() === '00:05:12', 'break time runs');
-  eq([q('.tcPrimary').textContent, q('.tcSecond').textContent], ['Resume', 'Clock out'], 'break actions');
+  eq([q('.tcPrimary').textContent, q('.tcSecond').textContent], ['Resume', 'Clock out'], 'break actions: Clock out directly reachable');
+  eq(rect(q('.tcClock')).width, widthBefore, 'the same width in every state');
   const more = q('.tcMore');
   more.focus();
   more.click();
@@ -362,8 +587,8 @@ test('Start break, then the summary: disclosure, Escape and focus return', async
   ok(text.includes('Saved on this Mac. Record your hours separately in Jibble.'), 'says where it is kept');
   ok(/Today\s*Worked 1h 00m\s*Breaks 0h 05m/.test(text) && /This week\s*Worked 1h 00m/.test(text), 'today and this week, worked and breaks apart: ' + text);
   ok(/Current session started/.test(text) && /Today’s entries/.test(text) && /– now/.test(text), 'session start and today’s entries');
-  const p = q('.tcSummary').getBoundingClientRect(), m = more.getBoundingClientRect();
-  ok(Math.abs(p.right - m.right) < 2 && p.top >= m.bottom, 'anchored under the disclosure');
+  const p = rect(q('.tcSummary')), m = rect(more);
+  ok(Math.abs(p.left - m.left) < 2 && p.top >= m.bottom, 'anchored under the disclosure');
   key('Escape', q('.tcSummary .tcLocal'));
   ok(!visible(q('.tcSummary')) && more.getAttribute('aria-expanded') === 'false', 'Escape closes');
   eq(d.activeElement, more, 'focus returns to the disclosure');
@@ -375,10 +600,13 @@ test('Start break, then the summary: disclosure, Escape and focus return', async
 test('A failed save keeps the last state with a short retry; retry saves the original time', async () => {
   window.__now = at(15, 10, 15);
   window.__failNext = 1;
+  await sleep(GUARD);
   q('.tcPrimary').click();   // Resume
   await settle();
   ok(/break/i.test(label()) && q('.tcPrimary').textContent === 'Resume', 'still on a break');
-  ok(visible(q('.tcNote')) && /Not saved/.test(q('.tcNote').textContent), 'says it wasn’t saved');
+  ok(visible(q('.tcNote')) && /Resume at .* wasn’t saved/.test(q('.tcNote').textContent), 'says what wasn’t saved: ' + q('.tcNote').textContent);
+  ok(visible(q('.tcRetry')) && visible(q('.tcDiscard')), 'Retry and Discard');
+  eq(q('.tcSecond').getAttribute('aria-disabled'), 'true', 'Clock out can’t replace the unsaved Resume');
   eq(window.__tc.events.length, 2, 'nothing written');
   window.__now = at(15, 10, 16);
   q('.tcRetry').click();
@@ -388,74 +616,323 @@ test('A failed save keeps the last state with a short retry; retry saves the ori
   eq(q('.tcPrimary').textContent, 'Clock out', 'working again');
 });
 
-test('Relaunch restores the session; leaving Home stops the ticker', async () => {
-  window.__now = at(15, 10, 40);
-  await boot();
-  eq(q('.tcPrimary').textContent, 'Clock out', 'still clocked in after a relaunch');
-  eq(timeText(), '01:25:00', 'net of the 15 minute break');
-  ok(w.vf.timeClock.ticking, 'ticking on Home');
-  d.getElementById('downloadNav').click();
-  await sleep(50);
-  ok(!w.vf.timeClock.ticking, 'no ticker away from Home');
-  d.getElementById('homeNav').click();
-  await sleep(50);
-  ok(w.vf.timeClock.ticking, 'back on Home, it ticks again');
-  const dockItem = [...d.querySelectorAll('#hubNav .hubNavItem')].find(b => b.dataset.view === 'My tasks');
-  dockItem.click();
-  await sleep(50);
-  ok(!w.vf.timeClock.ticking && !visible(q('.tcClock')), 'not on My tasks');
-  dockItem.click();   // a second click returns Home
-  await sleep(80);
-  ok(visible(q('.tcClock')) && w.vf.timeClock.ticking, 'Today shows it again');
-});
-
-test('Clock out during a break ends it; totals and focus are right', async () => {
-  window.__now = at(15, 10, 50);
+test('A failed Start break with the summary open: Retry stays in sight, and after the summary closes', async () => {
+  q('.tcMore').click();
+  ok(visible(q('.tcSummary')), 'summary open');
+  window.__now = at(15, 10, 30);
+  window.__failNext = 1;
+  await sleep(GUARD);
   q('.tcSecond').click();   // Start break
   await settle();
+  const retry = q('.tcRetry');
+  ok(visible(retry) && visible(q('.tcSummary')), 'both shown');
+  ok(!overlap(rect(q('.tcNote')), rect(q('.tcSummary'))), 'the note and the summary never cover each other');
+  const r = rect(retry), hit = d.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+  ok(hit === retry || retry.contains(hit), 'Retry is the thing under the pointer');
+  key('Escape', q('.tcMore'));
+  ok(!visible(q('.tcSummary')) && visible(retry), 'still there after the summary closes');
+  window.__now = at(15, 10, 31);
+  retry.click();
+  await settle();
+  eq(window.__tc.events.at(-1), {type: 'break', at: at(15, 10, 30)}, 'saved at its own time');
+  await sleep(GUARD);
+  q('.tcPrimary').click();   // Resume
+  await settle();
+});
+
+test('A failed clock-out, then Clock out again 10 minutes later: the original time is kept', async () => {
   window.__now = at(15, 11);
-  const out = q('.tcSecond');
-  out.focus();
-  eq(out.textContent, 'Clock out', 'clock out is offered on a break');
-  out.click();
+  window.__failNext = 1;
+  await sleep(GUARD);
+  q('.tcPrimary').click();   // Clock out
   await settle();
-  eq(window.__tc.events.map(e => e.type), ['in', 'break', 'resume', 'break', 'out'], 'one clock-out');
-  eq(label(), 'Clocked out', 'quiet word');
-  eq(timeText(), 'Today 1h 35m', '09:00–11:00, less 15 + 10 minutes of break');
-  eq(d.activeElement, q('.tcPrimary'), 'focus moves to Clock in, not lost');
-  await until(() => /Clocked out, break ended/.test(q('.tcClock [aria-live]').textContent), 'announced');
-  ok(!w.vf.timeClock.ticking, 'no ticker off the clock');
+  ok(visible(q('.tcNote')), 'not saved');
+  window.__now = at(15, 11, 10);
+  await sleep(GUARD);
+  q('.tcPrimary').click();   // Clock out, instead of Retry
+  await settle();
+  eq(window.__tc.events.at(-1), {type: 'out', at: at(15, 11)}, 'saved at 11:00, not 11:10');
+  ok(!visible(q('.tcNote')), 'resolved');
 });
 
-test('A second shift the same day; totals in the summary', async () => {
+test('A lost answer in the page: the reread finds the change, so it shows as saved', async () => {
   window.__now = at(15, 13);
-  q('.tcPrimary').click();
+  window.__loseNext = 1;
+  await sleep(GUARD);
+  q('.tcPrimary').click();   // Clock in
   await settle();
+  eq(window.__tc.events.at(-1), {type: 'in', at: at(15, 13)}, 'stored once');
+  ok(!visible(q('.tcNote')) && q('.tcPrimary').textContent === 'Clock out', 'shown as saved, no “Not saved”');
   window.__now = at(15, 14);
+  await sleep(GUARD);
   q('.tcPrimary').click();
   await settle();
-  eq(timeText(), 'Today 2h 35m', 'two shifts');
-  q('.tcMore').click();
-  eq(q('.tcSummary').querySelectorAll('.tcEntries li').length, 2, 'two entries today');
-  key('Escape', q('.tcMore'));
 });
 
-test('Compact: totals move into the summary, the state and main action stay', async () => {
+test('Relaunch restores the session; it ticks on every page', async () => {
+  window.__now = at(15, 14, 30);
+  await sleep(GUARD);
+  q('.tcPrimary').click();   // clock in again
+  await settle();
   window.__now = at(15, 15);
-  await boot(760, 620);
-  ok(visible(q('.tcLabel')) && visible(q('.tcPrimary')) && visible(q('.tcMore')), 'state, action and qualifier');
-  ok(!visible(q('.tcTime')), 'off the clock, today’s total is in the summary');
-  q('.tcPrimary').click();
-  await settle();
-  ok(visible(q('.tcTime')) && !visible(q('.tcSecond')), 'working: the live time shows; Start break moves to the summary');
+  await boot();
+  eq(q('.tcPrimary').textContent, 'Clock out', 'still clocked in after a relaunch');
+  eq(timeText(), '00:30:00', 'from the timestamps');
+  for (const id of ['downloadNav', 'historyNav', 'lyricsNav', 'updatesNav', 'homeNav']) {
+    d.getElementById(id).click();
+    await sleep(50);
+    ok(w.vf.timeClock.ticking && visible(q('.tcClock')), 'ticking on ' + id);
+  }
+});
+
+test('Quit or close while working: one question; Clock out answers only once saved; a failure keeps the window', async () => {
+  const ask = w.vfClockQuit.check();
+  eq([ask.title, ask.save, ask.leave], ['Still clocked in', 'Clock Out', 'Leave Running'], 'the question');
+  ok(/Clocked in since/.test(ask.detail) && /this Mac only/.test(ask.detail) && /Jibble/.test(ask.detail), 'says the limit: ' + ask.detail);
+  window.__now = at(15, 15, 10);
+  window.__failNext = 1;
+  const failed = await w.vfClockQuit.save();
+  ok(!failed.ok && visible(q('.tcRetry')), 'not saved: the app stays open, with Retry');
+  const again = w.vfClockQuit.check();
+  eq([again.save, again.leave], ['Try Again', 'Quit Without Saving'], 'asked again, about the unsaved change');
+  window.__now = at(15, 15, 12);
+  const saved = await w.vfClockQuit.save();
+  ok(saved.ok, 'saved');
+  eq(window.__tc.events.at(-1), {type: 'out', at: at(15, 15, 10)}, 'at the time it was chosen');
+  eq(w.vfClockQuit.check(), null, 'off the clock: nothing to ask');
+  const swift = await (await fetch('../App.swift')).text();
+  ok(swift.includes('window.vfClockQuit.check()') && swift.includes('window.vfClockQuit.save()'), 'App.swift asks this page');
+});
+
+test('Hidden across midnight: coming back shows the new day at once (finished, working and on a break)', async () => {
+  // A finished 09–10 shift, hidden at 10, back the next day.
+  window.__tc = {revision: 2, events: [{type: 'in', at: at(15, 9)}, {type: 'out', at: at(15, 10)}]};
+  window.__now = at(15, 10);
+  await boot();
+  eq(timeText(), 'Today 1h 00m', 'the day’s total');
+  setHidden(true);
+  ok(!w.vf.timeClock.ticking, 'nothing runs while hidden');
+  window.__now = at(16, 10);
+  setHidden(false);
+  eq(timeText(), 'Today 0h 00m', 'a new day, at once (no 14-hour wait)');
+  // Working across midnight.
+  window.__tc = {revision: 1, events: [{type: 'in', at: at(15, 22)}]};
+  window.__now = at(15, 23);
+  await boot();
   q('.tcMore').click();
-  const extra = q('.tcSummary .tcExtra');
-  ok(visible(extra) && extra.textContent === 'Start break', 'Start break in the summary');
-  const head = q('#hubHead').getBoundingClientRect(), clock = q('.tcClock').getBoundingClientRect();
-  ok(clock.top >= q('#hubTitle').getBoundingClientRect().bottom - 1 && clock.bottom <= head.bottom + 1, 'below the heading, inside the header');
+  setHidden(true);
+  window.__now = at(16, 1);
+  setHidden(false);
+  eq(timeText(), '03:00:00', 'the session from 22:00');
+  const text = q('.tcSummary').textContent;
+  ok(/Today\s*Worked 1h 00m/.test(text), 'today counts from midnight: ' + text);
+  const weekday = new Date(at(15, 22)).toLocaleDateString([], {weekday: 'short'});
+  ok(text.includes('started ' + weekday), 'the real start, with its day, for review: ' + text);
   key('Escape', q('.tcMore'));
-  q('.tcPrimary').click();   // clock out again
+  // On a break across midnight.
+  window.__tc = {revision: 2, events: [{type: 'in', at: at(15, 21)}, {type: 'break', at: at(15, 23, 30)}]};
+  window.__now = at(15, 23, 45);
+  await boot();
+  setHidden(true);
+  window.__now = at(16, 0, 30);
+  setHidden(false);
+  eq([label(), timeText()], ['On break', '01:00:00'], 'the break goes on');
+  ok(w.vf.timeClock.ticking, 'ticking again');
+});
+
+test('Compact 760×620: its own row under the bar, aligned to the trailing edge; every action in sight', async () => {
+  window.__tc = {revision: 1, events: [{type: 'in', at: at(15, 9)}]};
+  window.__now = at(15, 10);
+  await boot(760, 620);
+  eq(w.vf.timeClock.placement, 'row', 'in the row');
+  ok(visible(q('#clockRow')), 'the row shows');
+  chromeIsClear('760×620');
+  for (const s of ['.tcMore', '.tcLabel', '.tcTime', '.tcPrimary', '.tcSecond']) ok(visible(q(s)), s + ' shows');
+  ok(Math.abs(rect(q('.tcPrimary')).right - rect(q('#updatesNav')).right) <= 2, 'the trailing edges line up');
+  const row = rect(q('#clockRow')), bar = rect(q('.topbar')), space = rect(q('#workspace'));
+  ok(row.top >= bar.bottom - .5 && space.top >= row.bottom - .5, 'between the bar and the page');
+  ok(d.documentElement.scrollWidth <= w.innerWidth, 'no sideways scrolling');
+  const nav = rect(q('nav.tabs'));
+  ok(Math.abs((nav.left + nav.right) / 2 - (bar.left + bar.right) / 2) < 2, 'the tabs stay centred');
+});
+
+test('#hubContent 879 and 880 px: the split changes, the clock doesn’t', async () => {
+  d.getElementById('homeNav').click();
+  await sleep(80);
+  const content = () => q('#hubContent').getBoundingClientRect().width;
+  let lo = 760, hi = 1700;
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    await resize(mid);
+    if (content() >= 880) hi = mid; else lo = mid;
+  }
+  for (const [width, expect] of [[lo, 879], [hi, 880]]) {
+    await resize(width);
+    ok(Math.round(content()) === expect || Math.abs(content() - expect) < 1, `#hubContent is ${expect} (${content()}) at ${width}`);
+    ok(visible(q('.tcClock')), expect + ': shown');
+    chromeIsClear('#hubContent ' + expect);
+    for (const s of ['.tcPrimary', '.tcSecond', '.tcMore']) ok(visible(q(s)), expect + ': ' + s);
+  }
+  await resize(760, 620);
+});
+
+test('Wide and fullscreen: in the top bar when it fits, the tabs never offset', async () => {
+  for (const [width, height] of [[1920, 1080], [2560, 1440]]) {
+    await resize(width, height);
+    await sleep(60);
+    const placement = w.vf.timeClock.placement;
+    const bar = rect(q('.topbar')), nav = rect(q('nav.tabs'));
+    ok(Math.abs((nav.left + nav.right) / 2 - (bar.left + bar.right) / 2) < 2, width + ': the tabs stay centred');
+    chromeIsClear(width + '×' + height);
+    if (placement === 'bar') {
+      ok(q('#clockRow').hidden, width + ': no extra row');
+      ok(rect(q('.tcClock')).left >= nav.right + 12, width + ': clear of the tabs');
+    }
+    if (width === 2560) eq(placement, 'bar', '2560: there is room in the bar');
+  }
+  await resize(1440, 900);
+});
+
+test('First use of the day: “Ready to clock in?” and one short emphasis, once; never after clocking out', async () => {
+  window.__tc = {revision: 0, events: []};
+  window.__rem = T.NO_REMINDERS();
+  window.__now = at(16, 8, 30);
+  window.__remSaves = 0;
+  try { localStorage.removeItem('vf.timeclock.cue'); } catch {}
+  await boot();
+  eq(label(), 'Off the clock', 'opened (as at login): no cue yet');
+  d.body.dispatchEvent(new w.PointerEvent('pointerdown', {bubbles: true}));
+  await sleep(30);
+  eq(label(), 'Ready to clock in?', 'the first use shows it');
+  ok(q('.tcPrimary').classList.contains('tcNudge'), 'one short emphasis');
+  await until(() => !q('.tcPrimary').classList.contains('tcNudge'), 'then still', 1600);
+  eq(window.__remSaves, 0, 'remembered without saving anything to the Mac');
+  await boot();   // relaunch the same day
+  d.body.dispatchEvent(new w.PointerEvent('pointerdown', {bubbles: true}));
+  await sleep(30);
+  ok(label() === 'Ready to clock in?' && !q('.tcPrimary').classList.contains('tcNudge'), 'the words stay, the emphasis isn’t repeated');
+  window.__now = at(16, 9);
+  q('.tcPrimary').click(); await settle();
+  window.__now = at(16, 12);
+  await sleep(GUARD);
+  q('.tcPrimary').click(); await settle();
+  await until(() => label() === 'Off the clock', 'after the brief word', 3200);
+  eq(timeText(), 'Today 3h 00m', 'today’s worked total, not another invitation');
+});
+
+test('Reminders in the page: due, snoozed, shown once more, dismissed; never again after a relaunch', async () => {
+  window.__tc = {revision: 0, events: []};
+  window.__rem = {...T.NO_REMINDERS(), days: [4], start: {on: true, at: '09:00'}, end: {on: true, at: '17:00'}};
+  window.__now = at(17, 8, 59);   // Thursday
+  await boot();
+  ok(!visible(q('.tcCue')), 'not yet');
+  window.__now = at(17, 9, 0, 5);
+  w.dispatchEvent(new w.Event('focus'));
+  await until(() => visible(q('.tcCue')), 'due at 09:00');
+  const text = q('.tcCue').textContent;
+  ok(/Time to clock in\?/.test(text) && /this Mac only/.test(text) && /Jibble/.test(text), 'with the local-only limit: ' + text);
+  eq(window.__rem.seen.start, '2026-12-17', 'remembered');
+  q('.tcSnooze').click();
+  await sleep(40);
+  ok(!visible(q('.tcCue')), 'snoozed');
+  eq(window.__rem.snooze?.until, at(17, 9, 10, 5), 'for 10 minutes');
+  window.__now = at(17, 9, 5);
+  w.dispatchEvent(new w.Event('focus'));
+  await sleep(40);
+  ok(!visible(q('.tcCue')), 'quiet while snoozed (focus and tab changes don’t nag)');
+  d.getElementById('downloadNav').click(); d.getElementById('homeNav').click();
+  await sleep(40);
+  ok(!visible(q('.tcCue')), 'still quiet');
+  window.__now = at(17, 9, 10, 6);
+  w.dispatchEvent(new w.Event('focus'));
+  await until(() => visible(q('.tcCue')), 'once more after the snooze');
+  q('.tcDismissCue').click();
+  await sleep(40);
+  ok(!visible(q('.tcCue')) && d.activeElement === q('.tcPrimary'), 'dismissed; focus on Clock in');
+  w.dispatchEvent(new w.Event('focus'));
+  await sleep(40);
+  ok(!visible(q('.tcCue')), 'not again on focus');
+  await boot();
+  w.dispatchEvent(new w.Event('focus'));
+  await sleep(60);
+  ok(!visible(q('.tcCue')), 'nor after a relaunch');
+});
+
+test('The end reminder only while clocked in; its Clock out works; nothing after clocking out', async () => {
+  window.__now = at(17, 9, 30);
+  q('.tcPrimary').click(); await settle();
+  window.__now = at(17, 17, 0, 2);
+  w.dispatchEvent(new w.Event('focus'));
+  await until(() => visible(q('.tcCue')) && /Time to clock out\?/.test(q('.tcCue').textContent), 'due at 17:00');
+  await sleep(GUARD);
+  q('.tcCue .tcCueGo').click();
   await settle();
+  eq(window.__tc.events.at(-1), {type: 'out', at: at(17, 17, 0, 2)}, 'one clock-out, from the reminder');
+  ok(!visible(q('.tcCue')), 'gone once it no longer applies');
+  // A reminder showing while the person clocks out with the main button also goes.
+  window.__tc = {revision: 1, events: [{type: 'in', at: at(18, 9)}]};
+  window.__rem = {...T.NO_REMINDERS(), days: [5], end: {on: true, at: '17:00'}};
+  window.__now = at(18, 17, 1);
+  await boot();
+  await until(() => visible(q('.tcCue')), 'Friday’s end reminder');
+  q('.tcPrimary').click(); await settle();
+  ok(!visible(q('.tcCue')), 'suppressed by the clock-out');
+  // Stale: the Mac woke three hours after the time.
+  window.__tc = {revision: 1, events: [{type: 'in', at: at(18, 9)}]};
+  window.__rem = {...T.NO_REMINDERS(), days: [5], end: {on: true, at: '17:00'}};
+  window.__now = at(18, 20, 5);
+  await boot();
+  w.dispatchEvent(new w.Event('focus'));
+  await sleep(60);
+  ok(!visible(q('.tcCue')), 'a stale reminder is skipped');
+});
+
+test('Settings › Time clock reminders: no assumed workday; choices are saved on this Mac', async () => {
+  window.__rem = T.NO_REMINDERS();
+  await boot();
+  d.getElementById('updatesNav').click();
+  await sleep(60);
+  const card = q('#tcSettings'), toggle = q('#tcSetToggle');
+  ok(visible(card) && /Time clock reminders/.test(q('.tcSetLabel').textContent), 'a section of its own');
+  ok(!visible(q('#tcSetBody')) && toggle.getAttribute('aria-expanded') === 'false', 'collapsed to one line at first');
+  eq(q('#tcSetSummary').textContent, 'Off', 'its one line says what is set');
+  ok(card.getBoundingClientRect().height <= 48, 'one short line: ' + card.getBoundingClientRect().height);
+  eq(toggle.tagName, 'BUTTON', 'opened with a button (Return or Space from the keyboard)');
+  eq(toggle.getAttribute('aria-controls'), 'tcSetBody', 'tied to what it opens');
+  toggle.focus();
+  toggle.click();
+  await sleep(30);
+  ok(visible(q('#tcSetBody')) && toggle.getAttribute('aria-expanded') === 'true', 'opens');
+  ok(/never clock you in or out/.test(card.textContent) && /Jibble/.test(card.textContent), 'says what it does and doesn’t');
+  const days = [...card.querySelectorAll('.tcDay input')];
+  eq(days.map(b => b.getAttribute('aria-label')), ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], 'Calendar’s week order');
+  ok(days.every(b => !b.checked) && !q('#tcRemindStart').checked && !q('#tcRemindAtStart').value, 'nothing chosen');
+  for (const i of [1, 2, 3]) days[i].click();
+  q('#tcRemindStart').click();
+  await sleep(40);
+  ok(/Choose a time/.test(q('.tcSetStatus').textContent), 'asks for the time');
+  q('#tcRemindAtStart').value = '08:45';
+  q('#tcRemindAtStart').dispatchEvent(new w.Event('change', {bubbles: true}));
+  await until(() => q('.tcSetStatus').textContent === 'Saved on this Mac.', 'saved');
+  eq([window.__rem.days, window.__rem.start], [[1, 2, 3], {on: true, at: '08:45'}], 'stored');
+  const inAt = new Date(2000, 0, 1, 8, 45).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+  eq(q('#tcSetSummary').textContent, 'Mon, Tue, Wed · in ' + inAt, 'the summary follows');
+  for (const i of [4, 5]) days[i].click();
+  await until(() => q('#tcSetSummary').textContent === 'Weekdays · in ' + inAt, 'Monday to Friday reads as weekdays');
+  q('#tcSetToggle').click();
+  await sleep(30);
+  ok(!visible(q('#tcSetBody')) && q('#tcSetToggle').getAttribute('aria-expanded') === 'false', 'closes again');
+  await boot();
+  ok(!visible(q('#tcSetBody')), 'collapsed after a relaunch');
+  eq(q('#tcSetSummary').textContent, 'Weekdays · in ' + inAt, 'with the saved summary');
+  eq([...q('#tcSettings').querySelectorAll('.tcDay input')].filter(b => b.checked).map(b => b.value), ['1', '2', '3', '4', '5'], 'read back after a relaunch');
+  eq(q('#tcRemindAtStart').value, '08:45', 'the time too');
+  // The clock's "Reminder settings" opens Settings with the section open.
+  q('.tcMore').click();
+  await sleep(30);
+  q('.tcToSettings').click();
+  await sleep(60);
+  ok(visible(q('#tcSetBody')) && q('#tcSetBody').contains(d.activeElement), 'Reminder settings opens it, focus inside');
 });
 
 test('No Jibble or other outside time-tracking requests, and time stays out of tasks and calendars', () => {
@@ -464,6 +941,8 @@ test('No Jibble or other outside time-tracking requests, and time stays out of t
   ok(window.__requests.filter(u => u === '/timeclock').length >= 10, 'the clock used its own store');
   eq(window.__writes, [], 'no planner, calendar or other writes from the clock');
   ok(window.__tc.events.every(e => Object.keys(e).join() === 'type,at'), 'only type and time are stored');
+  const script = [...document.scripts].map(s => s.src).join();
+  ok(!/jibble\.io/i.test(script), 'no Jibble script');
 });
 
 (async () => {

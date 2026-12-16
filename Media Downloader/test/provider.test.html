@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings: Jibble connection</title>
+<!-- Run by scripts/run_tests.py (set "provider") in headless Edge, and in WebKit. The Settings section is taken
+     from the real index.html and assets/provider.js runs against a pretend local server. Nothing talks to
+     Jibble; these only show what the page says for each reply. -->
+</head>
+<body>
+<p id="summary">running</p>
+<ol id="results"></ol>
+<script>
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+const ok = (v, what) => { if (!v) throw new Error(what); };
+const eq = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const until = async (check, what, ms = 3000) => {
+  const end = Date.now() + ms;
+  while (!check()) { if (Date.now() > end) throw new Error('timed out: ' + what); await sleep(10); }
+};
+
+// What jibble_provider.local_status() sends in this version (test_jibble_provider.py checks the Python side).
+const SHIPPED = {provider: 'local', connection: 'local_only', label: 'Local only',
+  detail: 'Hours stay on this Mac and are never sent to Jibble. Enter them in Jibble yourself.',
+  jibble: {available: false, reason: 'Connecting to Jibble isn’t available in this version. Hours stay on this Mac.',
+           docs: 'https://docs.api.jibble.io/'},
+  person: null, organization: null, sync: null, writes: false, actions: []};
+
+let section = '';
+const ready = (async () => {
+  const page = await (await fetch('../index.html', {cache: 'no-store'})).text();
+  section = new DOMParser().parseFromString(page, 'text/html').getElementById('jibbleSection').outerHTML;
+})();
+
+// reply: an object to answer with, an Error to fail with, or 'none' for a page without api().
+async function open(reply) {
+  await ready;
+  const frame = document.createElement('iframe');
+  const api = reply === 'none' ? '' : `window.__calls = [];
+    window.api = async (path, data) => { __calls.push([path, data ?? null]); await new Promise(r => setTimeout(r, 20));
+      const r = ${reply instanceof Error ? 'new Error(' + JSON.stringify(reply.message) + ')' : JSON.stringify(reply)};
+      if (r instanceof Error) throw r; return r; };`;
+  frame.srcdoc = `<!doctype html><html><head><style>.hidden{display:none}</style></head><body>${section}
+<script>${api}<\/script><script src="${new URL('../assets/provider.js', location.href)}"><\/script></body></html>`;
+  document.body.append(frame);
+  await new Promise(r => frame.addEventListener('load', r, {once: true}));
+  const w = frame.contentWindow, d = w.document, el = id => d.getElementById(id);
+  return {w, d, calls: w.__calls, text: () => el('jibbleSection').textContent.replace(/\s+/g, ' ').trim(),
+          status: () => el('jibbleStatus').textContent, note: el('jibbleNote'), detail: () => el('jibbleDetail').textContent};
+}
+
+test('the shipped reply shows Local only, read once with a GET and no body', async () => {
+  const t = await open(SHIPPED);
+  await until(() => t.calls.length === 1 && t.note.textContent === SHIPPED.jibble.reason, 'status shown');
+  eq(t.calls, [['/timeclock/provider', null]], 'one status read, nothing sent');
+  eq(t.status(), 'Local only', 'label');
+  eq(t.detail(), SHIPPED.detail, 'detail');
+  ok(!/connected/i.test(t.text()), 'never says connected');
+  eq(t.d.querySelectorAll('#jibbleSection button, #jibbleSection input, #jibbleSection a').length, 0,
+     'no setup control to press in this version');
+});
+
+test('the card says Local only before and without an answer', async () => {
+  const none = await open('none');
+  eq(none.status(), 'Local only', 'static label');
+  ok(/never sent to Jibble/.test(none.detail()), 'static detail');
+  const failed = await open(new Error('The app couldn’t do that (error 400).'));
+  await until(() => failed.calls.length === 1, 'asked');
+  await sleep(60);
+  eq(failed.status(), 'Local only', 'a failed request still shows the true local state');
+  ok(!/error/i.test(failed.text()), 'no alarming error for a status read');
+});
+
+test('a reply that claims a connection without a verified account is still Local only', async () => {
+  const t = await open({provider: 'jibble', connection: 'writes_on', person: null, sync: 'fresh'});
+  await until(() => t.calls.length === 1, 'asked');
+  await sleep(60);
+  eq(t.status(), 'Local only', 'no pretend connected state');
+  for (const odd of [null, {}, {provider: 'jibble'}, {provider: 'jibble', connection: 'mystery', person: {name: 'X'}},
+                     {provider: 'local', connection: 'writes_on', person: {name: 'X'}}]) {
+    eq(t.w.VFProvider.describe(odd).label, 'Local only', JSON.stringify(odd));
+  }
+});
+
+test('connection states read clearly once they exist', async () => {
+  const t = await open(SHIPPED);
+  const d = t.w.VFProvider.describe;
+  const who = {person: {id: 'p', name: 'Sample Staff'}, organization: {id: 'o', name: 'Example Organization'}};
+  eq(d({provider: 'jibble', connection: 'signed_in', ...who}).label, 'Check this account', 'signed in');
+  eq(d({provider: 'jibble', connection: 'verified', sync: 'fresh', ...who}),
+     {label: 'Connected, read only', detail: 'Sample Staff · Example Organization', note: ''}, 'read only');
+  eq(d({provider: 'jibble', connection: 'writes_on', sync: 'confirmed', ...who}).label, 'Connected', 'writes on');
+  const notes = {};
+  for (const sync of Object.keys(t.w.VFProvider.SYNC)) notes[sync] = d({provider: 'jibble', connection: 'writes_on', sync, ...who}).note;
+  ok(/checked before anything is sent again/.test(notes.uncertain), 'uncertain never implies a resend');
+  ok(/Nothing was recorded on this Mac/.test(notes.offline), 'offline never implies a local fallback');
+  ok(/Sign in to Jibble again/.test(notes.auth_expired), 'expired sign-in');
+  ok(Object.values(notes).every(Boolean), 'every sync state has words');
+});
+
+(async () => {
+  let passed = 0;
+  const list = document.getElementById('results');
+  for (const [name, fn] of tests) {
+    const li = document.createElement('li');
+    try { await fn(); passed++; li.className = 'pass'; li.textContent = name; }
+    catch (e) { li.className = 'fail'; li.textContent = name + '\n' + e.message; }
+    list.append(li);
+  }
+  for (const f of document.querySelectorAll('iframe')) f.remove();
+  document.getElementById('summary').textContent = `${passed} of ${tests.length} passed`;
+})();
+</script>
+</body>
+</html>

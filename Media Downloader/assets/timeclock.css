@@ -1,43 +1,91 @@
-/* Home's time clock (clockview.js): one quiet row in the header, the same type, colours and focus as the rest. */
-.tcClock { position: relative; display: inline-flex; align-items: center; gap: 6px; text-align: left; }
-.tcClock[hidden] { display: none; }
-.tcAnchor { position: relative; display: inline-flex; }
-/* In Home's header: its own line under the actions, on the line of Today (the header's bottoms align). */
-.hubActions:has(> .tcClock:not([hidden])) {
-  display: grid; grid-template-columns: 1fr auto auto; justify-items: end; align-items: center; gap: 6px 8px;
+/* The time clock (clockview.js): one control in the app's chrome, on every page. The same type, colours and focus
+   as the rest; one solid accent button (the next punch), no card, badge or idle animation. */
+
+/* Where it sits. In the top bar: a slot before History, only when the trailing side has room (clockview.js
+   measures; the centred tabs never move). Otherwise its own row under the bar, aligned to the same trailing edge. */
+.topbar-end { min-width: 0; }
+.clockSlot { display: flex; align-items: center; margin-right: 14px; }
+.clockSlot:empty { display: none; }
+#appShell { grid-template-rows: var(--top) auto minmax(0, 1fr) auto; }
+#appShell > .topbar { grid-row: 1; }
+#appShell > #clockRow { grid-row: 2; }
+#appShell > #workspace { grid-row: 3; }
+#appShell > .background-job { grid-row: 4; }
+#clockRow {
+  display: flex; justify-content: flex-end; align-items: center; min-height: 46px; padding: 0 10px 0 16px;
+  border-bottom: 1px solid var(--line); background: var(--panel);
 }
-.hubActions > .tcClock { grid-row: 2; grid-column: 1 / -1; justify-self: end; }
-#homeTab.homeView #hubContent:has(.hubWork.withAside) #hubHead:has(.tcClock:not([hidden])) { align-items: flex-end; }
-/* Room for the longest state, so nothing beside it moves as seconds, or the state, change. */
-.tcStatus {
-  display: inline-flex; align-items: baseline; justify-content: flex-end; gap: 7px; min-width: 15.4em;
-  font-size: 13px; white-space: nowrap;
+#clockRow[hidden] { display: none; }
+
+.tcClock {
+  position: relative; flex: none; display: inline-flex; align-items: center; gap: 10px;
+  font-size: 13px; line-height: 1.25; text-align: left;
 }
-.tcDot { align-self: center; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--muted); flex: none; }
+.tcClock button { min-height: 34px; padding: 5px 12px; font-size: 13px; }
+/* "Jibble · Local only": the qualifier first, readable at every width, and the summary's one quiet disclosure. */
+.tcClock .tcMore { gap: 6px; min-height: 30px; padding: 4px 6px 4px 7px; font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.tcClock .tcMore:hover:not(:disabled) { color: var(--ink); }
+.tcMore svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.tcIcon { width: 15px; height: 15px; }
+.tcChevron { width: 13px; height: 13px; transition: transform .16s ease; }
+.tcMore[aria-expanded=true] .tcChevron { transform: rotate(180deg); }
+.tcMoreText { white-space: nowrap; }
+/* The state and its time: crisp text, tabular digits, room for the longest state so nothing moves. */
+.tcStatus { display: inline-flex; align-items: baseline; gap: 7px; min-width: 15.8em; white-space: nowrap; }
+.tcDot { align-self: center; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--muted); flex: none; }
 .tcClock[data-mode=working] .tcDot { background: var(--accent); border-color: var(--accent); }
 .tcClock[data-mode=break] .tcDot { background: var(--warning); border-color: var(--warning); }
+.tcClock.tcReady .tcDot { border-color: var(--accent); }
 .tcLabel { font-weight: 600; color: var(--ink); }
-.tcClock[data-mode=off] .tcLabel { color: var(--muted); font-weight: 500; }
 .tcTime, .tcNum { font-variant-numeric: tabular-nums; }
-.tcTime { color: var(--ink); min-width: 8.2ch; }
+.tcTime { color: var(--ink); }
 .tcClock[data-mode=off] .tcTime { color: var(--muted); }
-.tcClock button { min-height: 30px; padding: 4px 10px; font-size: 13px; }
-.tcClock .tcPrimary { min-width: 6.4em; }
-.tcClock .tcSecond { min-width: 7em; }
-.tcClock button[aria-disabled=true] { cursor: default; opacity: .7; }
-.tcClock .tcMore { gap: 3px; padding-inline: 8px 6px; font-size: 12.5px; font-weight: 500; color: var(--muted); }
-.tcMore svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
-  transition: transform .16s ease; }
-.tcMore[aria-expanded=true] svg { transform: rotate(180deg); }
+/* Little room: the off-duty total goes first (it is in the summary). */
+.tcClock[data-fit=lean] .tcStatus { min-width: 11em; }
+.tcClock[data-fit=lean][data-mode=off] .tcTime { display: none; }
+/* The actions: a fixed area. The primary (the next punch) is solid and stays at the trailing edge; the secondary
+   is outlined, and off the clock its room is kept, empty. */
+.tcActions { display: inline-flex; align-items: center; gap: 6px; }
+.tcClock .tcPrimary, .tcClock .tcCueGo { border-color: transparent; background: var(--accent); color: var(--primary-ink); font-weight: 600; }
+/* Each action button is as wide as its longest words in any state (hidden copies in the same grid cell). */
+.tcActions button { display: inline-grid; place-items: center; }
+.tcActions button > .tcFace, .tcActions button::before, .tcActions button::after { grid-area: 1 / 1; }
+.tcActions button::before, .tcActions button::after { visibility: hidden; }
+.tcActions .tcPrimary::before { content: "Clock out"; }
+.tcActions .tcPrimary::after { content: "Resume"; }
+.tcActions .tcSecond::before { content: "Start break"; }
+.tcActions .tcSecond::after { content: "Clock out"; }
+.tcClock .tcPrimary:hover:not([aria-disabled=true]), .tcClock .tcCueGo:hover {
+  background: color-mix(in oklab, var(--accent) 84%, #fff); color: var(--primary-ink);
+}
+.tcClock .tcPrimary:active:not([aria-disabled=true]), .tcClock .tcCueGo:active {
+  background: color-mix(in oklab, var(--accent) 82%, #000);
+}
+.tcClock .tcSecond { border-color: var(--line-strong); background: transparent; color: var(--ink); }
+.tcClock .tcSecond.tcVoid { visibility: hidden; }
+.tcClock button[aria-disabled=true] { cursor: default; opacity: .6; transform: none; }
+/* The first use of the day: one short ring around Clock in, then still. */
+@keyframes tcNudge {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 65%, transparent); }
+  100% { box-shadow: 0 0 0 9px color-mix(in srgb, var(--accent) 0%, transparent); }
+}
+.tcClock .tcPrimary.tcNudge { animation: tcNudge .9s ease-out 1; }
+.quietMotion .tcClock .tcPrimary.tcNudge { animation: none; }
+@media (prefers-reduced-motion: reduce) { .tcClock .tcPrimary.tcNudge, .tcChevron { animation: none; transition: none; } }
 
-/* The summary, anchored under the control's right edge. */
+/* Under the control, stacked (never on top of one another): a save problem, a reminder, the summary. */
+.tcPop {
+  position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 60;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none;
+}
+.tcPop > * { pointer-events: auto; }
+.tcPop > [hidden] { display: none; }
 .tcSummary {
-  position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: min(320px, calc(100vw - 16px));
+  align-self: flex-start; width: min(320px, calc(100vw - 16px));
   padding: 14px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--card);
-  box-shadow: 0 12px 32px -18px #000c; display: grid; gap: 10px; font-size: 13px; line-height: 1.4;
+  box-shadow: 0 12px 32px -18px #000c; display: grid; gap: 10px; line-height: 1.4;
   animation: hubPopIn .13s ease-out;
 }
-.tcSummary[hidden] { display: none; }
 .tcLocal { color: var(--muted); }
 .tcTotals { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 14px; align-items: baseline; margin: 0; }
 .tcTotals dd { margin: 0; white-space: nowrap; }
@@ -47,30 +95,57 @@
 .tcEntries { list-style: none; display: grid; gap: 4px; margin: 0; padding: 0; }
 .tcEntries li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
 .tcRange, .tcEntries .tcNum { white-space: nowrap; }
-/* The second action, when the header is too narrow to show it. */
-.tcPanelActions { display: none; gap: 6px; }
 .tcMuted, .tcEmpty { color: var(--muted); }
+.tcClock .tcToSettings { justify-self: start; min-height: 28px; padding: 2px 6px; font-size: 12.5px; }
 
-/* A failed save: the last saved state stays, with a way to try again. */
+/* A failed save: the last saved state stays, with Retry (at the original time) and Discard. */
 .tcNote {
-  position: absolute; top: calc(100% + 6px); right: 0; z-index: 39; display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: center; gap: 6px; max-width: min(420px, calc(100vw - 16px));
   padding: 4px 4px 4px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--card);
-  color: var(--danger); font-size: 12.5px; white-space: nowrap;
+  color: var(--danger); font-size: 12.5px; box-shadow: 0 10px 26px -18px #000c;
 }
-.tcNote[hidden] { display: none; }
-.tcClock .tcRetry { min-height: 26px; padding: 2px 8px; color: var(--ink); }
+.tcClock .tcNote button { min-height: 26px; padding: 2px 8px; font-size: 12.5px; color: var(--ink); }
 
-/* Compact Home (one column, header centred): the day's total moves into the summary first, then the clock takes
-   its own line under the heading. The state and the main action always stay. */
-#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .hubActions {
-  display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 8px;
+/* A reminder: in the app only, with the local-only limit said every time. */
+.tcCue {
+  display: grid; gap: 6px; width: min(340px, calc(100vw - 16px)); padding: 12px 14px;
+  border: 1px solid var(--line-strong); border-left: 3px solid var(--accent); border-radius: 10px; background: var(--card);
+  box-shadow: 0 12px 32px -18px #000c; line-height: 1.4;
 }
-#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .tcClock .tcSecond { display: none; }
-#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .tcPanelActions { display: flex; }
-#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .tcClock[data-mode=off] .tcTime { display: none; }
-#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .tcStatus { min-width: 9.6em; }
-#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .tcClock[data-mode=off] .tcStatus { min-width: 0; }
-#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .tcClock { gap: 4px; }
-#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .tcClock button { padding-inline: 8px; }
-#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .tcClock .tcPrimary { min-width: 0; }
-#homeTab.homeView #hubContent:has(.hubWork:not(.withAside)) .tcClock .tcMore { padding-inline: 6px 4px; }
+.tcCueTitle { color: var(--ink); font-weight: 600; }
+.tcCueNote { color: var(--muted); font-size: 12.5px; }
+.tcCueActions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.tcClock .tcCue button { min-height: 30px; padding: 4px 10px; }
+
+/* Settings › Time clock reminders: its own place under the left column's sections. */
+#updatesTab > .tcSetLabel, #updatesTab > .tcSettings { grid-column: 1; }
+#updatesTab > .tcSetLabel { margin: 2px 0 0; }
+.tcSettings { display: grid; gap: 10px; }
+#updatesTab > .tcSettings { padding-block: 0; }
+.tcSetOpen {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 0; margin: 0;
+  border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+}
+.tcSetOpen:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.tcSetName { flex: none; font-size: 13.5px; font-weight: 600; }
+.tcSetSummary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--muted); text-align: right; }
+.tcSetChevron { flex: none; width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); color: var(--muted); }
+.tcSetOpen[aria-expanded="true"] .tcSetChevron { transform: rotate(45deg); }
+.tcSetBody { display: grid; gap: 10px; padding-bottom: 12px; }
+.tcSetBody[hidden] { display: none; }
+.tcSetAbout { font-size: 13px; line-height: 1.4; }
+.tcDays { display: flex; flex-wrap: wrap; gap: 6px; }
+.tcDay { position: relative; display: inline-flex; }
+.tcDay input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.tcDay span {
+  min-width: 42px; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: 999px;
+  text-align: center; font-size: 12.5px; color: var(--muted);
+}
+.tcDay input:checked + span { border-color: var(--accent); background: var(--accent-surface); color: var(--ink); }
+.tcDay input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tcSetRow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.tcSetToggle { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; }
+#updatesTab .tcSetTime { flex: none; width: 9.5em; min-height: 32px; padding-block: 4px; }
+.tcSetStatus { font-size: 12.5px; color: var(--muted); }
+.tcSetStatus:empty { display: none; }
+.tcSetStatus.tcSetProblem { color: var(--danger); }
