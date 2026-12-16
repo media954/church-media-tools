@@ -40,6 +40,18 @@ import Security
         task["assignees"] = [["slack_user_id":"U3","has_acknowledged":false]]
         task["channel"] = ["name":"vf-media"]
         precondition(Chaser.project(task,member:"U3")?["channel"] as? String == "vf-media")
+        for paste in ["Ab/C+1==", " Bearer   Ab/C+1==\n", "Authorization: Bearer Ab/C+1==",
+                      "\"Ab\\/C+1==\"", "“Ab/C+1==”", "\u{200B}Ab/C+1==\u{FEFF}",
+                      "[\"Ab\\/C+1==\",\"U123\"]", "[\"Ab/C+1==\",\"\"]"] {
+            precondition(Chaser.pastedKey(paste) == "Ab/C+1==")
+        }
+        for paste in ["", "Bearer ", "abc def", "abc\r\nX: value", "[\"abc\"]", "\"abc", "abc\",\"U123",
+                      "Authorization: Basic abc", "[\"\",\"U123\"]", "abc\u{200B}def"] {
+            precondition(Chaser.pastedKey(paste) == nil)
+        }
+        precondition(Chaser.reason(Chaser.Failure.rejected(401,"private")).contains("HTTP 401"))
+        precondition(!Chaser.reason(Chaser.Failure.rejected(401,"private")).contains("private"))
+        precondition(Chaser.reason(Chaser.Failure.rejected(200,"invalid_api_key")).contains("invalid_api_key"))
         precondition(Chaser.reason(Chaser.Failure.rejected(401,"invalid_api_key")).contains("API key"))
         precondition(Chaser.reason(Chaser.Failure.rejected(401,"slack_auth_required")).contains("Slack"))
         precondition(Chaser.reason(Chaser.Failure.identity).contains("member ID"))

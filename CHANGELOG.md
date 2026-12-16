@@ -2,6 +2,11 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.39.2: Chaser key pasting
+
+- Connect Chaser accepts a raw API key, a quoted key, or the full saved Media Tools Keychain value. The optional Slack ID still comes from its own field.
+- A generic authentication failure now shows HTTP 401. Only Chaser’s explicit invalid_api_key response says the key was unrecognized.
+
 ## 1.39.1: Quiet Chaser startup and whole headings
 
 - Chaser checks the login keychain in the background without opening a password dialog. If access is blocked, use Connect Chaser. A failed save leaves the previous key intact and the new connection works for this session.

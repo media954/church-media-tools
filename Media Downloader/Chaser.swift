@@ -102,6 +102,36 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     private let session = URLSession(configuration:.ephemeral, delegate:NoRedirect(), delegateQueue:nil)
     nonisolated init() {}
 
+    // Mac Keychain stores a JSON pair. Decode escapes before building the bearer header.
+    // Never take a Slack member ID from pasted text.
+    nonisolated static func pastedKey(_ input: String) -> String? {
+        let edges = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}\u{200B}"))
+        var value = input.trimmingCharacters(in: edges)
+        if value.lowercased().hasPrefix("authorization:") {
+            value = String(value.dropFirst("authorization:".count)).trimmingCharacters(in: edges)
+            guard value.lowercased().hasPrefix("bearer ") else { return nil }
+        }
+        if value.lowercased().hasPrefix("bearer ") {
+            value = String(value.dropFirst(7)).trimmingCharacters(in: edges)
+        }
+        if value.hasPrefix("[") {
+            guard let pair = try? JSONDecoder().decode([String].self, from: Data(value.utf8)),
+                  pair.count == 2 else { return nil }
+            value = pair[0]
+        } else if value.hasPrefix("\"") {
+            guard let decoded = try? JSONDecoder().decode(String.self, from: Data(value.utf8)) else { return nil }
+            value = decoded
+        } else if value.count >= 2, (value.first == "'" && value.last == "'") ||
+                  (value.first == "“" && value.last == "”") {
+            value = String(value.dropFirst().dropLast())
+        }
+        value = value.trimmingCharacters(in: edges)
+        guard !value.isEmpty, value.lowercased() != "bearer",
+              value.unicodeScalars.allSatisfy({ (33...126).contains($0.value) }),
+              value.rangeOfCharacter(from: CharacterSet(charactersIn: "\"'[],\\")) == nil else { return nil }
+        return value
+    }
+
     enum Failure: Error {
         case rejected(Int, String), identity, format
     }
@@ -110,9 +140,10 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         case Failure.identity: return "Check your Slack member ID. It didn’t match the assignments returned by Chaser."
         case Failure.format: return "Chaser returned an unexpected task format."
         case Failure.rejected(_, "slack_auth_required"): return "Chaser needs Slack authorization. Open Chaser in Slack and check your account."
-        case Failure.rejected(_, "invalid_api_key"), Failure.rejected(401, _): return "Chaser rejected the API key. Copy the full key from Connect."
+        case Failure.rejected(_, "invalid_api_key"): return "Chaser didn’t recognize the API key (invalid_api_key). Check that it’s active in Chaser → Connect."
         case Failure.rejected(403, _): return "Chaser denied access. Check your API key permissions."
         case Failure.rejected(429, _), Failure.rejected(_, "rate_limit_exceeded"): return "Chaser is limiting requests. Try again in a minute."
+        case Failure.rejected(401, _): return "Chaser couldn’t authenticate this request (HTTP 401). It didn’t specify an invalid key."
         case Failure.rejected(let status, _): return "Chaser rejected the request (HTTP \(status))."
         case let e as URLError where e.code == .timedOut: return "Chaser timed out. Try again."
         case let e as URLError: return "Couldn’t reach api.trychaser.com (network error \(e.errorCode))."
@@ -317,7 +348,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         if action == "connect" {
             let alert = NSAlert()
             alert.messageText = "Connect your Chaser account"
-            alert.informativeText = "Use your personal API key from Chaser → Connect and optionally your Slack member ID. Leave the ID blank to detect it from a solo assignment. After verification, Media Tools saves the key in Mac Keychain if permitted. Otherwise it works for this session only."
+            alert.informativeText = "Paste your personal API key from Chaser → Connect or the saved Media Tools Keychain value. Leave the ID blank to detect it from a solo assignment. After verification, Media Tools saves the key in Mac Keychain if permitted. Otherwise it works for this session only."
             let token = NSSecureTextField(frame:NSRect(x:0,y:34,width:340,height:26))
             token.placeholderString = "Chaser API key"
             let user = NSTextField(frame:NSRect(x:0,y:0,width:340,height:26))
@@ -327,13 +358,15 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
             alert.window.initialFirstResponder = token
             alert.addButton(withTitle:"Connect"); alert.addButton(withTitle:"Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { report(message); return }
-            let value = token.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
+            guard let value = Self.pastedKey(token.stringValue) else {
+                report("Check the pasted key for spaces or extra text. Nothing was sent to Chaser."); return
+            }
             let uid = user.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).uppercased()
-            guard !value.isEmpty, uid.isEmpty || uid.range(of:"^[UW][A-Z0-9]+$",options:.regularExpression) != nil else {
-                report("Enter the full key and leave the Slack ID blank to auto-detect."); return
+            guard uid.isEmpty || uid.range(of:"^[UW][A-Z0-9]+$",options:.regularExpression) != nil else {
+                report("Check the Slack member ID or leave it blank to auto-detect."); return
             }
             // Tried first; only kept (in memory and Keychain) once Chaser accepts it.
-            useKey = value.lowercased().hasPrefix("bearer ") ? String(value.dropFirst(7)) : value
+            useKey = value
             useMember = uid
         } else if action == "restore" && key.isEmpty {
             // Page reloads reuse an active session, including a session-only connection.
