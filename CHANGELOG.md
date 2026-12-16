@@ -2,6 +2,13 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.39.3: Chaser reconnects after unlock
+
+- After a lock or sleep, Chaser reconnects on its own once the Mac is unlocked: no reopening, no Connect Chaser.
+- Meanwhile Home and My tasks say "Reconnecting to Chaser" with Try now, instead of asking you to connect again.
+- If the saved key truly needs permission, as after an update, there is an Allow Keychain Access button.
+- The time clock always finds its place in the top bar after a resize, even if a frame is skipped.
+
 ## 1.39.2: Chaser key pasting
 
 - Connect Chaser accepts a raw API key, a quoted key, or the full saved Media Tools Keychain value. The optional Slack ID still comes from its own field.

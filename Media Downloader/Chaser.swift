@@ -10,6 +10,64 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
 }
 
+// Reading the saved key back after the Mac was locked, asleep or just updated. The login keychain refuses silent
+// reads while locked (errSecInteractionNotAllowed): that is temporary, never a disconnect. Unlock, wake and the app
+// coming forward each try again at once; after a failed try a few spaced retries follow. Without an unlock seen
+// the retries simply stop and the next trigger starts them again. Still refused after an unlock and every retry:
+// the key needs permission (as after an update), which only the person can give (Allow Keychain Access).
+// Pure state, so the order of events is tested without Keychain or AppKit (test/ChaserTests.swift).
+struct KeychainRecovery {
+    enum Event { case unlock, wake, activate }
+    static let delays: [Double] = [2, 5, 15, 30, 60]
+    private(set) var waiting = false
+    private(set) var attempts = 0
+    private(set) var sawUnlock = false
+    // Bumped whenever waiting ends (a good read, connect or disconnect): an older read's answer is then ignored.
+    private(set) var generation = 0
+    mutating func begin() {
+        guard !waiting else { return }
+        waiting = true; attempts = 0; sawUnlock = false
+    }
+    mutating func end() { waiting = false; attempts = 0; sawUnlock = false; generation += 1 }
+    // Whether this lifecycle event should try a read now. An unlock restarts the retry budget.
+    mutating func trigger(_ event: Event) -> Bool {
+        guard waiting else { return false }
+        if event == .unlock { sawUnlock = true; attempts = 0 }
+        return true
+    }
+    // After a refused silent read: seconds until the next try, or nil when the retries are used up.
+    mutating func failed() -> Double? {
+        guard waiting, attempts < Self.delays.count else { return nil }
+        attempts += 1
+        return Self.delays[attempts - 1]
+    }
+    // Retries used up after an unlock: permission is needed, not time.
+    var needsPermission: Bool { waiting && sawUnlock && attempts >= Self.delays.count }
+}
+
+// What a read of the saved key means. Only "locked" is retried silently; the rest need the person.
+enum KeychainOutcome: Equatable {
+    case saved(key: String, member: String)
+    case locked        // temporarily refused: the Mac is locked or the keychain isn't open yet
+    case permission    // refused for this app (after an update, or a prompt was declined)
+    case missing       // no saved key
+    case invalid       // a saved value that isn't a key pair
+    case other(OSStatus)
+    static func from(_ status: OSStatus, _ data: Data?) -> KeychainOutcome {
+        switch status {
+        case errSecSuccess:
+            guard let data, let pair = try? JSONDecoder().decode([String].self, from: data),
+                  pair.count == 2, !pair[0].isEmpty else { return .invalid }
+            return .saved(key: pair[0], member: pair[1])
+        case errSecInteractionNotAllowed, errSecNotAvailable: return .locked
+        case errSecAuthFailed, errSecUserCanceled: return .permission
+        case errSecItemNotFound: return .missing
+        case errSecDecode: return .invalid
+        default: return .other(status)
+        }
+    }
+}
+
 // Keep the token in native code. Only the projection below crosses into WebKit, and the key is never logged.
 // The main actor owns session state. Startup reads the login keychain off the UI thread.
 // The login keychain can require approval again after an ad-hoc update.
@@ -39,6 +97,13 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         var query = credential, item: CFTypeRef?
         query[kSecReturnData as String] = true
         let status = silentKeychain { SecItemCopyMatching(query as CFDictionary, &item) }
+        return (status, item as? Data)
+    }
+    // Only on the person's explicit Allow Keychain Access: macOS may show its own permission dialog.
+    nonisolated static func readCredentialAllowingPrompt() -> (OSStatus, Data?) {
+        var query = credential, item: CFTypeRef?
+        query[kSecReturnData as String] = true
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
         return (status, item as? Data)
     }
     // Only cache the projected rows. The saved Keychain credential and member
@@ -99,6 +164,13 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     private var savedMember = ""
     private var valid = false
     private var message = ""
+    // Reading the saved key back after a lock (KeychainRecovery). keychain is what the page shows meanwhile:
+    // "waiting" (reconnects by itself) or "permission" (Allow Keychain Access); "" otherwise.
+    private var recovery = KeychainRecovery()
+    private var retryTask: Task<Void, Never>?
+    private var keychain = ""
+    private weak var page: DropWebView?
+    private var watching: [(NotificationCenter, NSObjectProtocol)] = []
     private let session = URLSession(configuration:.ephemeral, delegate:NoRedirect(), delegateQueue:nil)
     nonisolated init() {}
 
@@ -154,8 +226,10 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     nonisolated static func keychainReason(_ status: OSStatus) -> String {
         switch status {
         case errSecItemNotFound: return "The saved Chaser key is gone from Keychain. Choose Connect Chaser to reconnect."
-        case errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed:
-            return "The saved Chaser key needs permission after a lock or update. Unlock your Mac and reopen Media Tools, or choose Connect Chaser."
+        case errSecInteractionNotAllowed, errSecNotAvailable:
+            return "Chaser reconnects on its own once your Mac is unlocked."
+        case errSecUserCanceled, errSecAuthFailed:
+            return "Media Tools needs permission to read the saved Chaser key, as can happen after an update. Choose Allow Keychain Access, or Connect Chaser."
         default: return "Keychain unavailable (error \(status)). Choose Connect Chaser to reconnect."
         }
     }
@@ -312,6 +386,95 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
 
     // Every message gets an answer, even one that changes nothing, so the page never waits on a dropped request.
+    // ---- The saved key after a lock, sleep or update (KeychainRecovery) ----
+    // One read at a time (busy); its answer is dropped if the wait ended meanwhile (connect or disconnect).
+    // Never prompts unless the person chose Allow Keychain Access. The key and its value are never logged.
+    private func readSaved(web:DropWebView, allowPrompt:Bool = false) {
+        func say(_ text:String) {
+            message = text
+            var result:Row = ["message":text,"connected":false,"valid":false,"rows":[] as [Row],"action":"restore","key":""]
+            if !keychain.isEmpty { result["keychain"] = keychain }
+            web.call("vfChaserResult",[result])
+        }
+        retryTask?.cancel(); retryTask = nil
+        let generation = recovery.generation
+        busy = true
+        Task { @MainActor in
+            let (status, data) = await Task.detached(priority: .userInitiated) {
+                allowPrompt ? Self.readCredentialAllowingPrompt() : Self.readCredential()
+            }.value
+            busy = false
+            guard generation == recovery.generation, key.isEmpty else { return }   // connected or disconnected meanwhile
+            switch KeychainOutcome.from(status, data) {
+            case .saved(let token, let who):
+                stopRecovery()
+                key = token; member = who; savedMember = who
+                valid = false
+                rows = Self.restored(UserDefaults.standard.data(forKey:Self.snapshot).flatMap {
+                    Self.unseal($0, token:token, member:who)
+                } ?? [])
+                handle(["action":"restore"], web:web)   // resume: read Chaser with the key, as at startup
+            case .locked where !allowPrompt:
+                rows = []; valid = false
+                recovery.begin()
+                if let delay = recovery.failed() {
+                    keychain = "waiting"
+                    say(Self.keychainReason(status))
+                    retryTask = Task { @MainActor [weak self] in
+                        try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                        guard let self, !Task.isCancelled, self.recovery.waiting, self.key.isEmpty, !self.busy,
+                              let web = self.page else { return }
+                        self.retryTask = nil
+                        self.readSaved(web:web)
+                    }
+                } else if recovery.needsPermission {
+                    keychain = "permission"
+                    say(Self.keychainReason(errSecAuthFailed))
+                } else {
+                    // Still locked and no unlock seen: wait quietly for the next unlock, wake or activation.
+                    keychain = "waiting"
+                    say(Self.keychainReason(status))
+                }
+            case .locked, .permission:
+                rows = []; valid = false
+                recovery.begin()   // an unlock may still bring it back silently
+                keychain = "permission"
+                say(Self.keychainReason(errSecAuthFailed))
+            case .missing, .invalid, .other(_):
+                // Nothing to wait for: the page offers Connect Chaser. The Keychain item itself is left alone.
+                stopRecovery()
+                member = ""; rows = []; valid = false
+                say(Self.keychainReason(status == errSecSuccess ? errSecDecode : status))
+            }
+        }
+    }
+    private func stopRecovery() {
+        recovery.end()
+        retryTask?.cancel(); retryTask = nil
+        keychain = ""
+    }
+    // Unlock, wake and the app coming forward. Repeats while a read runs are dropped (busy); a scheduled retry is
+    // replaced by an immediate one.
+    private func lifecycle(_ event:KeychainRecovery.Event) {
+        guard key.isEmpty, !busy, recovery.trigger(event), let web = page else { return }
+        readSaved(web:web)
+    }
+    private func watchLifecycle() {
+        guard watching.isEmpty else { return }
+        func watch(_ center:NotificationCenter, _ name:Notification.Name, _ event:KeychainRecovery.Event) {
+            let token = center.addObserver(forName:name, object:nil, queue:.main) { [weak self] _ in
+                let target = self
+                Task { @MainActor in target?.lifecycle(event) }
+            }
+            watching.append((center, token))
+        }
+        watch(DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsUnlocked"), .unlock)
+        watch(NSWorkspace.shared.notificationCenter, NSWorkspace.sessionDidBecomeActiveNotification, .unlock)
+        watch(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification, .wake)
+        watch(NSWorkspace.shared.notificationCenter, NSWorkspace.screensDidWakeNotification, .wake)
+        watch(NotificationCenter.default, NSApplication.didBecomeActiveNotification, .activate)
+    }
+
     // Each answer names the request it belongs to (action and key). update, only for an update Chaser was sent:
     // "sending", then "saved" once Chaser accepted it or "unconfirmed". An answer without it changed nothing.
     func handle(_ body:Row, web:DropWebView) {
@@ -320,9 +483,15 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
             var result:Row = ["message":text,"connected":!key.isEmpty,"valid":valid,"rows":rows,
                               "action":body["action"] as? String ?? "","key":body["key"] as? String ?? ""]
             if let update { result["update"] = update }
+            if !keychain.isEmpty && key.isEmpty { result["keychain"] = keychain }
             web.call("vfChaserResult",[result])
         }
         guard let action = body["action"] as? String else { return }
+        page = web
+        watchLifecycle()
+        // Disconnecting ends any wait for the saved key, and a late answer is ignored. (A connect ends it only once
+        // the new key is accepted: a cancelled Connect leaves the wait, and its unlock retries, as they were.)
+        if action == "disconnect" && !busy { stopRecovery() }
         // Already working: say so (the answer to that request follows when it finishes).
         // A user's action takes priority over a periodic read.
         // Never interrupt a write, restore or account change.
@@ -368,28 +537,13 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
             // Tried first; only kept (in memory and Keychain) once Chaser accepts it.
             useKey = value
             useMember = uid
-        } else if action == "restore" && key.isEmpty {
+        } else if (action == "restore" || action == "permit") && key.isEmpty {
             // Page reloads reuse an active session, including a session-only connection.
-            guard UserDefaults.standard.bool(forKey:"VFChaser") else { report(""); return }
-            busy = true
-            Task { @MainActor in
-                let (status, data) = await Task.detached(priority: .userInitiated) { Self.readCredential() }.value
-                busy = false
-                guard status == errSecSuccess, let data,
-                      let pair = try? JSONDecoder().decode([String].self,from:data), pair.count == 2, !pair[0].isEmpty else {
-                    // Nothing usable in memory either: the page offers Connect Chaser.
-                    key = ""; member = ""; rows = []; valid = false
-                    report(Self.keychainReason(status == errSecSuccess ? errSecDecode : status)); return
-                }
-                key = pair[0]; member = pair[1]; savedMember = member
-                valid = false
-                rows = Self.restored(UserDefaults.standard.data(forKey:Self.snapshot).flatMap {
-                    Self.unseal($0, token:key, member:member)
-                } ?? [])
-                handle(body, web:web) // Resume the original restore with the now nonempty key.
-            }
+            guard UserDefaults.standard.bool(forKey:"VFChaser") else { stopRecovery(); report(""); return }
+            readSaved(web:web, allowPrompt:action == "permit")
             return
         }
+        if action == "permit" { report(message); return }   // already connected: nothing to allow
         guard !useKey.isEmpty else { report(message); return }
         // The page's click (or Enter, or a submitted date) is the one deliberate action: no second dialog here.
         var target:(method:String, body:Row)?
@@ -426,6 +580,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
                 key = tryKey; member = found.member; rows = ordered.rows
                 valid = true
                 if action == "connect" {
+                    stopRecovery()   // the new key replaces any wait for the old saved one
                     UserDefaults.standard.removeObject(forKey:Self.snapshot)
                     savedMember = member
                     let saved = save(key:key, member:member)

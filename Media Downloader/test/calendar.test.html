@@ -666,6 +666,54 @@ test('First Calendar entry: an empty mentions reply 80 ms later draws nothing; t
   }
 });
 
+test('After a lock: waiting reconnects on its own (no Connect Chaser); permission asks to allow; a good read fills both views', async () => {
+  await boot();
+  sent = [];
+  w.webkit = {messageHandlers: {chaser: {postMessage: m => sent.push(JSON.parse(JSON.stringify(m)))}}};
+  d.getElementById('homeNav').click();
+  await sleep(40);
+  // The saved key couldn't be read while the Mac was locked (Chaser.swift reports keychain: "waiting").
+  w.vfChaserResult({connected: false, valid: false, rows: [], action: 'restore', key: '', keychain: 'waiting',
+    message: 'Chaser reconnects on its own once your Mac is unlocked.'});
+  await sleep(40);
+  let text = d.getElementById('hubGrid').textContent;
+  ok(/Reconnecting to Chaser/.test(text), 'Home says it is reconnecting: ' + text.slice(0, 160));
+  ok(!/Chaser tasks unavailable/.test(text) && !/reopen/i.test(text), 'not "unavailable", never "reopen"');
+  ok(![...d.querySelectorAll('#hubGrid button')].some(b => b.textContent === 'Connect Chaser'), 'no Connect Chaser on Home');
+  dock('My tasks').click();
+  await sleep(60);
+  const buttons = () => [...d.querySelectorAll('#hubGrid button')].map(b => b.textContent);
+  ok(!buttons().includes('Connect Chaser'), 'no Connect Chaser in My tasks: ' + buttons().join(', '));
+  const tryNow = [...d.querySelectorAll('#hubGrid button')].find(b => b.textContent === 'Try now');
+  ok(tryNow, 'Try now instead');
+  tryNow.click();
+  eq(sent.map(m => m.action), ['restore'], 'Try now asks Swift to read the saved key again (no prompt)');
+  // A real permission problem (after an update): the explicit allow, never a silent loop.
+  w.vfChaserResult({connected: false, valid: false, rows: [], action: 'restore', key: '', keychain: 'permission',
+    message: 'Media Tools needs permission to read the saved Chaser key, as can happen after an update.'});
+  await sleep(40);
+  const allow = [...d.querySelectorAll('#hubGrid button')].find(b => b.textContent === 'Allow Keychain Access');
+  ok(allow, 'Allow Keychain Access is offered: ' + buttons().join(', '));
+  allow.click();
+  eq(sent.at(-1).action, 'permit', 'allowing asks for the prompt-capable read');
+  // Swift reconnects on unlock by itself and answers with the tasks: both views fill, nothing else needed.
+  w.vfChaserResult({connected: true, valid: true, message: 'Chaser · 2 open', rows: chaserTasks(), action: 'restore', key: ''});
+  await until(() => d.querySelector('#hubGrid [data-key="chaser:m1"]'), 'My tasks fills after the reconnect');
+  d.getElementById('homeNav').click();
+  await until(() => d.querySelector('#hubGrid [data-key="chaser:m1"]'), 'Home fills too');
+  text = d.getElementById('hubGrid').textContent;
+  ok(!/Reconnecting|unavailable/.test(text), 'no leftover error');
+  const before = sent.length;
+  await sleep(60);
+  eq(sent.length, before, 'no task change is sent on reconnect');
+  // A missing key is not a wait: Connect Chaser, as before.
+  w.vfChaserResult({connected: false, valid: false, rows: [], action: 'restore', key: '',
+    message: 'The saved Chaser key is gone from Keychain. Choose Connect Chaser to reconnect.'});
+  await sleep(40);
+  ok([...d.querySelectorAll('#hubGrid button')].some(b => b.textContent === 'Connect Chaser') ||
+     /Chaser tasks unavailable/.test(d.getElementById('hubGrid').textContent), 'a missing key still offers Connect');
+});
+
 (async () => {
   let passed = 0;
   const results = document.getElementById('results');

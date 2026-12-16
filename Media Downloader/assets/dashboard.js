@@ -324,6 +324,15 @@
   let restoring = !!window.webkit?.messageHandlers?.chaser;
   const waitingForTasks = () => restoring || (chaserBusy() && !chaser.rows.length);
   const taskProblem = () => !chaser.valid && !!chaser.message && !chaserBusy();
+  // Swift is reading the saved key back after a lock (Chaser.swift KeychainRecovery): it reconnects by itself.
+  const chaserWaits = () => !chaser.connected && chaser.keychain === 'waiting';
+  // The one fix a Chaser problem offers: wait for the unlock (Try now), allow the saved key, try again, or connect.
+  function chaserFix() {
+    if (!chaser.connected && chaser.keychain === 'waiting') return {label: 'Try now', run: () => sendChaser('restore')};
+    if (!chaser.connected && chaser.keychain === 'permission') return {label: 'Allow Keychain Access', run: () => sendChaser('permit')};
+    return chaser.connected ? {label: 'Try again', run: () => sendChaser('refresh')} : {label: 'Connect Chaser', run: () => sendChaser('connect')};
+  }
+  const unavailableTitle = () => chaserWaits() ? 'Reconnecting to Chaser' : 'Chaser tasks unavailable';
   // Swift dictionaries have no guaranteed key order. Compare the projected
   // values in stable order so an unchanged refresh preserves row identity.
   const signature = rows => JSON.stringify(rows, (_, value) =>
@@ -388,11 +397,11 @@
     if (!window.webkit?.messageHandlers?.chaser || !chaser.message) return;
     const problem = taskProblem(), notice = !problem && chaser.connected && !chaserBusy() && chaserNotice;
     if (problemsOnly && !problem && !notice) return;
-    const line = el('p', parent, null, 'hubSource chaserLine' + (problem || notice ? ' failed' : ''));
+    const line = el('p', parent, null, 'hubSource chaserLine' + ((problem && !chaserWaits()) || notice ? ' failed' : ''));
     line.setAttribute('role', 'status');
     el('span', line, notice || chaser.message);
-    if (problem || notice) button(line, notice ? 'Refresh' : chaser.connected ? 'Try again' : 'Connect Chaser',
-      () => sendChaser(chaser.connected ? 'refresh' : 'connect'), 'ghost');
+    if (notice) button(line, 'Refresh', () => sendChaser('refresh'), 'ghost');
+    else if (problem) { const fix = chaserFix(); button(line, fix.label, fix.run, 'ghost'); }
   }
   function chaserMenu(anchor) {
     const items = chaser.connected ? [
@@ -1106,7 +1115,7 @@
     if (!all.length) {
       if (waitingForTasks()) el('p', main, 'Loading your tasks…', 'hubMuted hubLoading').setAttribute('role', 'status');
       else if (taskProblem()) {
-        emptyNote(main, 'Chaser tasks unavailable', '');
+        emptyNote(main, unavailableTitle(), '');
         sourceLine(main);
       } else {
         emptyNote(main, 'Nothing on your list yet', 'Assignments for you from Chaser and Slack appear here with their due dates.', e => newTask('', e.currentTarget), 'New task');
@@ -1332,9 +1341,10 @@
     if (!allRows.length && (waitingForTasks() || taskProblem())) {
       if (waitingForTasks()) el('p', mineResults, 'Loading your tasks…', 'hubMuted mineCount hubLoading').setAttribute('role', 'status');
       else {
-        el('p', mineResults, 'Chaser tasks unavailable', 'hubMuted mineCount');
-        emptyNote(mineResults, 'Your assignments couldn’t be read', chaser.message || '',
-          () => sendChaser(chaser.connected ? 'refresh' : 'connect'), chaser.connected ? 'Try again' : 'Connect Chaser');
+        el('p', mineResults, unavailableTitle(), 'hubMuted mineCount');
+        const fix = chaserFix();
+        emptyNote(mineResults, chaserWaits() ? 'Your assignments come back after unlock' : 'Your assignments couldn’t be read',
+          chaser.message || '', fix.run, fix.label);
       }
       return;
     }

@@ -15,7 +15,9 @@ import Security
         }
         precondition(denied == errSecInteractionNotAllowed)
         precondition(SecKeychainGetUserInteractionAllowed(&after) == errSecSuccess && after.boolValue == before.boolValue)
-        precondition(Chaser.keychainReason(denied).contains("Connect Chaser"))
+        // A locked keychain is temporary: the message says it reconnects by itself, never "reopen the app".
+        precondition(Chaser.keychainReason(denied).contains("unlocked") && !Chaser.keychainReason(denied).contains("reopen"))
+        recoveryChecks()
         let snapshot = Chaser.seal([["title":"Sound check"]], token:"test", member:"U1")!
         precondition(Chaser.unseal(snapshot, token:"test", member:"U1")?.first?["title"] as? String == "Sound check")
         precondition(Chaser.unseal(snapshot, token:"other", member:"U1") == nil)
@@ -143,5 +145,53 @@ import Security
         let back = Chaser.restored([["key":"chaser:a","title":"Made-up"], ["key":"local:b","title":"Local"], ["key":"chaser:","title":"x"], ["title":"No key"]])
         precondition(back.count == 1 && back[0]["assigned"] as? Bool == true)
         print("Chaser projection and mutation checks passed")
+    }
+
+    // Reading the saved key back after a lock. Synthetic values only; no Keychain item is touched.
+    static func recoveryChecks() {
+        let pair = try! JSONEncoder().encode(["test-key", "U1"])
+        precondition(KeychainOutcome.from(errSecSuccess, pair) == .saved(key: "test-key", member: "U1"))
+        precondition(KeychainOutcome.from(errSecSuccess, Data("nope".utf8)) == .invalid)
+        precondition(KeychainOutcome.from(errSecSuccess, try! JSONEncoder().encode(["", "U1"])) == .invalid)
+        precondition(KeychainOutcome.from(errSecInteractionNotAllowed, nil) == .locked)
+        precondition(KeychainOutcome.from(errSecAuthFailed, nil) == .permission)
+        precondition(KeychainOutcome.from(errSecUserCanceled, nil) == .permission)
+        precondition(KeychainOutcome.from(errSecItemNotFound, nil) == .missing)
+        precondition(KeychainOutcome.from(-1, nil) == .other(-1))
+        precondition(Chaser.keychainReason(errSecAuthFailed).contains("Allow Keychain Access"))
+
+        // Temporary denial, then success: one retry, then the wait ends and older answers are ignored.
+        var r = KeychainRecovery()
+        precondition(!r.trigger(.unlock))               // nothing to recover: lifecycle events do nothing
+        r.begin()
+        let started = r.generation
+        precondition(r.failed() == 2 && r.waiting && !r.needsPermission)
+        r.end()
+        precondition(!r.waiting && r.generation == started + 1)
+        precondition(!r.trigger(.wake) && r.failed() == nil)
+
+        // Wake before unlock: retries spaced out, then stop quietly (no unlock seen, so no permission claim).
+        r.begin()
+        precondition(r.trigger(.wake))
+        var delays: [Double] = []
+        while let d = r.failed() { delays.append(d) }
+        precondition(delays == KeychainRecovery.delays && !r.needsPermission && r.waiting)
+        // The unlock arrives: tries again at once with a fresh budget.
+        precondition(r.trigger(.unlock) && r.attempts == 0 && r.failed() == 2)
+
+        // Repeated lifecycle events never pile up retries: begin() while waiting keeps the count.
+        r.begin()
+        precondition(r.attempts == 1)
+        precondition(r.trigger(.activate) && r.trigger(.activate) && r.attempts == 1)
+
+        // Persistent denial after an unlock: every retry used, then permission is needed (not more waiting).
+        while r.failed() != nil {}
+        precondition(r.needsPermission)
+
+        // Disconnect during a retry: the wait ends, the generation moves on, later triggers do nothing.
+        let before = r.generation
+        r.end()
+        precondition(r.generation == before + 1 && !r.trigger(.unlock) && !r.needsPermission)
+        print("Keychain recovery checks passed")
     }
 }

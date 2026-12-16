@@ -388,6 +388,7 @@
     const FITS = ['full', 'lean'];
     let widths = null, widthKey = '', placing = 0;
     function place() {
+      if (placing) { cancelAnimationFrame(placing.frame); clearTimeout(placing.timer); }
       placing = 0;
       if (!row) return;
       const bar = host.closest('.topbar'), tabs = bar?.querySelector('nav.tabs'), end = host.parentElement;
@@ -415,7 +416,9 @@
       }
       row.hidden = target !== row;
     }
-    const replace = () => { if (!placing) placing = requestAnimationFrame(place); };
+    // Next frame, or a short timer if no frame comes (a paused or headless view): a lost frame must never leave
+    // placement "pending" for good, which would ignore every later resize.
+    const replace = () => { if (!placing) placing = {frame: requestAnimationFrame(place), timer: setTimeout(place, 100)}; };
     const resized = new ResizeObserver(replace);
     const bar = host.closest('.topbar');
     if (bar) resized.observe(bar);
