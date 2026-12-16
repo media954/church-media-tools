@@ -11,16 +11,36 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 // Keep the token in native code. Only the projection below crosses into WebKit, and the key is never logged.
-// Everything runs on the main actor; the network awaits suspend it instead of blocking it.
-// The app is ad-hoc signed, so after an update macOS may ask before handing the Keychain item to the new copy.
-// If that is refused (or the item is gone), the page is told to reconnect, and Connect saves a fresh item.
+// The main actor owns session state. Startup reads the login keychain off the UI thread.
+// The login keychain can require approval again after an ad-hoc update.
+// Keep its existing access controls and fail closed when UI would be required.
 @MainActor final class Chaser {
     typealias Row = [String:Any]
-    private let credential: Row = [
+    nonisolated private static var credential: Row { [
         kSecClass as String:kSecClassGenericPassword,
         kSecAttrService as String:"ca.victoryfaith.media-downloader.chaser",
         kSecAttrAccount as String:"personal"
-    ]
+    ] }
+
+    // The file-based login keychain uses the legacy interaction setting.
+    // Keep the override synchronous and restore the caller's prior setting on every exit.
+    nonisolated static func silentKeychain(_ operation: () -> OSStatus) -> OSStatus {
+        var allowed: DarwinBoolean = false
+        let status = SecKeychainGetUserInteractionAllowed(&allowed)
+        guard status == errSecSuccess else { return status }
+        if !allowed.boolValue { return operation() }
+        let disabled = SecKeychainSetUserInteractionAllowed(false)
+        guard disabled == errSecSuccess else { return disabled }
+        defer { _ = SecKeychainSetUserInteractionAllowed(true) }
+        return operation()
+    }
+
+    nonisolated static func readCredential() -> (OSStatus, Data?) {
+        var query = credential, item: CFTypeRef?
+        query[kSecReturnData as String] = true
+        let status = silentKeychain { SecItemCopyMatching(query as CFDictionary, &item) }
+        return (status, item as? Data)
+    }
     // Only cache the projected rows. The saved Keychain credential and member
     // must match before any snapshot can be decrypted, even after a crash.
     private static let snapshot = "VFChaserSnapshotV1"
@@ -104,7 +124,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         switch status {
         case errSecItemNotFound: return "The saved Chaser key is gone from Keychain. Choose Connect Chaser to reconnect."
         case errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed:
-            return "Keychain didn’t allow Media Tools to read the Chaser key (macOS can ask again after an update). Choose Connect Chaser to reconnect, or Always Allow when macOS asks."
+            return "The saved Chaser key needs permission after a lock or update. Unlock your Mac and reopen Media Tools, or choose Connect Chaser."
         default: return "Keychain unavailable (error \(status)). Choose Connect Chaser to reconnect."
         }
     }
@@ -247,22 +267,17 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         return Self.seenMap(list)
     }
 
-    // Saves [key, member] for the next launch. A fresh item if updating the old one fails (an item made by an
-    // earlier ad-hoc-signed copy of the app may not be writable by this one).
+    // A denied update must never delete the previous credential.
     private func save(key:String, member:String) -> Bool {
         guard let data = try? JSONEncoder().encode([key,member]) else { return false }
-        let change = [kSecValueData as String:data]
-        var status = SecItemUpdate(credential as CFDictionary,change as CFDictionary)
-        if status != errSecSuccess && status != errSecItemNotFound {
-            _ = SecItemDelete(credential as CFDictionary)
-            status = errSecItemNotFound
-        }
-        if status == errSecItemNotFound {
-            var add = credential
+        return Self.silentKeychain {
+            let change = [kSecValueData as String:data]
+            let status = SecItemUpdate(Self.credential as CFDictionary, change as CFDictionary)
+            guard status == errSecItemNotFound else { return status }
+            var add = Self.credential
             add[kSecValueData as String] = data
-            status = SecItemAdd(add as CFDictionary,nil)
-        }
-        return status == errSecSuccess
+            return SecItemAdd(add as CFDictionary,nil)
+        } == errSecSuccess
     }
 
     // Every message gets an answer, even one that changes nothing, so the page never waits on a dropped request.
@@ -288,7 +303,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         }
         if busy { report(message.isEmpty ? "Refreshing Chaser…" : message); return }
         if action == "disconnect" {
-            let status = SecItemDelete(credential as CFDictionary)
+            let status = Self.silentKeychain { SecItemDelete(Self.credential as CFDictionary) }
             guard status == errSecSuccess || status == errSecItemNotFound else { report("Couldn’t remove the key from Keychain."); return }
             rows = []; key = ""; member = ""; valid = false
             seen = nil; seenOwner = ""
@@ -302,7 +317,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         if action == "connect" {
             let alert = NSAlert()
             alert.messageText = "Connect your Chaser account"
-            alert.informativeText = "Use your personal API key from Chaser → Connect and optionally your Slack member ID. Leave the ID blank to detect it from a solo assignment. The key is saved in Mac Keychain after a successful read."
+            alert.informativeText = "Use your personal API key from Chaser → Connect and optionally your Slack member ID. Leave the ID blank to detect it from a solo assignment. After verification, Media Tools saves the key in Mac Keychain if permitted. Otherwise it works for this session only."
             let token = NSSecureTextField(frame:NSRect(x:0,y:34,width:340,height:26))
             token.placeholderString = "Chaser API key"
             let user = NSTextField(frame:NSRect(x:0,y:0,width:340,height:26))
@@ -320,23 +335,27 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
             // Tried first; only kept (in memory and Keychain) once Chaser accepts it.
             useKey = value.lowercased().hasPrefix("bearer ") ? String(value.dropFirst(7)) : value
             useMember = uid
-        } else if action == "restore" {
+        } else if action == "restore" && key.isEmpty {
+            // Page reloads reuse an active session, including a session-only connection.
             guard UserDefaults.standard.bool(forKey:"VFChaser") else { report(""); return }
-            var query = credential, item:CFTypeRef?
-            query[kSecReturnData as String] = true
-            let status = SecItemCopyMatching(query as CFDictionary,&item)
-            guard status == errSecSuccess, let data = item as? Data,
-                  let pair = try? JSONDecoder().decode([String].self,from:data), pair.count == 2 else {
-                // Nothing usable in memory either: the page offers Connect Chaser.
-                key = ""; member = ""; rows = []; valid = false
-                report(Self.keychainReason(status == errSecSuccess ? errSecDecode : status)); return
+            busy = true
+            Task { @MainActor in
+                let (status, data) = await Task.detached(priority: .userInitiated) { Self.readCredential() }.value
+                busy = false
+                guard status == errSecSuccess, let data,
+                      let pair = try? JSONDecoder().decode([String].self,from:data), pair.count == 2, !pair[0].isEmpty else {
+                    // Nothing usable in memory either: the page offers Connect Chaser.
+                    key = ""; member = ""; rows = []; valid = false
+                    report(Self.keychainReason(status == errSecSuccess ? errSecDecode : status)); return
+                }
+                key = pair[0]; member = pair[1]; savedMember = member
+                valid = false
+                rows = Self.restored(UserDefaults.standard.data(forKey:Self.snapshot).flatMap {
+                    Self.unseal($0, token:key, member:member)
+                } ?? [])
+                handle(body, web:web) // Resume the original restore with the now nonempty key.
             }
-            key = pair[0]; member = pair[1]; savedMember = member
-            valid = false
-            rows = Self.restored(UserDefaults.standard.data(forKey:Self.snapshot).flatMap {
-                Self.unseal($0, token:key, member:member)
-            } ?? [])
-            useKey = key; useMember = member
+            return
         }
         guard !useKey.isEmpty else { report(message); return }
         // The page's click (or Enter, or a submitted date) is the one deliberate action: no second dialog here.

@@ -245,16 +245,15 @@ test('Every page and every Home view animates in, and Home moves its rows, not o
   d.getAnimations().forEach(a => a.finish());
 });
 
-test('Headings keep natural text, icon and width through both directions; only an aria-hidden copy splits', async () => {
+test('Headings slide intact with natural text, icon and width in both directions', async () => {
   for (const [id, heading] of [['lyricsNav','lyricsHeading'],['downloadNav','downloadHeading'],['historyNav','historyHeading'],['updatesNav','settingsHeading'],['homeNav','hubTitle']]) {
     const title = d.getElementById(heading);
     const icon = title.querySelector('svg'), nodes = title.childNodes.length;
-    await sleep(420);   // deliberate: a fast repeat moves its title whole, without the copy
+    await sleep(420);
     click(id);
     const text = title.textContent;
     ok(text.trim() && !title.querySelector('.tracking-word, span') && title.childNodes.length === nodes, id + ': one readable title, never split itself');
-    const copy = d.querySelector('.vfLetters[data-role="in"]');
-    ok(copy && copy.getAttribute('aria-hidden') === 'true' && copy.textContent === text.replace(/\s/g, ''), id + ': its letters move on a hidden copy');
+    wholeSlide(title, id);
     const width = title.getBoundingClientRect().width;
     d.getAnimations().forEach(a => a.finish());
     eq(title.textContent, text, id + ': no text swap at rest');
@@ -1551,7 +1550,7 @@ test('Live resize 1440×900 → 1920×1080 → back: the second column appears a
   await sized(1200, 820);
 });
 
-// ---- Motion: one coordinator (interface.js enter(), leaveView(), letters()) ----
+// ---- Motion: one coordinator (interface.js enter(), leaveView()) ----
 // Script animations only (CSS transitions such as the dock mark are left out), and where their first frame starts.
 const scripted = () => d.getAnimations().filter(a => a.constructor.name === 'Animation' && a.playState !== 'finished' && a.playState !== 'idle');
 const inHome = () => scripted().filter(a => d.getElementById('hubContent').contains(a.effect?.target));
@@ -1579,24 +1578,15 @@ const ends = a => a.effect.getTiming().delay + a.effect.getTiming().duration;
 // No overshoot: a cubic-bezier whose control points stay inside 0–1.
 const calm = a => { const n = /cubic-bezier\(([^)]+)\)/.exec(a.effect.getTiming().easing)?.[1].split(',').map(Number);
   return !n || n.every(v => v >= 0 && v <= 1); };
-// The view being left (newest first: each copy goes in right after the content), and a title's letters in flight.
+// The newest outgoing copy sits immediately after the content.
 const ghost = () => d.querySelector('.vfOutgoing');
 const ghostParts = (g = ghost()) => [...g.shadowRoot.querySelectorAll('#hubHead .hubHeading, #hubContent > :not(#hubHead)')].flatMap(e => e.getAnimations());
-const flight = role => [...d.querySelectorAll(`.vfLetters[data-role="${role}"]`)].at(-1);   // the newest
-// Each letter has two animations: its place (first) and its brightness.
-const move = span => span.getAnimations().find(a => frames(a).some(f => f.transform));
-const glow = span => span.getAnimations().find(a => frames(a).some(f => f.opacity !== undefined));
-const timing = span => move(span).effect.getTiming();
-// The letters in the order they start (ties keep reading order).
-const sequence = role => [...flight(role).children].map(s => ({g: s.textContent, at: timing(s).delay, span: s})).sort((p, q) => p.at - q.at);
-const word = list => list.map(c => c.g).join('');
-// The letters at `ms` into their flight: every letter animation paused there.
-function poseAt(layer, ms) {
-  for (const s of layer.children) for (const a of s.getAnimations()) { a.pause(); a.currentTime = ms; }
-  return Object.fromEntries([...layer.children].map((s, i) => {
-    const style = w.getComputedStyle(s);
-    return [s.textContent + i, {g: s.textContent, ...poseOf(style.transform), o: +style.opacity}];
-  }));
+function wholeSlide(title, label) {
+  ok(!d.querySelector('.vfLetters, .vfLettering'), label + ': no split or transparent title');
+  const slides = scripted().filter(a => a.effect.target.contains(title) && frames(a).some(f => f.transform));
+  eq(slides.length, 1, label + ': one slide for the entire heading');
+  ok(!scripted().some(a => title !== a.effect.target && title.contains(a.effect.target)), label + ': no animated fragments');
+  return slides[0];
 }
 function clean(what) {
   ok(!d.querySelector('.vfLetters, .vfOutgoing, .vfRiseTrail'), what + ': no layer left');
@@ -1636,7 +1626,7 @@ test('Motion: a top tab sweeps in from its own side at once and settles within 0
      'the underline moves at once, 150–180 ms: ' + line.map(a => a.effect.getTiming().duration));
   ok(!ghost(), 'top tabs carry no copy of the page left');
   // The title lands with its content, not after it.
-  ok(Math.max(...[...flight('in').children].map(s => ends(move(s)))) <= Math.max(...right.map(ends)) + 1, 'the title lands with the page');
+  ok(wholeSlide(d.getElementById('lyricsHeading'), 'lyrics') === heading, 'the real title slides');
   finishAll();
   await rest();
   click('downloadNav');   // to the left
@@ -1648,7 +1638,7 @@ test('Motion: a top tab sweeps in from its own side at once and settles within 0
   finishAll();
   await rest();
   click('downloadNav');
-  const far = scripted().filter(a => d.getElementById('downloadTab').contains(a.effect.target) || d.querySelector('.vfLetters')?.contains(a.effect.target));
+  const far = scripted().filter(a => d.getElementById('downloadTab').contains(a.effect.target));
   ok(far.length && Math.max(...far.map(ends)) <= 300, 'the farthest switch lands within 0.3 s: ' + Math.max(...far.map(ends)));
   ok(far.every(a => a.effect.getTiming().duration <= 260), 'a little longer at most');
   // No icon acts out the switch: nothing turns, spins, drops or pops.
@@ -1681,13 +1671,7 @@ test('Motion: Today to a bottom button rises a few px as Today lifts away, text 
   const head = moving.find(a => a.effect.target.matches('#hubHead .hubHeading'));
   ok(head && head.effect.getTiming().delay === 0, 'the heading leads the body, with no start delay');
   ok(Math.max(...moving.map(a => a.effect.getTiming().delay)) <= 30, 'the body follows within 30 ms');
-  // The title's letters rise on their own (its group's text is see-through): 3 px at most, straight up, readable
-  // from the first frame, all bright within 0.15 s and landing with the view.
-  ok(sequence('in').every(c => { const f = firstFrame(move(c.span)); return f.x === 0 && f.y > 0 && f.y <= 3; }), 'the title rises 3 px at most');
-  const upEnd = Math.max(...sequence('in').map(c => c.at + timing(c.span).duration));
-  ok(Math.abs(upEnd - ends(head)) <= 1, 'the title lands with its view: ' + Math.round(upEnd) + ' vs ' + ends(head));
-  ok(sequence('in').every(c => +frames(glow(c.span))[0].opacity >= .3), 'every letter readable on the first frame');
-  ok(sequence('in').every(c => { const t = glow(c.span).effect.getTiming(); return t.delay + t.duration <= 150; }), 'every letter bright within 0.15 s');
+  wholeSlide(d.getElementById('hubTitle'), 'My tasks');
   // Today, as it was, goes up on the same curve.
   const copy = ghost();
   ok(copy, 'the view left moves out');
@@ -1732,12 +1716,7 @@ test('Motion: back to Today reverses it with the same weight, from the button, H
     const parts = ghostParts();
     eq(ghost().shadowRoot.querySelector('#hubTitle').textContent, 'My tasks', how + ': the view left is My tasks');
     ok(parts.every(a => lastFrame(a).y >= 2 && lastFrame(a).y <= 4), how + ': it sinks 2–4 px: ' + parts.map(a => lastFrame(a).y));
-    // Letters: Today's own downward ripple from y; My tasks leaves in the reverse of how it came.
-    eq(word(sequence('in')), 'yadoT', how + ': Today lands from its trailing letter');
-    ok(sequence('in').every(c => frames(move(c.span)).every(f => poseOf(f.transform).x === 0) && firstFrame(move(c.span)).y < 0 && firstFrame(move(c.span)).y >= -3),
-       how + ': each letter comes straight down into its own slot, 3 px at most');
-    eq(word(sequence('out')), 'Mytasks', how + ': My tasks leaves from its leading letter');
-    ok(sequence('out').every(c => lastFrame(move(c.span)).y > 0 && lastFrame(move(c.span)).y <= 3), how + ': downward, 3 px at most');
+    wholeSlide(d.getElementById('hubTitle'), how);
     await landed();
     clean(how);
     ok(underHome(), how + ': the underline is under Home');
@@ -1773,11 +1752,7 @@ test('Motion: bottom to bottom sways sideways in button order on a shallow arc, 
   // The selection mark slides on the same time and curve.
   const mark = d.querySelector('.hubDockMark'), style = w.getComputedStyle(mark);
   ok(/0\.24s/.test(style.transitionDuration) && VIEW_EASE.test(style.transitionTimingFunction), 'the mark keeps pace: ' + style.transitionDuration + ' ' + style.transitionTimingFunction);
-  // Calendar's own title takes the heading's place, from the right: its first letter leads.
-  const period = d.querySelector('#hubGrid .calPeriod');
-  eq([...flight('in').children].map(s => s.textContent).join(''), period.textContent.replace(/\s/g, ''), 'Calendar’s title moves letter by letter');
-  ok(sequence('in').every(c => firstFrame(move(c.span)).x > 0), 'its letters come from the right too');
-  eq(sequence('in')[0].g, period.textContent.trim()[0], 'mirrored: the first letter leads from the right');
+  ok(firstFrame(wholeSlide(d.querySelector('#hubGrid .calPeriod'), 'calendar')).x > 0, 'the period slides from the right');
   await landed();
   await rest();
   dock('Projects').click();   // leftward
@@ -1785,8 +1760,7 @@ test('Motion: bottom to bottom sways sideways in button order on a shallow arc, 
   ok(sway.length && sway.every(a => firstFrame(a).x <= -10 && firstFrame(a).x >= -14), 'leftward comes in from the left');
   ok(ghostParts().every(a => lastFrame(a).x > 6), 'and the view left yields to the right');
   eq(w.getComputedStyle(ghost().shadowRoot.querySelector('#hubHead')).display, 'none', 'Calendar’s copy keeps Calendar’s layout');
-  eq(word(sequence('in')), 'stcejorP', 'from the left the last letter leads');
-  ok(sequence('in').every(c => firstFrame(move(c.span)).x < 0), 'and the letters come from the left');
+  ok(firstFrame(wholeSlide(d.getElementById('hubTitle'), 'projects')).x < 0, 'the heading slides from the left');
   await landed();
   await rest();
   // Into a project and back out sway the same way.
@@ -1802,122 +1776,25 @@ test('Motion: bottom to bottom sways sideways in button order on a shallow arc, 
   clean('after the sways');
 });
 
-test('Motion: lettering lands with its content: readable from the first frame, the tail a touch dim and a few px spread', async () => {
+test('Motion: a multi-word heading slides as one from either side, with no extra animations', async () => {
   await onToday();
-  const title = d.getElementById('downloadHeading');
-  click('downloadNav');   // from the left: Download a video glides right, its last letter leading
-  const layer = flight('in');
-  ok(layer, 'a deliberate switch moves the title letter by letter');
-  const page = scripted().filter(a => d.getElementById('downloadTab').contains(a.effect.target));
-  const ends = [...layer.children].map(s => { const t = timing(s); return t.delay + t.duration; });
-  ok(Math.max(...ends) - Math.min(...ends) < 1, 'every letter lands at the same moment');
-  const start = Math.min(...[...layer.children].map(s => timing(s).delay));
-  eq(start, 0, 'no start delay');
-  const heading = page.find(a => a.effect.target === title);
-  ok(heading && Math.abs(Math.max(...ends) - (heading.effect.getTiming().delay + heading.effect.getTiming().duration)) <= 1,
-     'it lands with its heading: ' + Math.round(Math.max(...ends)));
-  ok(Math.max(...ends) >= 180 && Math.max(...ends) <= 230, 'within 180–230 ms: ' + Math.round(Math.max(...ends)));
-  ok([...layer.children].every(s => { const n = /cubic-bezier\(([^)]+)\)/.exec(timing(s).easing)?.[1].split(',').map(Number);
-    return n && n.every(v => v >= 0 && v <= 1); }), 'no overshoot in its curve');
-  const at = ms => Object.values(poseAt(layer, start + ms));
-  const lead = list => list.at(-1), tail = list => list[0];   // reading order: D … o
-  const first = at(0), early = at(20), mid = at(100), late = at(200), last = at(Math.max(...ends) - start + 5);
-  // It starts with its view (12 px sideways), the spread adding at most 6 px: never dragged away from the content.
-  ok(first.every(c => c.x < 0 && c.x >= -18.5), 'no further out than its view plus 6 px: ' + Math.round(Math.min(...first.map(c => c.x))));
-  // Readable on the first frame: the leading “o” brighter, the tail “D” a touch dimmer.
-  ok(first.every(c => c.o >= .3), 'every letter readable on the first frame: ' + Math.min(...first.map(c => c.o)));
-  ok(lead(first).o >= .55 && lead(first).o > tail(first).o + .15, 'a gradient from the leading letter to the tail: ' + [lead(first).o, tail(first).o]);
-  ok(early.every(c => c.x < 0 && c.y === 0), 'every letter still on the left, straight across');
-  const spread = list => lead(list).x - tail(list).x;   // > 0: the tail further back than the lead
-  ok(spread(early) > 3, 'the tail trails, the spacing open: ' + spread(early));
-  ok(spread(first) <= 6.5, 'tracking capped at 6 px: ' + spread(first));
-  ok(at(150).every(c => c.o === 1), 'by 0.15 s every letter fully bright');
-  ok(spread(mid) >= 0 && spread(mid) < spread(early) / 2, 'the spacing tightens: ' + spread(mid));
-  ok(mid.some(c => c.x < -.5), 'still gliding at 0.1 s');
-  // Never past its place (no bounce), and still by 0.2 s.
-  ok([early, mid, late].every(list => list.every(c => c.x <= .01)), 'never past its slot');
-  ok(late.every(c => Math.abs(c.x) < 1 && c.o === 1), 'by 0.2 s, within 1 px and fully bright');
-  ok(last.every(c => Math.abs(c.x) < .01 && c.o === 1), 'at rest exactly');
-  // The same weight, size and look as the heading itself.
-  const real = w.getComputedStyle(title), copy = w.getComputedStyle(layer);
-  ok(['fontWeight', 'fontSize', 'fontFamily', 'letterSpacing'].every(k => real[k] === copy[k]), 'no weight or size change');
-  // At rest every letter sits on its own glyph.
-  finishAll();
-  const text = title.lastChild, range = d.createRange();
-  let pos = 0, i = 0;
-  for (const g of Array.from(new w.Intl.Segmenter(undefined, {granularity: 'grapheme'}).segment(text.data), s => s.segment)) {
-    range.setStart(text, pos); range.setEnd(text, pos += g.length);
-    if (!g.trim()) continue;
-    const glyph = range.getBoundingClientRect(), span = layer.children[i++].getBoundingClientRect();
-    ok(Math.abs(glyph.left - span.left) < 1 && Math.abs(glyph.top - span.top) < 1, `"${g}" lands on its glyph (${glyph.left},${glyph.top} vs ${span.left},${span.top})`);
-  }
-  await sleep(0);
-  clean('Download');
-  ok(w.getComputedStyle(title).color !== 'rgba(0, 0, 0, 0)', 'the real heading shows again');
-});
-
-test('Motion: lettering is mirrored by direction: from the right the first letter leads and the tail trails to the right', async () => {
-  await onToday();
-  click('lyricsNav');   // from the right: Make captions glides left, “M” leading
-  const layer = flight('in');
-  const start = Math.min(...[...layer.children].map(s => timing(s).delay));
-  eq(sequence('in')[0].g, 'M', 'the first letter starts first');
-  const early = Object.values(poseAt(layer, start + 20));
-  const lead = early[0], tail = early.at(-1);
-  ok(lead.o > tail.o + .1 && tail.o >= .3, `the leading “M” brighter, the tail readable (${lead.o} / ${tail.o})`);
-  ok(early.every(c => c.x > 0) && tail.x - lead.x > 3, 'all to the right, the tail further: ' + [lead.x, tail.x]);
-  const mid = Object.values(poseAt(layer, start + 100));
-  ok(mid.at(-1).x - mid[0].x < (tail.x - lead.x) / 2 && mid.every(c => c.x >= -.01), 'it tightens leftward without passing its place');
-  await landed();
-  clean('mirrored');
-});
-
-test('Motion: display titles move letter by letter; the heading stays one readable heading', async () => {
-  await onToday();
-  const title = d.getElementById('downloadHeading'), children = title.childNodes.length, icon = title.querySelector('svg');
-  const headings = d.querySelectorAll('h1').length;
-  click('downloadNav');
-  const letters = sequence('in');
-  eq(letters.map(c => c.g), ['o', 'e', 'd', 'i', 'v', 'a', 'd', 'a', 'o', 'l', 'n', 'w', 'o', 'D'], 'from the left: video from its last letter, then a, then Download');
-  ok(letters.slice(1).every((c, i) => c.at > letters[i].at) && letters.at(-1).at - letters[0].at <= 40, 'a short ripple, 40 ms at most: ' + letters.map(c => Math.round(c.at)));
-  ok(letters.every(c => firstFrame(move(c.span)).x < 0 && firstFrame(move(c.span)).y === 0), 'sideways, from the left like the page');
-  // One heading: the real one keeps its text, icon and name; only an aria-hidden copy of its letters moves.
-  const layer = flight('in');
-  eq(layer.getAttribute('aria-hidden'), 'true', 'the letters are hidden from assistive tech');
-  eq(w.getComputedStyle(layer).pointerEvents, 'none', 'and never take a click');
-  ok(!title.hasAttribute('aria-hidden') && title.textContent === 'Download a video' && title.childNodes.length === children && title.querySelector('svg') === icon,
-     'the heading itself is untouched');
-  eq(d.querySelectorAll('h1').length, headings, 'no second heading');
-  eq(w.getComputedStyle(title).color, 'rgba(0, 0, 0, 0)', 'its text is see-through while the copy moves: never twice');
-  ok(w.getComputedStyle(icon).color !== 'rgba(0, 0, 0, 0)', 'its icon stays');
-  ok(![...layer.children].some(s => !s.textContent.trim()), 'spaces are not letters');
-  await landed();
-  // Every page's display title, mirrored by the way it comes in.
-  for (const [id, heading, fromRight] of [['lyricsNav', 'lyricsHeading', true], ['historyNav', 'historyHeading', true],
-                                          ['updatesNav', 'settingsHeading', true], ['homeNav', 'hubTitle', false]]) {
+  for (const [id, title, side] of [['downloadNav', 'downloadHeading', -1], ['lyricsNav', 'lyricsHeading', 1]]) {
     await rest();
     click(id);
-    const real = d.getElementById(heading).textContent.trim(), words = real.split(/\s+/);
-    eq([...flight('in').children].map(s => s.textContent).join(''), real.replace(/\s/g, ''), id + ': ' + real + ', every letter');
-    eq(sequence('in')[0].g, fromRight ? real[0] : words.at(-1).at(-1), id + ': the letter facing the way it moves leads');
+    const heading = d.getElementById(title);
+    const slide = wholeSlide(heading, title);
+    ok(firstFrame(slide).x * side > 0 && firstFrame(slide).y === 0, 'slides horizontally from the selected side');
+    eq(lastFrame(slide), {x: 0, y: 0}, 'lands in place');
+    ok(calm(slide) && ends(slide) <= 300, 'no overshoot or long tail');
     await landed();
+    clean(title);
   }
-  // Home's views.
-  for (const name of ['My tasks', 'Projects', 'Services']) {
-    await rest();
-    dock(name).click();
-    eq(word(sequence('in')), [...name.replace(/\s/g, '')].reverse().join(''), name + ': letter by letter, from the trailing end');
-    await landed();
-    dock(name).click();
-    await landed();
-  }
-  clean('after every title');
 });
 
 test('Motion: a fast repeat moves its title whole, in one transform, and still lands within 0.3 s', async () => {
   await onToday();
-  dock('My tasks').click();   // deliberate: letters
-  ok(flight('in'), 'a deliberate arrival has its lettering');
+  dock('My tasks').click();
+  wholeSlide(d.getElementById('hubTitle'), 'My tasks');
   dock('Calendar').click();   // 0 ms later: a fast repeat
   ok(!d.querySelector('.vfLetters'), 'no letters, arriving or leaving');
   ok(!d.querySelector('.vfLettering'), 'the real heading stays visible');
@@ -1934,45 +1811,26 @@ test('Motion: a fast repeat moves its title whole, in one transform, and still l
   // A pause makes the next one deliberate again.
   await rest();
   click('lyricsNav');
-  ok(flight('in'), 'after a pause the lettering is back');
+  wholeSlide(d.getElementById('lyricsHeading'), 'after a pause');
   await landed();
   click('homeNav');
   await landed();
   clean('after the pause');
 });
 
-test('Motion: graphemes stay whole, punctuation settles with its word, long titles land together', async () => {
+test('Motion: accents, emoji, punctuation and long headings stay intact', async () => {
   await onToday();
   const title = d.getElementById('lyricsHeading'), text = title.lastChild, original = text.data;
   try {
-    text.data = 'Café \u{1F469}\u{1F3FD}‍\u{1F4BB} ready.';
-    click('lyricsNav');   // from the right: the first letter leads
-    const letters = sequence('in');
-    eq(letters.length, 11, 'one moving piece per grapheme: ' + letters.map(c => c.g).join('|'));
-    ok(letters.some(c => c.g === 'é') && letters.some(c => c.g === '\u{1F469}\u{1F3FD}‍\u{1F4BB}'), 'an accent and an emoji stay whole');
-    eq(letters[0].g, 'C', 'the leading letter leads');
-    eq(letters.find(c => c.g === '.').at, letters.find(c => c.g === 'y').at, 'the full stop settles with its word');
-    eq(text.data, 'Café \u{1F469}\u{1F3FD}‍\u{1F4BB} ready.', 'never typed out or rearranged');
-    await landed();
-    click('homeNav');
-    await landed();
-    await rest();
-    text.data = 'A deliberately long made-up display title that keeps going for a while';
-    click('lyricsNav');
-    const long = sequence('in');
-    const ends = long.map(c => c.at + timing(c.span).duration);
-    ok(Math.max(...ends) - Math.min(...ends) < 1, 'every letter lands at the same moment');
-    ok(long.at(-1).at - long[0].at <= 40, 'the ripple stays short however long the title');
-    const spreads = long.map(c => Math.abs(firstFrame(move(c.span)).x));
-    ok(Math.max(...spreads) - Math.min(...spreads) <= 6.5, 'the spread is bounded at 6 px: ' + Math.round(Math.max(...spreads) - Math.min(...spreads)));
-    await landed();
-    click('homeNav');
-    await landed();
-    await rest();
-    text.data = 'x'.repeat(95);
-    click('lyricsNav');
-    ok(!flight('in') && scripted().some(a => a.effect.target.matches('#lyricsTab .page-head h1')), 'a title too long to split moves whole');
-    await landed();
+    for (const label of ['Café 👩🏽‍💻 ready.', 'A long title with spaces '.repeat(5)]) {
+      text.data = label;
+      click('lyricsNav');
+      wholeSlide(title, label);
+      ok(title.lastChild === text && text.data === label, 'unchanged text node during the slide');
+      await landed();
+      click('homeNav');
+      await landed();
+    }
   } finally {
     text.data = original;
   }
@@ -2021,7 +1879,7 @@ test('Motion: rapid input retargets from what is on screen and leaves nothing be
   scripted().forEach(a => { a.pause(); a.currentTime = 60; });
   const pose = poseOf(w.getComputedStyle(row).transform);
   ok(pose.y > .5 && pose.y < 4, 'a row is mid-rise: ' + pose.y);
-  ok(flight('in'), 'its title is lettering in');
+  wholeSlide(d.getElementById('hubTitle'), 'mid-rise');
   const heading = d.querySelector('#hubHead .hubHeading'), headPose = poseOf(w.getComputedStyle(heading).transform);
   const todayCopy = ghost();
   dock('Projects').click();   // 60 ms in: a fast repeat
@@ -2052,7 +1910,7 @@ test('Motion: rapid input retargets from what is on screen and leaves nothing be
   // A resize settles everything at once.
   await rest();
   dock('Calendar').click();
-  ok(ghost() && flight('in'), 'a gesture is running');
+  ok(ghost() && inHome().length, 'a gesture is running');
   w.dispatchEvent(new w.Event('resize'));
   ok(!inHome().length, 'a resize lands the view');
   clean('after a resize');
@@ -2095,7 +1953,7 @@ test('Motion: a rapid round trip ending in Escape lands on Home with its underli
   await landed();
 });
 
-test('Motion: no entrance on Chaser results or redraws; a title still landing in place keeps landing', async () => {
+test('Motion: no entrance on Chaser results or redraws; the title settles with the view', async () => {
   await onToday();
   w.webkit = {messageHandlers:{chaser:{postMessage(){}}}};
   const rows = [{key:'chaser:m1',source:'Chaser',title:'Made-up stage check',due:dayKey(0),acknowledged:true}];
@@ -2106,17 +1964,13 @@ test('Motion: no entrance on Chaser results or redraws; a title still landing in
   ok(!d.querySelector('.vfLetters'), 'no title replays');
   dock('Calendar').click();
   const running = new Set(inHome());
-  ok(running.size && flight('in'), 'an entrance is running');
+  ok(running.size, 'an entrance is running');
   w.vfChaserResult({rows:[...rows,{key:'chaser:m3',source:'Chaser',title:'Made-up light check',due:dayKey(3),acknowledged:true}],connected:true,valid:true,message:'Chaser'});
   ok(inHome().every(a => running.has(a)), 'a refresh mid-entrance never starts or replays one');
-  const layer = flight('in');
   w.vf.enterView(0);
   ok(!inHome().length, 'a redraw settles the groups');
-  ok(flight('in') === layer && d.querySelector('.vfLettering'), 'the same title in the same place keeps landing: no snap');
   w.vf.renderHome();
-  ok(!inHome().length && flight('in') === layer, 'a full redraw too, on the newly drawn title');
-  eq(d.querySelectorAll('.vfLettering').length, 1, 'one see-through title');
-  ok(d.querySelector('#hubGrid .calPeriod').classList.contains('vfLettering'), 'the one now on screen');
+  ok(!inHome().length && !d.querySelector('.vfLettering, .vfLetters'), 'redraw leaves the real title in place');
   await landed();
   clean('after a redraw');
   d.querySelector('#hubGrid .calMode')?.click();
@@ -2139,9 +1993,9 @@ test('Motion: a month change glides from its side with its title, quicker than a
   const a = grid.getAnimations()[0];
   ok(a && firstFrame(a).x >= 10 && firstFrame(a).x <= 14 && firstFrame(a).y === 0, 'a later month comes from the right: ' + (a && firstFrame(a).x));
   ok(a.effect.getTiming().duration <= 220 && VIEW_EASE.test(a.effect.getTiming().easing), 'quick, on the same curve');
-  ok(flight('in') && sequence('in').every(c => firstFrame(move(c.span)).x > 0), 'the month title letters come from the right');
-  const ends = [...flight('in').children].map(s => timing(s).delay + timing(s).duration);
-  ok(Math.abs(Math.max(...ends) - a.effect.getTiming().duration) <= 1, 'and land with the month: ' + Math.round(Math.max(...ends)));
+  const monthSlide = wholeSlide(d.querySelector('#hubGrid .calPeriod'), 'month');
+  ok(firstFrame(monthSlide).x > 0, 'the month title comes from the right');
+  eq(monthSlide.effect.getTiming().duration, a.effect.getTiming().duration, 'lands with the grid');
   a.pause();
   a.currentTime = 100;   // part way
   w.vf.slideMonth(grid, -1);

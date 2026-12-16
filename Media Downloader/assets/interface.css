@@ -155,7 +155,7 @@ button, input, select { font: inherit; color: inherit; }
    words. Fields, paths, status messages, transcripts and error details stay selectable and copyable. */
 .topbar, button, summary, label, .toggle, .pager, .rail, .ticks, .metrics, .section-label, img, svg,
 nav, h1, .page-head, .empty-state, .section-head, .hubHeading, #hubDate, .hubGroup, .hubLabel, .calWeekdays,
-.calPeriod, .tab-glider, .vfLetters, .vfOutgoing {
+.calPeriod, .tab-glider, .vfOutgoing {
   -webkit-user-select: none; user-select: none;
 }
 /* Copyable things stay selectable inside any of those: fields, logs and transcripts, status and error text, and
@@ -284,7 +284,6 @@ h2 { font-size: 15px; font-weight: 600; }
 .tabs button.active .tab-icon { opacity: 1; }
 .gear-icon { width: 16px; height: 16px; }
 h1:has(.page-icon) { display: flex; align-items: center; gap: 9px; }
-/* Heading tracking animation: letters are separate only while it plays. */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .empty-state h1:has(.page-icon) { justify-content: center; }
 .page-icon { width: 1.05em; height: 1.05em; color: var(--muted); }
@@ -1226,13 +1225,7 @@ body.tools-running #lyricsNav .tab-icon { color: var(--accent); animation: jobPu
 .login-switch input:disabled { opacity: .5; cursor: default; }
 
 /* Motion layers (made and removed by enter() in interface.js), all hidden from assistive tech and never in the
-   way of a click. A display title in flight: its real heading keeps its place, text and name but goes
-   see-through, and a copy of its letters moves over it, clipped to the workspace. On Home, the view being left:
-   a copy in the content's place (in its own shadow tree, styled there), behind the new view. */
-.vfLettering { color: transparent !important; text-shadow: none !important; }
-.vfLetters { position: fixed; z-index: 6; overflow: hidden; pointer-events: none; contain: layout style; }
-.vfLetters > span { position: absolute; margin: 0; padding: 0; white-space: pre; will-change: transform, opacity;
-  font-synthesis: none; }
+   way of a click. On Home the outgoing view sits behind the new view in a shadow tree. */
 /* Hover and focus: the same smooth deceleration as the views, quick and with no overshoot, at fixed times. */
 button {
   transition: background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .2s ease,
@@ -1240,4 +1233,4 @@ button {
 }
 .tab-label { transition: transform .19s cubic-bezier(.2,.7,.2,1); }
 .vfOutgoing { position: absolute; z-index: -1; margin: 0; pointer-events: none; }
-.quietMotion :is(.vfLetters, .vfOutgoing) { display: none; }
+.quietMotion .vfOutgoing { display: none; }

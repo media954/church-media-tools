@@ -2,6 +2,11 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.39.1: Quiet Chaser startup and whole headings
+
+- Chaser checks the login keychain in the background without opening a password dialog. If access is blocked, use Connect Chaser. A failed save leaves the previous key intact and the new connection works for this session.
+- Tab headings, Home titles and Calendar dates slide together. Rapid month changes keep a single title animation.
+
 ## 1.39.0: Clock on every page, reminders, faster switching
 
 - The time clock sits in the top bar on every page, or in its own row in a small window.

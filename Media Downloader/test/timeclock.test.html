@@ -779,7 +779,10 @@ test('#hubContent 879 and 880 px: the split changes, the clock doesn’t', async
 test('Wide and fullscreen: in the top bar when it fits, the tabs never offset', async () => {
   for (const [width, height] of [[1920, 1080], [2560, 1440]]) {
     await resize(width, height);
-    await sleep(60);
+    // ResizeObserver schedules placement on the next frame. A busy runner may miss a fixed delay.
+    if (width === 2560) await until(() => w.innerWidth === width && w.vf.timeClock.placement === 'bar',
+      'fullscreen resize reaches the clock');
+    else await sleep(60);
     const placement = w.vf.timeClock.placement;
     const bar = rect(q('.topbar')), nav = rect(q('nav.tabs'));
     ok(Math.abs((nav.left + nav.right) / 2 - (bar.left + bar.right) / 2) < 2, width + ': the tabs stay centred');

@@ -5,6 +5,17 @@ import Security
 
 @main struct ChaserTests {
     static func main() {
+        // No credentials or actual Keychain items are used.
+        var before: DarwinBoolean = false, after: DarwinBoolean = false
+        precondition(SecKeychainGetUserInteractionAllowed(&before) == errSecSuccess)
+        let denied = Chaser.silentKeychain {
+            var inside: DarwinBoolean = true
+            precondition(SecKeychainGetUserInteractionAllowed(&inside) == errSecSuccess && !inside.boolValue)
+            return Chaser.silentKeychain { errSecInteractionNotAllowed }
+        }
+        precondition(denied == errSecInteractionNotAllowed)
+        precondition(SecKeychainGetUserInteractionAllowed(&after) == errSecSuccess && after.boolValue == before.boolValue)
+        precondition(Chaser.keychainReason(denied).contains("Connect Chaser"))
         let snapshot = Chaser.seal([["title":"Sound check"]], token:"test", member:"U1")!
         precondition(Chaser.unseal(snapshot, token:"test", member:"U1")?.first?["title"] as? String == "Sound check")
         precondition(Chaser.unseal(snapshot, token:"other", member:"U1") == nil)

@@ -187,8 +187,8 @@ const ENTRANCE = {
      out at rest. Never through Today, never a vertical launch.
    Short and quiet: top switches 200–230 ms, Home's 220–260 ms, no start delay, a 30 ms ripple at most, and the
    whole gesture (distance, ripple and title included) lands within CAP. Content is half visible on the first
-   frame, moves at once and decelerates: no bounce, no overshoot. Sideways it travels 12 px, up and down 4 px (and
-   text never moves twice: a title's letters move instead of its group). On a deliberate switch Home's three carry
+   frame, moves at once and decelerates: no bounce, no overshoot. Headings slide intact with their groups,
+   12 px sideways or 4 px vertically. On a deliberate switch Home's three gestures carry
    the view being left (a fast repeat doesn't): leaveView() copies what is on screen before the redraw, and
    enter() moves the copy out (inert and hidden from assistive tech, like every layer here) on the same curve. A
    newer gesture starts from what is on screen; resize, reduced motion or a redraw settle all. Times are in ms and travel in px; nothing depends on a speed setting. */
@@ -202,51 +202,25 @@ const GESTURE = {
 };
 // Farther apart, a touch longer: 4% for each step past the neighbour, at most 8% (still inside CAP).
 const reach = span => 1 + Math.min(2, Math.max(0, (span || 1) - 1)) * .04;
-// A switch this soon after the last one is a fast repeat: its title moves whole with its group (one transform,
-// no letters measured or animated), and on Home the view left goes at once, without a copy.
+// On fast repeats Home skips the outgoing copy.
 const REPEAT = 400;
 let lastGesture = -Infinity;
 const fastRepeat = () => performance.now() - lastGesture < REPEAT;
-/* Display titles move letter by letter on a deliberate arrival: one per page and view (Download a video, Make
-   captions, Download history, Settings; on Home: Today, My tasks, Projects or the open project, Services, and
-   Calendar's month or week title). The title is readable from the first frame and lands with its content, at the
-   same moment. The letter at the front of the motion leads, brighter, while the tail starts a little dimmer and a
-   few px further back; the spacing tightens until every letter lands on its measured glyph, all together, slowing
-   to a stop (no bounce, no snap). Mirrored by direction: coming from the left the last letter leads, from the
-   right the first. Up and down, a title drifts 3 px and the ripple runs from the trailing letter. Punctuation
-   keeps the place of the letter beside it. The real heading never changes (text, icon, width, weight, accessible
-   name); it is only see-through while an aria-hidden copy of its letters moves over it. Other text never splits. */
-const TITLES = {download: '#emptyState:not(.hidden) #downloadHeading', home: '#hubTitle, #hubGrid .calPeriod',
-                lyrics: '#lyricsHeading', history: '#historyHeading', updates: '#settingsHeading'};
-const LETTERS = {
-  stagger: 24,       // ms the tail starts after the lead (every letter still lands with the content)
-  track: .04,        // the starting spread: extra space, as a share of each letter's distance from the lead
-  trackMost: 6,      // px: the most that spread adds behind the lead
-  rise: 3,           // px up or down
-  lit: .6,           // the leading letter's opacity on the first frame (the tail's: lit - dim)
-  dim: .25,
-  brightLead: 50,    // ms until the leading letter is fully bright
-  brightTail: 140,   // ms until the tail is
-  ease: 'cubic-bezier(.2,.65,.25,1)',       // the content's curve
-  fade: 'cubic-bezier(.3,.55,.4,1)',
-  leave: 'cubic-bezier(.4,.1,.6,1)',
-  most: 90,          // a longer title moves whole, with its group
-};
 function enterPage(name, from) {
   const span = TABS.indexOf(name) - TABS.indexOf(from);
-  enter(ENTRANCE[name](), from ? {kind: 'sweep', direction: span > 0 ? 1 : -1, span: Math.abs(span)} : null, name);
+  enter(ENTRANCE[name](), from ? {kind: 'sweep', direction: span > 0 ? 1 : -1, span: Math.abs(span)} : null);
 }
 // Within Home only the view's own content moves: the header's tools and New task stay put.
 // enterView(0) settles (render() calls it after every redraw: a refresh, a filter edit or new data never
-// replays an entrance, though a title still landing in the same place keeps landing); a number is a sideways
+// replays an entrance); a number is a sideways
 // sweep; {kind, direction, span} is one of Home's gestures, right after leaveView() took the view being left
 // (dashboard.js open()).
 const HOME_SWITCH = HOME_VIEW;
 window.vf.enterView = how => {
   if (page !== 'home') return;
-  if (!how) { settleMotion(true); return; }
+  if (!how) { settleMotion(); return; }
   if (typeof how !== 'object') how = {kind: 'sweep', direction: Math.sign(how)};
-  enter(HOME_SWITCH, how, 'home');
+  enter(HOME_SWITCH, how);
 };
 window.vf.leaveView = () => {
   leaving = null;
@@ -255,52 +229,31 @@ window.vf.leaveView = () => {
   // A fast repeat carries no copy (it would cost the next frame 10–30 ms of style and layout for a view that is
   // already on its way out): the view left simply goes, as a top tab's does.
   leaving = fastRepeat() ? null : capture();
-  // What is still on its way out fades from where it is (anything older goes: never a pile of copies). A title
-  // still arriving hands its letters to the copy.
+  // Fade the outgoing view from its current position and remove older copies.
   for (const layer of retiring) { clearTimeout(layer.vfTimer); layer.remove(); }
   retiring = [];
-  for (const layer of [...layers]) (layer.dataset.role === 'in' ? drop : retire)(layer);
+  layers.forEach(retire);
   layers = [];
   // The gesture right after the redraw takes the copy; nothing else may.
   queueMicrotask(() => { leaving = null; carried = null; });
 };
 // Stop every entrance where it is headed and take away every layer: on interruption, resize and reduced motion.
-// `soft` (a redraw of the same view) keeps a title still landing when it is the same title in the same place.
-function settleMotion(soft = false) {
+function settleMotion() {
   const running = entrance;
   entrance = [];
   running.forEach(a => a.cancel());
-  for (const layer of [...layers]) if (!(soft && stillLanding(layer))) drop(layer);
+  layers.forEach(drop);
   // The redraw between leaveView() and its gesture settles too: what is fading out then keeps fading.
   if (!leaving) {
     for (const layer of retiring) { clearTimeout(layer.vfTimer); layer.remove(); }
     retiring = [];
   }
 }
-// The heading may be a new element after a redraw (Calendar draws its own): the see-through moves to it.
-function stillLanding(layer) {
-  if (!layer.classList.contains('vfLetters') || layer.dataset.role !== 'in' || !layer.vfName) return false;
-  const now = [...document.querySelectorAll(TITLES[layer.vfName] || ':not(*)')].find(t => t.getClientRects().length);
-  if (!now || now.textContent !== layer.vfText) return false;
-  const box = now.getBoundingClientRect(), was = layer.vfBox;
-  if (!was || Math.abs(box.left - was.left) > .5 || Math.abs(box.top - was.top) > .5 || Math.abs(box.width - was.width) > .5) return false;
-  if (now !== layer.vfTitle) {
-    layer.vfTitle.classList.remove('vfLettering');
-    layer.vfTitle = now;
-    now.classList.add('vfLettering');
-  }
-  return true;
-}
 window.vf.settleMotion = () => settleMotion();
 addEventListener('resize', () => settleMotion());
-// Letters are pinned to the window: scrolling by hand while they move lands them at once.
-const landLetters = () => { if (layers.length) layers.filter(l => l.classList.contains('vfLetters')).forEach(drop); };
-addEventListener('wheel', landLetters, {passive: true});
-addEventListener('touchmove', landLetters, {passive: true});
 function drop(layer) {
   clearTimeout(layer.vfTimer);
   layer.remove();
-  layer.vfTitle?.classList.remove('vfLettering');
   layers = layers.filter(l => l !== layer);
 }
 // Quickly out from wherever it is now (a newer gesture took over), then gone.
@@ -332,7 +285,7 @@ function poses() {
   }
   return visible;
 }
-function enter(selectors, how, name) {
+function enter(selectors, how) {
   // Read first: on Home leaveView() read them before the redraw (which settles everything); a part still on screen
   // (Home's heading) carries on from there instead of jumping back to its start.
   const visible = poses();
@@ -343,7 +296,6 @@ function enter(selectors, how, name) {
   const out = g ? leaving : null;
   if (g) leaving = null;
   if (still() || !g) return;
-  const repeat = fastRepeat();
   lastGesture = performance.now();
   const view = $('workspace').getBoundingClientRect();
   const candidates = new Set(document.querySelectorAll(selectors.join(',')));
@@ -357,7 +309,6 @@ function enter(selectors, how, name) {
     const box = element.getBoundingClientRect();
     if (box.height && box.top < view.bottom && box.bottom > view.top) blocks.push({element, box});
   }
-  const title = repeat ? null : readTitle(name);
   // Groups whose tops are within 12 px start together, from the top: the heading leads.
   blocks.sort((a, b) => a.box.top - b.box.top);
   const rows = [];
@@ -382,8 +333,6 @@ function enter(selectors, how, name) {
     }
   });
   if (out) leave(out, g, time, -x * g.out, -y * g.out, arc);
-  // The title lands with its content: the same start and the same length.
-  if (title) letters(title, 'in', {x, y}, g.lead, name, title.title, time);
 }
 // Keyframes from one pose to another in seven steps: a straight line plus `arc` px that is gone at the resting end
 // (arriving: the end; leaving: the start), so the path levels out into place. Opacity is done by about half way.
@@ -395,8 +344,7 @@ function arcPath(x0, y0, x1, y1, arc, o0, o1, arriving) {
   });
 }
 
-/* Read, before Home redraws: its content as it looks now (anything mid-gesture where it is on screen) and its
-   title's letters (still arriving: where they are). Then a copy, not yet in the page. It will live in a shadow
+/* Before Home redraws, copy the visible content in its current pose. The copy will live in a shadow
    tree under the same ids and classes as Home, so it looks the same, while the page, its scripts and
    getElementById or querySelector never find it (and no radio group or label reaches into it). Only what is on
    screen is copied whole: rows above or below the visible part stay as empty boxes of the same size, so a long
@@ -412,11 +360,6 @@ function capture() {
     const style = getComputedStyle(target);
     poses.set(target, [style.transform, style.opacity]);
   }
-  const flying = layers.find(l => l.dataset.role === 'in' && content.contains(l.vfTitle) && l.vfTitle.textContent === l.vfText);
-  const title = flying ? {...flying.vfRead, chars: flying.vfRead.chars.map((c, i) => {
-    const style = getComputedStyle(flying.children[i]);
-    return {...c, pose: {transform: style.transform, opacity: +style.opacity}};
-  })} : readTitle('home');
   const style = getComputedStyle(content);
   const box = {top: content.offsetTop, left: content.offsetLeft, width: content.offsetWidth, height: content.offsetHeight,
                scroll: content.scrollTop, pad: (parseFloat(style.paddingRight) || 0) + content.offsetWidth - content.clientWidth};
@@ -428,7 +371,6 @@ function capture() {
     if (r.height && (r.bottom < seen.top - 60 || r.top > seen.bottom + 60)) { far.set(row, r.height); last = row; }
   }
   // One walk: each node copied on its own, a far row as an empty stand-in (its contents are never cloned).
-  let titleCopy = null;
   const copy = node => {
     const twin = node.cloneNode(false);
     if (node.nodeType !== 1) return twin;
@@ -440,14 +382,12 @@ function capture() {
     }
     const pose = poses.get(node);
     if (pose) Object.assign(twin.style, {transform: pose[0], opacity: pose[1]});
-    if (title && node === title.title) titleCopy = twin;
     for (let child = node.firstChild; child; child = child.nextSibling) twin.appendChild(copy(child));
     return twin;
   };
   const clone = copy(content);
-  if (!titleCopy) for (const node of clone.querySelectorAll('.vfLettering')) node.classList.remove('vfLettering');
   copyStyles();
-  return {clone, box, title: titleCopy && title, titleCopy,
+  return {clone, box,
           home: $('homeTab').className, workspace: $('workspace').className};
 }
 // The page's own rules for the copy's shadow tree: built once, again only when a stylesheet changes. In the copy
@@ -500,123 +440,13 @@ function leave(out, g, time, ex, ey, arc) {
   const anims = parts.filter(([part]) => part).map(([part, delay]) =>
     part.animate(frames, {duration: span, delay, easing: g.ease, fill: 'both'}));
   hold(host, anims, span + g.gap);
-  if (out.title) letters(out.title, 'out', {x: ex, y: ey}, 0, '', out.titleCopy, span);
-}
-
-const segmenter = window.Intl?.Segmenter ? new Intl.Segmenter(undefined, {granularity: 'grapheme'}) : null;
-const graphemes = text => segmenter ? Array.from(segmenter.segment(text), s => s.segment) : Array.from(text);
-const LOOK = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontStretch', 'fontVariant', 'fontFeatureSettings',
-              'fontVariationSettings', 'fontKerning', 'letterSpacing', 'color', 'textShadow', 'webkitFontSmoothing'];
-// Read: the page's display title, each visible grapheme's box and word, and how the title is drawn.
-function readTitle(name) {
-  const title = [...document.querySelectorAll(TITLES[name] || ':not(*)')]
-    .find(t => t.getClientRects().length);
-  if (!title) return null;
-  const chars = [], range = document.createRange();
-  const walk = document.createTreeWalker(title, NodeFilter.SHOW_TEXT);
-  let word = -1, apart = true;
-  for (let node; (node = walk.nextNode());) {
-    let at = 0;
-    for (const g of graphemes(node.data)) {
-      const start = at;
-      at += g.length;
-      if (!g.trim()) { apart = true; continue; }
-      if (apart) word++;
-      apart = false;
-      range.setStart(node, start);
-      range.setEnd(node, at);
-      const box = range.getBoundingClientRect();
-      if (box.width || box.height) chars.push({g, word, letter: /[\p{L}\p{N}]/u.test(g), box});
-      if (chars.length > LETTERS.most) return null;   // a very long title moves whole, with its group
-    }
-  }
-  if (!chars.length) return null;
-  const style = getComputedStyle(title), look = {};
-  for (const key of LOOK) if (style[key]) look[key] = style[key];
-  return {title, chars, look, box: title.getBoundingClientRect(), clip: $('workspace').getBoundingClientRect()};
-}
-// Each letter's place behind the one leading: `d` (sideways: px behind the front letter of its own line; up and
-// down: steps along the ripple) and `r`, from 0 (the leader) to 1 (the tail). Sideways the front is the letter
-// facing the way the title moves; up and down the ripple runs from the trailing letter arriving and from the
-// leading one leaving. Punctuation takes the place of the letter beside it in its word.
-function rank(chars, x, y, arriving) {
-  const sideways = Math.abs(x) > Math.abs(y);
-  if (sideways) {
-    const toward = arriving ? -Math.sign(x) : Math.sign(x), lines = new Map();
-    for (const c of chars) {
-      c.mid = c.box.left + c.box.width / 2;
-      const key = Math.round(c.box.top);
-      lines.set(key, toward > 0 ? Math.max(lines.get(key) ?? -Infinity, c.mid) : Math.min(lines.get(key) ?? Infinity, c.mid));
-    }
-    for (const c of chars) c.d = Math.abs(lines.get(Math.round(c.box.top)) - c.mid);
-  } else {
-    chars.forEach((c, i) => { c.d = arriving ? chars.length - 1 - i : i; });
-  }
-  chars.forEach((c, i) => {
-    if (c.letter) return;
-    let near;
-    for (let step = 1; !near && step < chars.length; step++)
-      near = [chars[i - step], chars[i + step]].find(n => n?.letter && n.word === c.word);
-    if (near) c.d = near.d;
-  });
-  const most = Math.max(...chars.map(c => c.d)) || 1;
-  for (const c of chars) c.r = c.d / most;
-  return {sideways, most};
-}
-/* A title's letters on their own aria-hidden layer, each over its slot in the real heading (which goes see-through
-   meanwhile). Each letter has two animations: its place (the same curve and landing moment for all, the tail
-   starting a little later and further back) and its brightness (the leader bright almost at once, the tail a
-   little later). Arriving: from the gesture's start to rest, readable from the first frame. Leaving (`owner` is
-   the copy's heading): from rest, or from where an arriving letter was, out the way the view goes, the front
-   first, spreading as it fades. `time`: ms until every letter has landed (or gone), the length of its content's
-   motion. */
-function letters(read, role, {x, y}, base, name, owner = read.title, time = GESTURE.sweep.time) {
-  const arriving = role === 'in';
-  const chars = read.chars.map(c => ({...c}));
-  const {sideways, most} = rank(chars, x, y, arriving);
-  const spread = sideways ? Math.sign(x) * Math.min(LETTERS.track, LETTERS.trackMost / most) : 0;
-  const dy = sideways || !y ? 0 : Math.sign(y) * Math.min(Math.abs(y), LETTERS.rise);
-  const dx = sideways ? x : 0;
-  const settle = time;
-  const layer = document.createElement('div');
-  layer.className = 'vfLetters';
-  layer.dataset.role = role;
-  layer.setAttribute('aria-hidden', 'true');
-  const {clip} = read;
-  Object.assign(layer.style, read.look, {left: clip.left + 'px', top: clip.top + 'px', width: clip.width + 'px', height: clip.height + 'px'});
-  document.body.append(layer);
-  const rest = 'translate(0px, 0px)', anims = [];
-  for (const c of chars) {
-    const span = document.createElement('span');
-    span.textContent = c.g;
-    Object.assign(span.style, {left: c.box.left - clip.left + 'px', top: c.box.top - clip.top + 'px', lineHeight: c.box.height + 'px'});
-    layer.append(span);
-    // Arriving the tail starts further back (the spread); leaving the front goes further (it spreads out).
-    const away = `translate(${(dx + spread * (arriving ? c.d : most - c.d)).toFixed(2)}px, ${dy}px)`;
-    const late = Math.min(LETTERS.stagger * c.r, settle / 4) * (arriving ? 1 : .5);
-    const from = c.pose?.transform && c.pose.transform !== 'none' ? c.pose.transform : arriving ? away : rest;
-    anims.push(span.animate([{transform: from}, {transform: arriving ? rest : away}],
-      {duration: settle - late, delay: base + late, easing: arriving ? LETTERS.ease : LETTERS.leave, fill: 'both'}));
-    const lit = c.pose ? c.pose.opacity : arriving ? LETTERS.lit - LETTERS.dim * c.r : 1;
-    const fade = arriving ? LETTERS.brightLead + (LETTERS.brightTail - LETTERS.brightLead) * c.r : settle * (.5 + .4 * c.r);
-    anims.push(span.animate([{opacity: lit}, {opacity: arriving ? 1 : 0}],
-      {duration: fade, delay: base + (arriving ? 0 : late), easing: LETTERS.fade, fill: 'both'}));
-  }
-  layer.vfTitle = owner;
-  layer.vfRead = read;
-  layer.vfText = owner.textContent;
-  layer.vfName = arriving ? name : '';
-  layer.vfBox = read.box;
-  owner.classList.add('vfLettering');
-  hold(layer, anims, base + settle);
 }
 
 /* Small moves for everyday controls, on the same curve and shorter. Both start once the current redraw is over
    (which settles motion), and the next input settles them.
    - vf.slideMonth(element, direction): Calendar calls it right after drawing another month or week (1 = later,
      coming from the right; -1 = earlier). The element (its grid or weeks) glides 12 px into place and the period
-     title letters in the same way, landing together, quicker than a page's. Clicked again soon after, the title
-     moves whole (one transform).
+     title slides as one, landing with the grid.
    - vf.settleIn(elements): inner content swapped in place (a filter's results, a section that opened): a 3 px
      lift and fade. */
 const NUDGE = {month: {x: 12, time: 200, title: 10}, inner: {y: 3, time: 180}};
@@ -631,17 +461,14 @@ window.vf.slideMonth = (element, direction = 1) => queueMicrotask(() => {
     : {transform: `translate(${NUDGE.month.x * side}px, 0px)`, opacity: .4};
   const rest = {transform: 'translate(0px, 0px)', opacity: 1};
   entrance.push(element.animate([start, rest], {duration: NUDGE.month.time, easing: VIEW_EASE, fill: 'backwards'}));
-  for (const layer of [...layers]) if (layer.classList.contains('vfLetters') && layer.vfName === 'home') drop(layer);
-  const repeat = fastRepeat();
   lastGesture = performance.now();
-  if (repeat) {
-    const period = [...document.querySelectorAll('#hubGrid .calPeriod')].find(t => t.getClientRects().length);
-    if (period) entrance.push(period.animate([{transform: `translate(${NUDGE.month.title * side}px, 0px)`, opacity: .6}, rest],
+  const period = [...document.querySelectorAll('#hubGrid .calPeriod')].find(t => t.getClientRects().length);
+  if (period && !element.contains(period)) {
+    // Repeated calls can reuse the same heading. Keep only one slide on it.
+    period.getAnimations().forEach(a => a.cancel());
+    entrance.push(period.animate([{transform: `translate(${NUDGE.month.title * side}px, 0px)`, opacity: .6}, rest],
       {duration: NUDGE.month.time, easing: VIEW_EASE, fill: 'backwards'}));
-    return;
   }
-  const title = readTitle('home');
-  if (title) letters(title, 'in', {x: NUDGE.month.title * side, y: 0}, 0, 'home', undefined, NUDGE.month.time);
 });
 window.vf.settleIn = targets => queueMicrotask(() => {
   if (still()) return;
