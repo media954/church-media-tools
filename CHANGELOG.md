@@ -2,6 +2,10 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.39.4: Long lists keep their place while leaving
+
+- A scrolled list keeps its scroll as it slides away, even when the first frame is slow.
+
 ## 1.39.3: Chaser reconnects after unlock
 
 - After a lock or sleep, Chaser reconnects on its own once the Mac is unlocked: no reopening, no Connect Chaser.

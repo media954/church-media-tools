@@ -432,7 +432,16 @@ function leave(out, g, time, ex, ey, arc) {
   root.append(workspace);
   $('hubContent').after(host);
   // Its scroll is set as the frame is drawn, never in between writes here (that forced a layout of the copy).
-  if (box.scroll) requestAnimationFrame(() => { clone.scrollTop = box.scroll; });
+  // A copy not laid out yet clamps the scroll to 0 (a slow first frame): try again for a few frames until it takes.
+  if (box.scroll) {
+    let tries = 0;
+    const keep = () => {
+      if (!clone.isConnected) return;
+      clone.scrollTop = box.scroll;
+      if (Math.abs(clone.scrollTop - box.scroll) > 1 && ++tries < 4) requestAnimationFrame(keep);
+    };
+    requestAnimationFrame(keep);
+  }
   const head = clone.querySelector('#hubHead');
   const span = time * .8, frames = arcPath(0, 0, ex, ey, arc, 1, 0, false);
   const parts = [[head?.querySelector('.hubHeading'), 0],

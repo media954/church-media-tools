@@ -1859,7 +1859,8 @@ test('Motion: a long, scrolled list leaves as it looked: its scroll kept, far ro
     ok([...copy.querySelectorAll('.hubRow')].some(r => !stands.some(e => e.contains(r)) && /Made-up long-list task/.test(r.textContent)),
        'rows on screen are copied whole');
     ghostParts().forEach(a => a.pause());   // held while it is checked (a slow first frame could end its short flight)
-    await new Promise(r => w.requestAnimationFrame(() => r()));
+    // Set as frames are drawn: within a few frames even when the first one is slow (as on CI).
+    for (let i = 0; i < 4 && Math.abs(copy.scrollTop - scroll) > 1; i++) await new Promise(r => w.requestAnimationFrame(() => r()));
     ok(Math.abs(copy.scrollTop - scroll) <= 1, `the copy keeps the scroll (${copy.scrollTop} vs ${scroll})`);
     await landed();
     clean('after a long list');
