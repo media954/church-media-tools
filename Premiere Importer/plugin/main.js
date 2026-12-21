@@ -28,6 +28,7 @@ const LOOK_VERSION = 3;
 const REPORT_KEY = 'mediaTools.styledCaptions.lastImport';
 const TEST_KEY = 'mediaTools.styledCaptions.lastTest';
 const RESUME_KEY = 'mediaTools.styledCaptions.resume';         // the import that can carry on, across closing the panel
+const PICK_KEY = 'mediaTools.styledCaptions.lastPick';         // the last import on a picked track: {id, track}
 const LEFTOVER_KEY = 'mediaTools.styledCaptions.leftovers';    // graphics a failed try couldn't take out: {id, track, frame, name}
 const PLACED_KEY = 'mediaTools.styledCaptions.placed';         // every checked caption: {id: {track, cues: {index: [start, end ticks, Premiere's name]}}}
 const AUDIO_KEY = 'mediaTools.styledCaptions.lastAudio';       // the last Transcribe timeline audio report
@@ -62,8 +63,11 @@ function cepPath(kind) {
   return path.charAt(0) === '/' ? path : '/' + path;
 }
 
+// A value as a script literal in plain ASCII: evalScript can garble other characters on the way (é, ’, emoji).
+const asciiJson = v => JSON.stringify(v).replace(/[\u007f-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+
 function host(fn, arg) {
-  const literal = arg === undefined ? '' : JSON.stringify(arg).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+  const literal = arg === undefined ? '' : asciiJson(arg);
   return new Promise((resolve, reject) => {
     window.__adobe_cep__.evalScript(`MT.${fn}(${literal})`, raw => {
       let answer;
@@ -77,6 +81,7 @@ function host(fn, arg) {
       const err = new Error(answer && answer.error ? answer.error : 'Premiere reported an unknown error.');
       if (answer && answer.code) err.code = answer.code;
       if (answer && Array.isArray(answer.params)) err.params = answer.params;
+      if (answer && answer.at !== undefined) err.at = answer.at;
       reject(err);
     });
   });
@@ -87,7 +92,7 @@ function host(fn, arg) {
 function loadHost() {
   return new Promise(resolve => {
     const file = cepPath('extension').replace(/\\/g, '/') + '/host.jsx';
-    window.__adobe_cep__.evalScript(`$.evalFile(${JSON.stringify(file)})`, () => resolve());
+    window.__adobe_cep__.evalScript(`$.evalFile(${asciiJson(file)})`, () => resolve());
   });
 }
 
@@ -98,7 +103,7 @@ let shownKey = null;        // the sequence the header names, so Add never write
 let busy = '';              // '' | 'adding' | 'testing': one thing at a time
 let stopRequested = false;
 let chosenWords = C.DEFAULTS.maxWords;   // the editor's own setting, kept while a style locks the count
-let resume = null;          // {id, done, total}: a stopped or failed import that can safely carry on
+let resume = null;          // {id, done, total, track}: a stopped or failed import that can safely carry on
 let resumeChecked = '';    // the import and timeline the resume count was last checked against
 let rebuild = null;         // an import id whose captions track may be made again from its SRT (CEP)
 let lastReport = '';
@@ -282,13 +287,29 @@ function makePlan(info, look, captions, words) {
           over: picked.parsed.timing === 'cue' && look.cueMode === 'keep' ? C.overLimit(captions, words) : 0};
 }
 
-function importIdFor(info, look, words, offset) {
+function idWithTrack(info, look, words, offset, pick) {
   const settings = {preset: look.preset, words, cueMode: look.cueMode, offset, sequence: String(info.guid)};
   if (look.output !== 'graphics') settings.output = look.output;   // older ids stay as they were
   else if (look.colour && look.colour !== 'style') settings.colour = C.textColour(look).hex;
-  const pick = look.output === 'graphics' ? trackChoice() : null;
   if (pick !== null) settings.track = pick;   // the same captions on another track are another import
   return C.importId(picked.text, settings);
+}
+
+/* The track the editor picked for these captions, or null for Next empty. The menu goes back to Next empty once
+   the picked track has clips (ours), so the pick is kept with the resume and last-pick records: a retry carries on
+   on that track, and Add again after it finished says they're already there. */
+function pickedTrack(info, look, words, offset) {
+  if (look.output !== 'graphics') return null;
+  const pick = trackChoice();
+  if (pick !== null) return pick;
+  for (const record of [resume, stored(PICK_KEY, null)]) {
+    if (record && Number.isInteger(record.track) && record.id === idWithTrack(info, look, words, offset, record.track)) return record.track;
+  }
+  return null;
+}
+
+function importIdFor(info, look, words, offset) {
+  return idWithTrack(info, look, words, offset, pickedTrack(info, look, words, offset));
 }
 
 // "Where the audio is" is offered only for captions made from the timeline's audio.
@@ -357,6 +378,8 @@ function render() {
   if (seq && captions) {
     try { plan = makePlan(seq, look, captions, words); } catch (e) { reason = e.message; }
   }
+  const kept = plan && trackChoice() === null ? pickedTrack(seq, look, words, plan.offset) : null;
+  if (kept !== null) show('trackNote', `Goes on V${kept + 1}, where these captions went before.`);
   show('startTime', seq && look.placement === 'playhead'
     ? `Starts at ${C.timecode(seq.playheadFrame, seq.tpf, seq.zeroFrames)}, where the playhead is now.`
     : seq && look.placement === 'audio'
@@ -383,8 +406,8 @@ function render() {
   for (const id of ['choose', 'change', 'preset', 'colour', 'output', 'maxWords', 'split', 'placement', 'testInsert', 'testGo',
                     'addStyle', 'updateStyle', 'renameStyle', 'removeStyle', 'styleSave', 'track']) $(id).disabled = !!busy;
   $('addStyle').disabled = $('updateStyle').disabled = !!busy || readingLook;
-  $('fromAudio').disabled = !!busy || transcribing || !inPremiere;
-  $('fromAudio').textContent = transcribing ? 'Transcribing…' : 'Transcribe timeline audio';
+  $('fromAudio').disabled = !!busy || (transcribing && !handoffWaiting) || handoffStop || !inPremiere;
+  $('fromAudio').textContent = handoffWaiting ? 'Stop waiting' : transcribing ? 'Transcribing…' : 'Transcribe timeline audio';
   setHidden($('reloadAudio'), transcribing || !(stored(HANDOFF_KEY, null) || {}).id);
   $('reloadAudio').disabled = !!busy || !inPremiere;
   if (!busy) $('maxWords').disabled = false;
@@ -1262,10 +1285,20 @@ async function insertCaptionCep(run, index, frames, name) {
     }, ctx);
   }
   const path = await step(attempt, 'template', () => captionFile(run, frames.text, index), ctx);
-  const placed = await step(attempt, 'insert', () => host('insert', {path, ticks: String(C.ticks(frames.start, info.tpf)), track: track.index}), ctx);
+  const placed = await step(attempt, 'insert', async () => {
+    try {
+      return await host('insert', {path, ticks: String(C.ticks(frames.start, info.tpf)), end: String(C.ticks(frames.end, info.tpf)),
+                                   track: track.index, id: run.fileId});
+    } catch (e) {
+      // Another clip where this caption goes: importMGT would cut into it, so it's refused, as the UXP plugin does.
+      if (e.code !== 'occupied') throw e;
+      throw problem(`V${track.index + 1} has a clip at ${C.timecode(Math.round(Number(e.at) / info.tpf), info.tpf, info.zeroFrames)} that isn’t one `
+        + 'of these captions, where one of them goes. Move or delete it, then click Add again.', 'track');
+    }
+  }, ctx);
   const takeOut = async err => {
     try { await host('remove'); err.cleanup = 'the half-made graphic was taken out again'; }
-    catch (c) { err.cleanup = `couldn’t take the half-made graphic out: ${C.errorInfo(c).message}`; err.leftover = true; }
+    catch (c) { err.cleanup = `couldn’t take the half-made graphic out: ${C.errorInfo(c).message}`; err.leftover = {frame: frames.start}; }
     return err;
   };
   if (ctx.first) {
@@ -1276,9 +1309,8 @@ async function insertCaptionCep(run, index, frames, name) {
     noteStep(attempt, 'track', true, `V${track.index + 1} gained the graphic`);
   }
   try {
-    const set = await step(attempt, 'text', () => host('fill', {baked: true, end: String(C.ticks(frames.end, info.tpf)), name,
-      first: ctx.first || !!run.testing,
-      colour: run.colour && run.colour.custom ? C.rgb(run.colour.hex) : null}), ctx);
+    const set = await step(attempt, 'text', () => host('fill', {end: String(C.ticks(frames.end, info.tpf)), name,
+      first: ctx.first || !!run.testing}), ctx);
     if (set.raw) run.sample = set.raw;
     if (ctx.first && set.colour) noteStep(attempt, 'colour', true, `${run.colour.label} through ${set.colour}`);
     await step(attempt, 'readback', async () => {
@@ -1576,7 +1608,8 @@ async function addCaptions() {
       throw problem(`The two styles were made in Premiere 27, and Premiere ${major} can’t place them. Update Premiere, or set `
         + `Add as to ${env.kind === 'cep' ? 'Captions track' : 'SRT file to import'} to add the captions here.`, 'preflight');
     }
-    id = importIdFor(info, look, words, plan.offset);
+    attempt.pick = pickedTrack(info, look, words, plan.offset);
+    id = idWithTrack(info, look, words, plan.offset, attempt.pick);
     if (look.output === 'srt') {
       const name = C.srtName(id, look);
       const saved = await step(attempt, 'srt', () => saveSrt(name, C.toSrt(plan.frames, info.tpf)));
@@ -1633,7 +1666,12 @@ async function addCaptions() {
       if (fixed.length) noteStep(attempt, 'track', true, `gave ${fixed.length === 1 ? `caption ${fixed[0]} its name` : `captions ${fixed.join(', ')} their names`} back on V${known.track + 1}; Premiere had undone ${fixed.length === 1 ? 'it' : 'them'}`);
     }
     const earlier = await earlierImport(info, id);
-    const pick = trackChoice();
+    let pick = trackChoice();
+    // A pick kept from an earlier Add whose captions are gone: that track again if it's still free, else Next empty.
+    if (pick === null && attempt.pick !== null && earlier.track === null) {
+      const t = tracks[attempt.pick];
+      if (t && !t.locked && !t.count) pick = attempt.pick;
+    }
     let track;
     if (pick !== null && earlier.track === null) {
       const t = tracks[pick];
@@ -1702,7 +1740,7 @@ async function addCaptions() {
       else if (fixed.length) finalNote = ` Premiere had undone ${plural(fixed.length, 'caption’s name', 'captions’ names')}; ${fixed.length === 1 ? 'it was' : 'they were'} given back.`;
     }
     if (attempt.stopped) {
-      setResume({id, done: attempt.committed, total: attempt.total});
+      setResume({id, done: attempt.committed, total: attempt.total, track: attempt.pick});
       feedback(`Stopped after adding ${plural(added, 'caption', 'captions')} ${where}. `
         + `Click Add to add the remaining ${attempt.total - attempt.committed}.`, 'done');
     } else {
@@ -1726,12 +1764,14 @@ async function addCaptions() {
     if (id && err.leftover && attempt.track) {
       store(LEFTOVER_KEY, leftovers().concat(Object.assign({id, track: attempt.track.index, frame: err.leftover.frame},
         typeof err.leftover.name === 'string' ? {name: err.leftover.name} : {})).slice(-50));
-      noteStep(attempt, 'cleanup', false, `noted the graphic at frame ${err.leftover.frame} on V${attempt.track.index + 1}; Add takes it out first`);
+      noteStep(attempt, 'cleanup', false, `noted the graphic at frame ${err.leftover.frame} on V${attempt.track.index + 1}; `
+        + (info && info.cep ? 'delete it by hand before adding again' : 'Add takes it out first'));
     }
-    setResume(id && attempt.committed ? {id, done: attempt.committed, total: attempt.total} : null);
+    setResume(id && attempt.committed ? {id, done: attempt.committed, total: attempt.total, track: attempt.pick} : null);
     feedback(failureText(attempt, err), 'error', {copy: true});
   } finally {
     busy = '';
+    if (id && attempt.committed && Number.isInteger(attempt.pick)) store(PICK_KEY, {id, track: attempt.pick});
     // Every failure is reported; a run that reached the timeline is too. A changed-timeline notice isn't.
     if (attempt.error || (finished && id)) saveReport(attempt);
     render();
@@ -1752,35 +1792,54 @@ const HANDOFF_WAIT = 90 * 60 * 1000;   // the longest one transcription is follo
 const HANDOFF_POLL = 1500;
 const PRESET = 'presets/wav-48k.epr';
 let transcribing = false;
+let handoffWaiting = false;   // following Media Downloader: the Transcribe button stops the wait
+let handoffStop = false;
 
-function cepHandoff(id) {
+const HANDOFF_GONE = 'The last transcription isn’t there any more (Media Downloader clears them after a week). '
+  + 'Click Transcribe timeline audio to send the audio again.';
+
+/* The handoff folder for one transcription: made for a new one, only found for one sent before (make false).
+   Files are written under a temporary name and then renamed, so Media Downloader never reads half a request. */
+function cepHandoff(id, make) {
   const fs = window.cep.fs, root = cepPath('userData');
   const sep = /^[A-Za-z]:/.test(root) ? '\\' : '/';
   let path = root;
-  for (const part of HANDOFF.concat(id)) { path += sep + part; fs.makedir(path); }
+  for (const part of HANDOFF.concat(id)) { path += sep + part; if (make) fs.makedir(path); }
   return {
     file: name => path + sep + name,
     write: async (name, text) => {
-      const done = fs.writeFile(path + sep + name, text);
+      let done = fs.writeFile(path + sep + name + '.part', text);
+      if (!(done && done.err)) done = fs.rename(path + sep + name + '.part', path + sep + name);
+      if (done && done.err) done = fs.writeFile(path + sep + name, text);   // no rename here: written straight
       if (done && done.err) throw new Error(`The request couldn’t be saved for Media Downloader (error ${done.err}).`);
     },
     read: async name => readFileAt(path + sep + name),
   };
 }
 
-async function uxpHandoff(id) {
+async function uxpHandoff(id, make) {
   const lfs = uxp.storage.localFileSystem;
   const home = require('os').homedir();
   let folder = await lfs.getEntryWithUrl('file:' + home + '/Library/Application Support');
   for (const part of HANDOFF.concat(id)) {
     let next = null;
     try { next = await folder.getEntry(part); } catch (e) { next = null; }
+    if (!next && !make) throw new Error(HANDOFF_GONE);
     folder = next || await folder.createFolder(part);
   }
   const base = String(folder.nativePath).replace(/[\\/]$/, '');
   return {
     file: name => base + '/' + name,
-    write: async (name, text) => { const f = await folder.createFile(name, {overwrite: true}); await f.write(text); },
+    write: async (name, text) => {
+      try {
+        const part = await folder.createFile(name + '.part', {overwrite: true});
+        await part.write(text);
+        await part.moveTo(folder, {newName: name, overwrite: true});
+      } catch (e) {   // no rename here: written straight
+        const f = await folder.createFile(name, {overwrite: true});
+        await f.write(text);
+      }
+    },
     read: async name => readFileAt(base + '/' + name),
   };
 }
@@ -1843,29 +1902,46 @@ function rangeText(range, info) {
     : range.from === 'inout' ? `In to Out, ${span}` : `the whole timeline, ${span}`;
 }
 
+/* Follows status.json until Media Downloader is done. Stop waiting (the Transcribe button, while it waits) ends
+   it, and so does the request going (Media Downloader clears old ones), rather than waiting the full 90 minutes. */
 async function followHandoff(box, say, log) {
   const started = Date.now();
-  let seen = false, nudged = false, lastState = '';
-  while (Date.now() - started < HANDOFF_WAIT) {
-    await pause(HANDOFF_POLL);
-    let status = null;
-    try { const raw = await box.read('status.json'); status = raw ? JSON.parse(raw) : null; } catch (e) { status = null; }
-    if (!status) {
-      if (!seen && !nudged && Date.now() - started > 15000) {
-        nudged = true;
-        say('Still waiting for Media Downloader. Open it; it picks the audio up by itself.');
+  let seen = false, nudged = false, lastState = '', gone = 0;
+  handoffWaiting = true;
+  handoffStop = false;
+  render();
+  try {
+    while (Date.now() - started < HANDOFF_WAIT) {
+      for (const end = Date.now() + HANDOFF_POLL; Date.now() < end && !handoffStop;) await pause(100);
+      if (handoffStop) throw Object.assign(new Error('Stopped waiting.'), {code: 'stopped'});
+      let status = null;
+      try { const raw = await box.read('status.json'); status = raw ? JSON.parse(raw) : null; } catch (e) { status = null; }
+      if (!status) {
+        // Twice in a row: one failed read isn’t the folder being gone.
+        gone = await box.read('request.json') === null ? gone + 1 : 0;
+        if (gone > 1) throw new Error(HANDOFF_GONE);
+        if (!seen && !nudged && Date.now() - started > 15000) {
+          nudged = true;
+          say('Still waiting for Media Downloader. Open it; it picks the audio up by itself.');
+        }
+        continue;
       }
-      continue;
+      seen = true;
+      gone = 0;
+      const state = `${status.state}${status.stage ? `: ${status.stage}` : ''}`;
+      if (log && state !== lastState) log.push(`  ${((Date.now() - started) / 1000).toFixed(1)} s  ${state}`);
+      lastState = state;
+      if (status.state === 'done') return status;
+      // A request Media Downloader couldn't read yet: it keeps trying, and starts once the file reads.
+      if (status.state === 'error' && status.unreadable === true) { say('Media Downloader is reading the request…'); continue; }
+      if (status.state === 'error' || status.state === 'cancelled') throw new Error(status.message || 'Media Downloader stopped.');
+      const percent = typeof status.percent === 'number' && isFinite(status.percent) ? ` · ${Math.round(status.percent)}%` : '';
+      say(status.state === 'waiting' ? status.message || 'Waiting for Media Downloader to finish another job.'
+        : `Media Downloader: ${status.stage || 'transcribing'}${percent}`);
     }
-    seen = true;
-    const state = `${status.state}${status.stage ? `: ${status.stage}` : ''}`;
-    if (log && state !== lastState) log.push(`  ${((Date.now() - started) / 1000).toFixed(1)} s  ${state}`);
-    lastState = state;
-    if (status.state === 'done') return status;
-    if (status.state === 'error' || status.state === 'cancelled') throw new Error(status.message || 'Media Downloader stopped.');
-    const percent = typeof status.percent === 'number' && isFinite(status.percent) ? ` · ${Math.round(status.percent)}%` : '';
-    say(status.state === 'waiting' ? status.message || 'Waiting for Media Downloader to finish another job.'
-      : `Media Downloader: ${status.stage || 'transcribing'}${percent}`);
+  } finally {
+    handoffWaiting = false;
+    handoffStop = false;
   }
   throw new Error('Media Downloader didn’t finish within 90 minutes. Check it, then try again.');
 }
@@ -1891,7 +1967,8 @@ async function transcribeAudio(again) {
       stage = 'reload';
       if (!again.id) throw new Error('There’s no earlier transcription to load.');
       range = {from: again.from, start: again.frame, end: again.frame, count: 0};
-      box = env.kind === 'cep' ? cepHandoff(again.id) : await uxpHandoff(again.id);
+      box = env.kind === 'cep' ? cepHandoff(again.id, false) : await uxpHandoff(again.id, false);
+      if (await box.read('status.json') === null && await box.read('request.json') === null) throw new Error(HANDOFF_GONE);
       log.push(`Audio sent: ${again.when || 'earlier'}, range from ${again.from}, starting at frame ${again.frame}`
         + `${again.guid !== info.guid ? ' (on another timeline)' : ''}`);
     } else {
@@ -1905,7 +1982,7 @@ async function transcribeAudio(again) {
         + `frames ${range.start}–${range.end} (${seconds(range.start)}–${seconds(range.end)} s from the timeline’s start)`);
       if (!(range.end > range.start)) throw new Error('That part of the timeline is empty. Select the clips to transcribe, or set In and Out.');
       const id = 'pr-' + Date.now().toString(36);
-      box = env.kind === 'cep' ? cepHandoff(id) : await uxpHandoff(id);
+      box = env.kind === 'cep' ? cepHandoff(id, true) : await uxpHandoff(id, true);
       stage = 'export';
       say(`Exporting the audio (${rangeText(range, info)})…`);
       const t0 = Date.now();
@@ -1931,8 +2008,8 @@ async function transcribeAudio(again) {
     log.push(`Captions file: ${path ? path.replace(/^.*\./, '.') : 'none named'}, ${text === null ? 'couldn’t be read' : `${text.length} characters`}`);
     if (text === null) throw new Error('Media Downloader finished, but its captions file couldn’t be read here.');
     stage = 'parse';
-    useFile(path.replace(/^.*[\\/]/, ''), text);
-    if (!picked) throw new Error($('fileError').textContent || 'The captions from Media Downloader couldn’t be read.');
+    // A file that can't be read leaves the one picked before as it was: it's not placed where this audio is.
+    if (!useFile(path.replace(/^.*[\\/]/, ''), text)) throw new Error($('fileError').textContent || 'The captions from Media Downloader couldn’t be read.');
     const caps = picked.parsed.cues || [];
     const words = caps.reduce((n, c) => n + ((c.words && c.words.length) || String(c.text || '').split(/\s+/).filter(Boolean).length), 0);
     log.push(`Read: ${plural(caps.length, 'cue', 'cues')}, ${plural(words, 'word', 'words')}, ${picked.parsed.timing} timing`
@@ -1945,9 +2022,12 @@ async function transcribeAudio(again) {
     say(again ? 'The last transcription is loaded. Check the style, then click Add.'
       : `Captions are ready from ${rangeText(range, info)}. Check the style, then click Add.`);
   } catch (e) {
-    log.push(`Result: Failed at ${stage}. ${C.errorInfo(e).message}`);
-    say(`Couldn’t make captions from the audio: ${C.errorInfo(e).message}`);
-    setClass($('audioStatus'), 'error-text', true);
+    log.push(`Result: ${e.code === 'stopped' ? 'Stopped waiting' : 'Failed'} at ${stage}. ${C.errorInfo(e).message}`);
+    if (e.code === 'stopped') say('Stopped waiting. If Media Downloader still finishes, Load the last transcription picks the captions up.');
+    else {
+      say(`Couldn’t make captions from the audio: ${C.errorInfo(e).message}`);
+      setClass($('audioStatus'), 'error-text', true);
+    }
   } finally {
     transcribing = false;
     saveAudioReport(log.join('\n'), info);
@@ -2642,7 +2722,7 @@ function start() {
   on('troubleToggle', 'click', () => openTrouble(true));
   on('captionsTab', 'click', () => openTrouble(false));
   on('sendLogs', 'click', sendLogs);
-  on('fromAudio', 'click', () => transcribeAudio());
+  on('fromAudio', 'click', () => { if (handoffWaiting) { handoffStop = true; render(); } else transcribeAudio(); });
   on('reloadAudio', 'click', () => transcribeAudio(stored(HANDOFF_KEY, null)));
   on('testInsert', 'click', askTest);
   on('testGo', 'click', testGraphics);

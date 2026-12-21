@@ -1,7 +1,7 @@
 """Update the installed Media Tools app from GitHub.
 
-The app is standalone, so an update rebuilds it: download the newest source
-from GitHub, run that source's build_app.py with this app's Python runtime
+The app is standalone, so an update rebuilds it: download the newest release
+(a vX.Y.Z tag whose Mac build passed on GitHub), run that source's build_app.py with this app's Python runtime
 and media tools, check the result, then swap it in after the app quits.
 The running app is never touched until a verified replacement exists.
 """
@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -20,12 +21,16 @@ from pathlib import Path, PurePosixPath
 import progress
 
 REPO = 'media954/church-media-tools'
-BRANCH = 'main'
-LATEST_URL = f'https://api.github.com/repos/{REPO}/commits/{BRANCH}'
+# A release is a vX.Y.Z tag made by scripts/release.py. Only a tag whose Mac build passed on GitHub is offered,
+# and the update builds that tag's commit, never whatever main holds at the time.
+TAGS_URL = f'https://api.github.com/repos/{REPO}/tags?per_page=100'
+CHECKS_URL = f'https://api.github.com/repos/{REPO}/commits/{{sha}}/check-runs?check_name=build'
+COMMIT_URL = f'https://api.github.com/repos/{REPO}/commits/{{sha}}'
 ARCHIVE_URL = f'https://codeload.github.com/{REPO}/zip/{{sha}}'
-# The release number (1.8.1 and so on) lives in VERSION at the top of the repository.
-VERSION_URL = f'https://raw.githubusercontent.com/{REPO}/{{sha}}/VERSION'
 VERSION_PATTERN = re.compile(r'\d+\.\d+\.\d+')
+TAG_PATTERN = re.compile(r'v(\d+\.\d+\.\d+)')
+# Newer releases looked at per check, newest first. GitHub allows 60 unauthenticated requests an hour.
+MOST_CHECKED = 3
 EXECUTABLE = 'MediaDownloader'
 FAILED = 'swap-failed.txt'
 # What stays in Application Support/updates between attempts: the last app's backup and the swap's own notes.
@@ -34,32 +39,32 @@ DEV_REASON ='Updates work in the installed app, not the development launcher.'
 TOOLS_MESSAGE = ("Install Apple's command line tools: open Terminal and run "
                  "xcode-select --install, then try again.")
 
+# url -> (ETag, reply). GitHub answers an unchanged reply with 304, which doesn't count against the hourly limit.
+_ETAGS = {}
+
 
 def urlopen_json(url):
-    request = urllib.request.Request(url, headers={
-        'User-Agent': 'media-tools-updater', 'Accept': 'application/vnd.github+json'})
-    with urllib.request.urlopen(request, timeout=15) as response:
-        return json.load(response)
-
-
-def urlopen_text(url):
-    request = urllib.request.Request(url, headers={'User-Agent': 'media-tools-updater'})
-    with urllib.request.urlopen(request, timeout=15) as response:
-        return response.read(200).decode('utf-8', 'replace')
+    headers = {'User-Agent': 'media-tools-updater', 'Accept': 'application/vnd.github+json'}
+    cached = _ETAGS.get(url)
+    if cached:
+        headers['If-None-Match'] = cached[0]
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=15) as response:
+            data = json.load(response)
+            etag = response.headers.get('ETag')
+    except urllib.error.HTTPError as error:
+        if error.code == 304 and cached:
+            return cached[1]
+        raise
+    if etag:
+        _ETAGS[url] = (etag, data)
+    return data
 
 
 def clean_version(text):
     """'1.8.1' from a VERSION file's text, or None when it isn't a release number."""
     text = str(text or '').strip()
     return text if VERSION_PATTERN.fullmatch(text) else None
-
-
-def version_at(sha, fetch_text=urlopen_text):
-    """The release number of a GitHub commit. Builds from before numbering have none."""
-    try:
-        return clean_version(fetch_text(VERSION_URL.format(sha=sha)))
-    except (OSError, ValueError):
-        return None
 
 
 def label(info):
@@ -87,23 +92,102 @@ def build_info(root):
         return {'commit': None}
 
 
-def latest(fetch=urlopen_json, fetch_text=urlopen_text):
+def version_key(text):
+    return tuple(int(part) for part in text.split('.'))
+
+
+def release_tags(fetch):
+    """The vX.Y.Z tags on GitHub, newest version first: [{'version', 'sha'}]."""
+    data = fetch(TAGS_URL)
+    if isinstance(data, dict) and data.get('message'):
+        raise ValueError(data['message'])
+    if not isinstance(data, list):
+        raise ValueError('unexpected reply')
+    tags = []
+    for tag in data:
+        found = TAG_PATTERN.fullmatch(str(tag.get('name', ''))) if isinstance(tag, dict) else None
+        sha = (tag.get('commit') or {}).get('sha') if found else None
+        if isinstance(sha, str) and len(sha) == 40:
+            tags.append({'version': found.group(1), 'sha': sha})
+    return sorted(tags, key=lambda tag: version_key(tag['version']), reverse=True)
+
+
+def build_state(sha, fetch):
+    """'success' when GitHub's Mac build (the `build` job) passed on this commit, 'failed' when it only failed,
+    else 'pending' (running, queued, or not started)."""
+    data = fetch(CHECKS_URL.format(sha=sha))
+    runs = data.get('check_runs') if isinstance(data, dict) else None
+    if not isinstance(runs, list):
+        raise ValueError(data.get('message') if isinstance(data, dict) and data.get('message') else 'unexpected reply')
+    runs = [run for run in runs if isinstance(run, dict) and run.get('name') == 'build'
+            and (run.get('app') or {}).get('slug') == 'github-actions']
+    if any(run.get('status') == 'completed' and run.get('conclusion') == 'success' for run in runs):
+        return 'success'
+    if runs and all(run.get('status') == 'completed' for run in runs):
+        return 'failed'
+    return 'pending'
+
+
+def describe(release, fetch):
+    """A release as the page shows it: number, commit, date and the commit's title."""
+    data = fetch(COMMIT_URL.format(sha=release['sha']))
+    commit = data['commit']
+    return {'sha': release['sha'], 'short': release['sha'][:7], 'version': release['version'],
+            'label': release['version'], 'date': commit['committer']['date'],
+            'message': commit['message'].strip().splitlines()[0]}
+
+
+def latest(info, fetch=urlopen_json):
+    """The newest release newer than this build whose Mac build passed (None when there is none), and the
+    number of a newer one still being checked, if any. Stops at the first green, so it asks GitHub little."""
+    mine = info.get('version') if VERSION_PATTERN.fullmatch(str(info.get('version') or '')) else None
     try:
-        data = fetch(LATEST_URL)
-        sha = data['sha']
-        commit = data['commit']
-        if not isinstance(sha, str) or len(sha) != 40:
-            raise ValueError('unexpected reply')
-        found = {'sha': sha, 'short': sha[:7], 'date': commit['committer']['date'],
-                 'message': commit['message'].strip().splitlines()[0]}
-    except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
+        newer_tags = [tag for tag in release_tags(fetch) if not mine or version_key(tag['version']) > version_key(mine)]
+        waiting = None
+        for tag in newer_tags[:MOST_CHECKED]:
+            state = build_state(tag['sha'], fetch)
+            if state == 'success':
+                return describe(tag, fetch), waiting
+            if state == 'pending' and waiting is None:
+                waiting = tag['version']
+        return None, waiting
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
         detail = str(error) or error.__class__.__name__
-        if isinstance(error, KeyError) and isinstance(data, dict) and data.get('message'):
-            detail = data['message']
         raise RuntimeError(f'Could not reach GitHub: {detail}') from error
-    found['version'] = version_at(sha, fetch_text)
-    found['label'] = label(found)
-    return found
+
+
+def newer(info, newest):
+    """Whether a release is newer than this build. Numbered builds compare numbers; older builds without one
+    compare commits."""
+    mine, theirs = info.get('version'), newest.get('version')
+    if mine and theirs and VERSION_PATTERN.fullmatch(mine) and VERSION_PATTERN.fullmatch(theirs):
+        return version_key(theirs) > version_key(mine)
+    return info.get('commit') != newest['sha']
+
+
+def this_build(info, waiting):
+    """The page's 'latest' when nothing newer has passed its checks: this build, with a note when a newer
+    release is still being checked."""
+    commit = info.get('commit') if isinstance(info.get('commit'), str) else None
+    return {'sha': commit, 'short': commit[:7] if commit else None, 'version': info.get('version'),
+            'label': label(info) or 'Unknown', 'date': info.get('built'),
+            'message': f'Version {waiting} is still being checked.' if waiting else ''}
+
+
+def check(root, fetch=urlopen_json, storage=None):
+    bundle = app_bundle(root)
+    info = build_info(root)
+    current = label(info) or ('Development' if bundle is None else 'Unknown')
+    failure = last_failure(storage)
+    # An offline or failed check raises here, and the saved failure waits for the next check.
+    found, waiting = latest(info, fetch)
+    if failure:
+        clear_failure(storage)
+    available = found is not None and newer(info, found)
+    return {'current': current, 'latest': found if available else this_build(info, waiting),
+            'available': available, 'waiting': waiting,
+            'can_update': bundle is not None, 'reason': '' if bundle else DEV_REASON,
+            'last_error': failure}
 
 
 def last_failure(storage):
@@ -128,44 +212,11 @@ def clear_failure(storage):
         pass
 
 
-def version_key(text):
-    return tuple(int(part) for part in text.split('.'))
-
-
-def newer(info, newest):
-    """Whether GitHub has a newer app. Builds with a release number compare release numbers, so a push that
-    doesn't raise VERSION (a Premiere panel release, a test report) isn't offered as an app update. Older builds
-    without one compare commits, as before."""
-    mine, theirs = info.get('version'), newest.get('version')
-    if mine and theirs and VERSION_PATTERN.fullmatch(mine) and VERSION_PATTERN.fullmatch(theirs):
-        return version_key(theirs) > version_key(mine)
-    return info.get('commit') != newest['sha']
-
-
-def check(root, fetch=urlopen_json, storage=None, fetch_text=urlopen_text):
-    bundle = app_bundle(root)
-    info = build_info(root)
-    commit = info.get('commit')
-    current = label(info) or ('Development' if bundle is None else 'Unknown')
-    failure = last_failure(storage)
-    # An offline or failed check raises here, and the saved failure waits for the next check.
-    newest = latest(fetch, fetch_text)
-    if info.get('version') and not newest.get('version'):
-        # A numbered build compares release numbers; without GitHub's there is nothing to compare, and offering
-        # every commit (a panel release, a test report) as an update would be wrong. Try again later.
-        raise RuntimeError('Could not read the newest version number from GitHub. Try again in a moment.')
-    if failure:
-        clear_failure(storage)
-    return {'current': current, 'latest': newest, 'available': newer(info, newest),
-            'can_update': bundle is not None, 'reason': '' if bundle else DEV_REASON,
-            'last_error': failure}
-
-
 _CHECK_LOCK = threading.Lock()
 _check_flight = None   # the check on its way: {'done': Event, 'result' or 'error'}
 
 
-def shared_check(root, storage=None, fetch=urlopen_json, fetch_text=urlopen_text, wait=60):
+def shared_check(root, storage=None, fetch=urlopen_json, wait=60):
     """check(), but checks asked for at the same time share one: the app's quiet check and Check for updates
     never ask GitHub twice at once, and every caller gets the same answer (a failed install's report included).
     Checks run one after another, so a slow or failed reply can't land after a newer one."""
@@ -182,7 +233,7 @@ def shared_check(root, storage=None, fetch=urlopen_json, fetch_text=urlopen_text
             raise flight['error']
         return flight['result']
     try:
-        flight['result'] = check(root, fetch, storage, fetch_text)
+        flight['result'] = check(root, fetch, storage)
         return flight['result']
     except BaseException as error:
         flight['error'] = error
@@ -271,12 +322,13 @@ open -- "$old"
 '''
 
 
-def verify(app, sha):
+def verify(app, sha, version=None):
     tool = app / 'Contents' / 'Resources' / 'tool'
     for required in (app / 'Contents' / 'MacOS' / EXECUTABLE, tool / 'server.py', tool / 'index.html'):
         if not required.is_file():
             raise RuntimeError(f'The new build is incomplete (missing {required.name}).')
-    if build_info(tool).get('commit') != sha:
+    info = build_info(tool)
+    if info.get('commit') != sha or (version and info.get('version') != version):
         raise RuntimeError('The new build does not match the downloaded version.')
     result = subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)],
                             capture_output=True, text=True)
@@ -291,8 +343,10 @@ def update(job, req, run, root, storage):
     # A new attempt replaces the last one's failure report.
     clear_failure(storage)
     progress.phase(job, 0, 3, 'Checking GitHub', expected=2)
-    target = latest()
-    if target['sha'] == build_info(root).get('commit'):
+    info = build_info(root)
+    target, _ = latest(info)
+    # Only a release newer than this one whose Mac build passed is installed.
+    if target is None or not newer(info, target):
         raise ValueError('Media Tools is already up to date.')
     if not (os.access(bundle.parent, os.W_OK) and os.access(bundle, os.W_OK)):
         raise ValueError(f'Media Tools can’t replace itself in “{bundle.parent}”. Move the app to a folder '
@@ -352,7 +406,7 @@ def build_update(job, run, bundle, target, work):
     run(job, [sys.executable, str(builder), '--output', str(new_app), '--runtime-from', str(bundle),
               '--deps-from', str(bundle), '--commit', target['sha']], dict(os.environ))
     progress.phase(job, 94, 99.9, 'Checking the new app', expected=4)
-    verify(new_app, target['sha'])
+    verify(new_app, target['sha'], target['version'])
     if job.get('cancel'):
         raise InterruptedError('Cancelled')
     script = work / 'swap.zsh'

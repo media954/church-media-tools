@@ -226,15 +226,17 @@
 
   /* Which rows of Today's list show (indexes, in order). fitCount's rows, except that when the list holds work
      due today and none of it would fit, the first due-today row keeps a slot: as many earlier (overdue) rows as
-     still fit beside it and the footer, then that row. Today is never hidden behind View all by older work. */
-  function fitVisible(entries, space, footer, buckets) {
+     still fit beside it and the footer, then that row. Today is never hidden behind View all by older work.
+     lead: overdue rows that come first whatever the room (one column: what the header counts first is on screen,
+     never Today alone under "2 overdue"; the column scrolls). */
+  function fitVisible(entries, space, footer, buckets, lead = 0) {
     const n = fitCount(entries, space, footer);
     const first = Array.from({length: n}, (_, i) => i);
     const t = (buckets || []).indexOf('today');
     if (n >= entries.length || t < 0 || t < n) return first;
     let used = entries[t].head + entries[t].row + footer, k = 0;
     while (k < t && used + entries[k].head + entries[k].row <= space) { used += entries[k].head + entries[k].row; k++; }
-    return [...first.slice(0, k), t];
+    return [...first.slice(0, Math.max(k, Math.min(lead, t))), t];
   }
 
   /* Where a task comes from, for the eye: the source (Chaser, Slack, or this Mac) and where it lives (rows()'s
@@ -289,7 +291,9 @@
     for (const r of openRows || []) if (r.due && !r.done) out.push({id: r.key, day: r.due, time: '', title: r.title, kind: 'task', row: r});
     (services || []).forEach((s, i) => {
       const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(s.when || '');
-      if (m) out.push({id: 'service:' + i, day: m[1], time: m[2], title: s.title, kind: 'service', service: s});
+      // By the service's own id (dashboard.js gives every one an id), so a focus key or an open detail never
+      // moves to another service when the list changes; by position only for one without.
+      if (m) out.push({id: 'service:' + (typeof s.id === 'string' && s.id ? s.id : i), day: m[1], time: m[2], title: s.title, kind: 'service', service: s});
     });
     return out.sort((a, b) => a.day.localeCompare(b.day) || (a.time ? 1 : 0) - (b.time ? 1 : 0)
       || a.time.localeCompare(b.time) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

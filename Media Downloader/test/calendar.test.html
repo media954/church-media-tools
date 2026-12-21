@@ -23,6 +23,7 @@ const dayKey = n => { const x = new Date(); x.setDate(x.getDate() + n); return `
 window.__review = {connected: false, items: [], dismissed: new Set()};
 window.__writes = [];      // anything that would change data somewhere: planner saves, native task actions
 window.__remote = [];      // assignments the pretend /dashboard returns (already checked as this member's)
+window.__services = [];    // the planner's services, as the pretend server stores them
 
 function harness() {
   const top = window.parent;
@@ -38,8 +39,11 @@ function harness() {
       return reply({connected: store.connected, source: 'Slack', items: store.items.filter(m => !store.dismissed.has(m.id))});
     }
     if (key === '/dashboard') {
-      if (body && Object.keys(body).length) top.__writes.push(['/dashboard', body]);
-      return reply({...planner, remote: top.__remote});
+      if (body && Object.keys(body).length) {
+        top.__writes.push(['/dashboard', body]);
+        if (Array.isArray(body.services)) top.__services = body.services;   // kept as sent, like server.py
+      }
+      return reply({...planner, services: top.__services, remote: top.__remote});
     }
     if (body && Object.keys(body).length && !['/preferences'].includes(key)) top.__writes.push([key, body]);
     return reply({'/history': [], '/preferences': {}, '/active': {}, '/clipboard': {links: []},
@@ -712,6 +716,277 @@ test('After a lock: waiting reconnects on its own (no Connect Chaser); permissio
   await sleep(40);
   ok([...d.querySelectorAll('#hubGrid button')].some(b => b.textContent === 'Connect Chaser') ||
      /Chaser tasks unavailable/.test(d.getElementById('hubGrid').textContent), 'a missing key still offers Connect');
+});
+
+// ---- 2026-12-16 review fixes: Home, My tasks and Calendar ----
+// The frame's clock, set by hand: new Date() and Date.now() read it; dates given explicitly are untouched.
+function fakeClock(win, at) {
+  const Real = win.Date;
+  let offset = at - Real.now();
+  win.Date = class extends Real {
+    constructor(...a) { if (a.length) super(...a); else super(Real.now() + offset); }
+    static now() { return Real.now() + offset; }
+  };
+  return {to: ms => { offset = ms - Real.now(); }, restore: () => { win.Date = Real; }};
+}
+const localAt = (n, h, m) => { const x = new Date(); x.setDate(x.getDate() + n); x.setHours(h, m, 0, 0); return x.getTime(); };
+const menuItem = label => [...d.querySelectorAll('.hubMenuItem')].find(b => typeof label === 'string' ? b.textContent === label : label.test(b.textContent));
+const visible = n => !!n && !n.closest('[hidden]') && n.getBoundingClientRect().height > 0;
+const steps5 = () => [false, false, false, false, false];
+
+test('Midnight: Home redraws for the new day with focus in the list, and "Due today" sends the new day', async () => {
+  await chaserBoot();
+  const clock = fakeClock(w, localAt(0, 23, 58));
+  try {
+    w.vf.renderHome();
+    // A menu opened and closed with Escape leaves focus on its button, in the list.
+    homeRow('m2').querySelector('.hubRowMore').click();
+    key('Escape');
+    ok(d.getElementById('hubGrid').contains(d.activeElement), 'focus is in the list');
+    eq(homeRow('m2').querySelector('.hubDue').textContent, 'Today', 'due today before midnight');
+    clock.to(localAt(1, 0, 3));
+    ok(w.vf.newDay(), 'the new-day check redraws');
+    eq(homeRow('m2').querySelector('.hubDue').textContent, '1 day overdue', 'yesterday’s task is overdue now');
+    eq(d.getElementById('hubDate').textContent, new w.Date().toLocaleDateString(undefined, {weekday: 'long', month: 'long', day: 'numeric'}), 'the header has the new date');
+    eq(d.activeElement?.dataset.focus, 'more:chaser:m2', 'focus is back on the same control');
+    // A menu opened before midnight and chosen from after it: "Due today" is the new day.
+    clock.to(localAt(0, 23, 59));
+    w.vf.renderHome();
+    homeRow('m2').querySelector('.hubRowMore').click();
+    clock.to(localAt(1, 0, 1));
+    menuItem('Due today').click();
+    // (The clock's jump may also bring a background read; only the update matters here.)
+    eq(sent.filter(m => m.action !== 'refresh'), [{action: 'reschedule', key: 'chaser:m2', due: dayKey(1)}], 'the new day, not yesterday');
+  } finally { clock.restore(); }
+});
+
+test('A refresh while a row menu is open: Pick a date and Details act on the task as Chaser has it now, beside the row', async () => {
+  await chaserBoot();
+  const more = () => homeRow('m2').querySelector('.hubRowMore');
+  const edited = chaserTasks().map(r => r.key === 'chaser:m2' ? {...r, title: 'Made-up audio check, edited in Chaser'} : r);
+  more().click();
+  w.vfChaserResult({connected: true, valid: true, message: 'Chaser · 2 open', rows: edited, action: 'refresh', key: ''});
+  menuItem('Pick a date…').click();
+  ok(d.querySelector('.taskPop input[type=date]'), 'the date form opens');
+  eq(d.querySelector('.taskPop .hubPopTitle').textContent, 'Made-up audio check, edited in Chaser', 'for the task as it is now');
+  key('Escape');
+  await until(() => /edited in Chaser/.test(homeRow('m2')?.textContent || ''), 'the waiting redraw follows');
+  const anchor = more().getBoundingClientRect();
+  more().click();
+  w.vfChaserResult({connected: true, valid: true, message: 'Chaser · 2 open', rows: chaserTasks(), action: 'refresh', key: ''});
+  menuItem(/^Details/).click();
+  const pop = d.querySelector('.taskPop');
+  ok(pop, 'Details opens');
+  eq(pop.querySelector('.hubPopTitle').textContent, 'Made-up audio check', 'with the current title');
+  finish();   // its short rise as it opens
+  const box = pop.getBoundingClientRect();
+  ok(Math.abs(box.top - (anchor.bottom + 6)) <= 1 || Math.abs(box.bottom - (anchor.top - 6)) <= 1,
+    `beside its row, not pinned in a corner (${box.left}, ${box.top}; row button at ${anchor.left}, ${anchor.bottom})`);
+  key('Escape');
+  // A background read isn't held back by an open menu (its redraw waits for the menu instead).
+  more().click();
+  ok(w.vf.chaserPoll(false, Date.now() + 3600000), 'the background read goes');
+  eq(sent.at(-1), {action: 'refresh', key: ''}, 'a refresh was asked for');
+  ok(d.querySelector('.hubMenu'), 'the menu stays open');
+  key('Escape');
+});
+
+test('Chaser: an action on a task that changed meanwhile sends nothing and says so', async () => {
+  await chaserBoot();
+  homeRow('m2').querySelector('.hubTitle').click();
+  const complete = [...d.querySelectorAll('.taskPop button')].find(b => b.textContent === 'Complete');
+  ok(complete, 'the detail offers Complete');
+  // Chaser moved the date while the detail was open.
+  w.vfChaserResult({connected: true, valid: true, message: 'Chaser · 2 open', action: 'refresh', key: '',
+    rows: chaserTasks().map(r => r.key === 'chaser:m2' ? {...r, due: dayKey(2)} : r)});
+  complete.click();
+  eq(sent, [], 'nothing sent');
+  ok(/This task changed in Chaser\. Refresh\./.test(toastText()), 'a short note says so: ' + toastText());
+  const line = d.querySelector('#hubGrid .chaserLine');
+  ok(line && /changed in Chaser/.test(line.textContent) && [...line.querySelectorAll('button')].some(b => b.textContent === 'Refresh'),
+    'and stays on Home with Refresh: ' + (line?.textContent || 'nothing'));
+});
+
+test('First run on the Mac: Home and My tasks ask to connect Chaser, not "Nothing on your list" or New task', async () => {
+  await boot();
+  sent = [];
+  w.webkit = {messageHandlers: {chaser: {postMessage: m => sent.push(JSON.parse(JSON.stringify(m)))}}};
+  d.getElementById('homeNav').click();
+  // Chaser.swift with no saved key: not connected, nothing to say.
+  w.vfChaserResult({connected: false, valid: false, rows: [], message: '', action: 'restore', key: ''});
+  const grid = d.getElementById('hubGrid');
+  const buttons = () => [...grid.querySelectorAll('button')].filter(visible).map(b => b.textContent);
+  await until(() => /Connect Chaser to see your assignments/.test(grid.textContent), 'Home asks to connect');
+  ok(!/Nothing on your list|and Slack/.test(grid.textContent), 'no empty list: ' + grid.textContent.slice(0, 160));
+  ok(!buttons().includes('New task') && d.getElementById('hubNew').hidden, 'no New task');
+  [...grid.querySelectorAll('button')].find(b => b.textContent === 'Connect Chaser').click();
+  eq(sent.at(-1).action, 'connect', 'Connect Chaser starts the connection');
+  dock('My tasks').click();
+  await until(() => /Connect Chaser to see your assignments/.test(grid.textContent), 'My tasks asks too');
+  ok(!buttons().includes('New task') && d.getElementById('hubNew').hidden, 'and offers no New task: ' + buttons().join(', '));
+  // Waiting for the Keychain is not "not connected": no Connect note.
+  w.vfChaserResult({connected: false, valid: false, rows: [], action: 'restore', key: '', keychain: 'waiting',
+    message: 'Chaser reconnects on its own once your Mac is unlocked.'});
+  await until(() => !/Connect Chaser to see/.test(grid.textContent), 'the note leaves while it reconnects');
+  // Connected with nothing assigned: the plain empty list, Chaser only.
+  w.vfChaserResult({connected: true, valid: true, rows: [], message: 'Chaser · 0 open', action: 'restore', key: ''});
+  d.getElementById('homeNav').click();
+  await until(() => /Nothing on your list yet/.test(grid.textContent), 'connected and empty');
+  ok(!/Chaser and Slack/.test(grid.textContent), 'no Slack promise');
+});
+
+test('Chaser refused the key (invalid_api_key, HTTP 401 or 403): the fix is Replace API key…, not Try again', async () => {
+  await chaserBoot();
+  const grid = d.getElementById('hubGrid');
+  const named = label => [...grid.querySelectorAll('button')].find(b => b.textContent === label);
+  for (const message of ['Chaser didn’t recognize the API key (invalid_api_key). Check that it’s active in Chaser → Connect.',
+                         'Chaser couldn’t authenticate this request (HTTP 401). It didn’t specify an invalid key.',
+                         'Chaser denied access. Check your API key permissions.']) {
+    d.getElementById('homeNav').click();
+    w.vfChaserResult({connected: true, valid: false, rows: [], message, action: 'refresh', key: ''});
+    await until(() => named('Replace API key…'), 'Home offers a new key for: ' + message);
+    ok(!named('Try again'), 'never Try again');
+    named('Replace API key…').click();
+    eq(sent.at(-1).action, 'connect', 'it asks for a key');
+    dock('My tasks').click();
+    await until(() => named('Replace API key…'), 'My tasks too');
+    ok(!named('Try again'), 'never Try again in My tasks');
+  }
+  // Any other failure can still be tried again.
+  d.getElementById('homeNav').click();
+  w.vfChaserResult({connected: true, valid: false, rows: [], message: 'Chaser timed out. Try again.', action: 'refresh', key: ''});
+  await until(() => named('Try again'), 'a timeout keeps Try again');
+});
+
+test('Small window: overdue rows lead Today; Upcoming waits below, taking no room from them', async () => {
+  await chaserBoot();
+  frame.style.width = '760px';
+  frame.style.height = '620px';
+  try {
+    const long = 'Made-up upcoming task with a long description that wraps over several lines in a small window ';
+    w.vfChaserResult({connected: true, valid: true, message: 'Chaser · 7 open', action: 'refresh', key: '', rows: [
+      {key: 'chaser:o1', source: 'Chaser', assigned: true, title: 'Made-up overdue one', due: dayKey(-2), acknowledged: true},
+      {key: 'chaser:o2', source: 'Chaser', assigned: true, title: 'Made-up overdue two', due: dayKey(-1), acknowledged: true},
+      {key: 'chaser:t1', source: 'Chaser', assigned: true, title: 'Made-up today', due: dayKey(0), acknowledged: true},
+      ...[1, 2, 3, 4].map(i => ({key: 'chaser:u' + i, source: 'Chaser', assigned: true, title: long + i, due: dayKey(2), acknowledged: true}))]});
+    const grid = d.getElementById('hubGrid');
+    await until(() => grid.querySelector('.hubWork') && !grid.querySelector('.hubWork.withAside') && (w.vf.fitHome(), true)
+      && grid.querySelectorAll('.hubUpcomingTitle').length === 4, 'one column with Upcoming');
+    w.vf.fitHome();
+    const canvas = d.getElementById('hubContent').getBoundingClientRect();
+    const onScreen = id => { const r = grid.querySelector(`.hubMain .hubList [data-key="chaser:${id}"]`); return visible(r) && r.getBoundingClientRect().bottom <= canvas.bottom + 1; };
+    ok(/2 overdue/.test(d.getElementById('hubSummary').textContent), 'the header counts two overdue');
+    ok(onScreen('o1') && onScreen('o2'), 'both overdue rows are on screen');
+    ok(onScreen('t1'), 'and today’s');
+    const order = [...grid.querySelectorAll('.hubMain .hubList .hubRow')].filter(visible).map(r => r.dataset.key);
+    eq(order, ['chaser:o1', 'chaser:o2', 'chaser:t1'], 'overdue first, then today');
+    ok(grid.querySelector('.hubUpcoming').getBoundingClientRect().top >= grid.querySelector('.hubMain').getBoundingClientRect().bottom - 1, 'Upcoming follows below');
+  } finally {
+    frame.style.width = '1440px';
+    frame.style.height = '900px';
+  }
+});
+
+test('My tasks: never two identical headings in a row (action needed, then the rest)', async () => {
+  await chaserBoot();
+  w.vfChaserResult({connected: true, valid: true, message: 'Chaser · 3 open', action: 'refresh', key: '', rows: [
+    {key: 'chaser:h1', source: 'Chaser', assigned: true, title: 'Made-up overdue', due: dayKey(-1), acknowledged: true},
+    {key: 'chaser:h2', source: 'Chaser', assigned: true, title: 'Made-up upcoming to acknowledge', due: dayKey(3), acknowledged: false},
+    {key: 'chaser:h3', source: 'Chaser', assigned: true, title: 'Made-up upcoming', due: dayKey(4), acknowledged: true}]});
+  dock('My tasks').click();
+  await until(() => d.querySelector('.mineResults [data-key="chaser:h3"]'), 'My tasks lists them');
+  const heads = [...d.querySelectorAll('.mineResults .hubGroup')].map(h => h.getAttribute('aria-label').replace(/,.*/, ''));
+  ok(heads.every((h, i) => !i || h !== heads[i - 1]), 'no repeated heading: ' + heads.join(' | '));
+  ok(heads.includes('Upcoming'), 'the upcoming list keeps its heading: ' + heads.join(' | '));
+  d.getElementById('homeNav').click();
+});
+
+test('Services keep their own id: an edit or delete opened before a reload acts on that service, or is refused', async () => {
+  window.__services = [{title: 'Made-up first', when: dayKey(0) + 'T09:00', checks: steps5()},
+                       {title: 'Made-up last', when: dayKey(20) + 'T09:00', checks: steps5()}];
+  window.__writes = [];
+  try {
+    await boot();
+    await show(dayKey(0), 'week');
+    const first = () => [...d.querySelectorAll('.calItem.service')].find(b => /Made-up first/.test(b.textContent));
+    ok(first() && !/^item:service:\d+$/.test(first().dataset.focus), 'its item is keyed by id, not position: ' + first()?.dataset.focus);
+    first().click();
+    ok(d.querySelector('.taskPop'), 'the service detail');
+    await w.vf.reloadHome();   // the planner is read again while it is open
+    [...d.querySelectorAll('.taskPop button')].find(b => b.textContent === 'Edit…').click();
+    ok(d.getElementById('hubDialog').open, 'the editor opens');
+    eq(d.getElementById('hubName').value, 'Made-up first', 'for that service');
+    d.getElementById('hubDelete').click();
+    d.getElementById('hubDelete').click();
+    await until(() => window.__writes.length === 1 && !d.getElementById('hubDialog').open, 'deleted');
+    eq(window.__services.map(s => s.title), ['Made-up last'], 'the service it was opened for, not the last one');
+    ok(window.__services.every(s => typeof s.id === 'string' && s.id), 'saved with its id');
+    const kept = window.__services[0].id;
+    // Renamed after another reload: the same service, the same id.
+    await show(dayKey(20), 'week');
+    d.querySelector('.calItem.service').click();
+    await w.vf.reloadHome();
+    [...d.querySelectorAll('.taskPop button')].find(b => b.textContent === 'Edit…').click();
+    d.getElementById('hubName').value = 'Made-up renamed';
+    d.getElementById('hubForm').requestSubmit();
+    await until(() => window.__writes.length === 2 && !d.getElementById('hubDialog').open, 'renamed');
+    eq(window.__services.map(s => [s.id, s.title]), [[kept, 'Made-up renamed']], 'renamed in place');
+    // Deleted in another window meanwhile: refused, nothing else touched.
+    d.querySelector('.calItem.service').click();
+    window.__services = [];
+    await w.vf.reloadHome();
+    [...d.querySelectorAll('.taskPop button')].find(b => b.textContent === 'Edit…').click();
+    ok(!d.getElementById('hubDialog').open, 'no editor for a service that is gone');
+    ok(/This service changed\. Reload\./.test(d.getElementById('hubError').textContent), 'it says so: ' + d.getElementById('hubError').textContent);
+    eq(window.__writes.length, 2, 'nothing written');
+  } finally {
+    window.__services = [];
+    window.__writes = [];
+  }
+});
+
+test('A save that fails before it is sent leaves Home usable', async () => {
+  window.__services = [{title: 'Made-up service', when: dayKey(3) + 'T09:00', checks: steps5()}];
+  window.__writes = [];
+  try {
+    await boot();
+    dock('Services').click();
+    const box = () => d.querySelector('#hubGrid .hubCheck input');
+    await until(box, 'the checklist');
+    const copy = w.structuredClone;
+    w.structuredClone = () => { throw new Error('Made-up copy failure.'); };
+    try { box().click(); } finally { w.structuredClone = copy; }
+    await until(() => /Made-up copy failure/.test(d.getElementById('hubError').textContent), 'the failure is said');
+    ok(!d.getElementById('hubGrid').inert, 'the page is usable again');
+    await until(() => box() && !box().checked, 'nothing changed');
+    box().click();
+    await until(() => window.__writes.length === 1, 'the next change saves');
+    eq(window.__writes[0][1].services[0].checks[0], true, 'the first step is ready');
+  } finally {
+    window.__services = [];
+    window.__writes = [];
+  }
+});
+
+test('Month at 1440: a service’s name never breaks mid-word; its time sits above it, the name cut with an ellipsis', async () => {
+  window.__services = [{title: 'Sunday morning', when: '2026-12-20T09:30', checks: steps5()}];
+  try {
+    await boot();
+    await size(1440, 900);
+    await show('2026-12-20');
+    const item = () => d.querySelector('.calCell[data-day="2026-12-20"] .calItem.service');
+    await until(item, 'the service in its day');
+    const title = item().querySelector('.calTitle'), time = item().querySelector('.calTime');
+    const range = d.createRange();
+    range.selectNodeContents(title);
+    const lines = new Set([...range.getClientRects()].map(r => Math.round(r.top))).size;
+    eq(lines, 1, 'the name on one line (no "Sunda" / "y")');
+    ok(title.getBoundingClientRect().top >= time.getBoundingClientRect().bottom - 1, 'under its time');
+    const css = w.getComputedStyle(title);
+    eq([css.whiteSpace, css.textOverflow], ['nowrap', 'ellipsis'], 'cut with an ellipsis when it doesn’t fit');
+  } finally {
+    window.__services = [];
+  }
 });
 
 (async () => {

@@ -114,18 +114,45 @@ TIMECLOCK = timeclock.fresh()
 REMINDERS = timeclock.no_reminders()   # Settings › Time clock reminders, in memory only
 
 
-def preview_remote():
-    """Made-up assigned tasks (example.invalid links only)."""
+def preview_chaser_rows():
+    """Made-up Chaser assignments (example.invalid links only), as Chaser.swift hands them to the page."""
     import datetime
     today = datetime.date.today()
     names = [(-5, 'Confirm baptism slides'), (0, 'Send the livestream rundown'), (0, 'Approve youth night graphic'),
              (3, 'Record the announcement video'), (3, 'Check the offering slide'), (3, 'Upload the podcast'),
              (3, 'Proof the bulletin'), (12, 'Plan the Easter series bumper')]
     # Home and My tasks only show tasks a source confirms are assigned to you, so these look like Chaser's.
-    return [{'key': f'chaser:preview-{i}', 'id': f'chaser:preview-{i}', 'title': t, 'assigned': True,
+    return [{'key': f'chaser:preview-{i}', 'title': t, 'assigned': True,
              'due': (today + datetime.timedelta(days=d)).isoformat(), 'source': 'Chaser', 'channel': 'media-team',
              'acknowledged': i != 3, 'link': f'https://example.invalid/archives/preview-{i}'}
             for i, (d, t) in enumerate(names)]
+
+
+# The Mac app's Chaser bridge (Chaser.swift), pretended in the page: the real server never returns tasks, so the
+# rows come the way they do on the Mac. ?chaser=off starts not connected (a first run), ?chaser=rejected with a
+# key Chaser refuses. Connect connects at once (the Mac asks for a key); updates are answered as saved.
+CHASER_BRIDGE = '''<script>(() => {
+  const sample = __ROWS__, start = '__START__';
+  let connected = start !== 'off', valid = start === 'on', rows = start === 'on' ? sample : [];
+  const said = () => !connected ? '' : valid ? `Chaser \\u00b7 ${rows.length} open`
+    : 'Chaser didn\\u2019t recognize the API key (invalid_api_key). Check that it\\u2019s active in Chaser \\u2192 Connect.';
+  const answer = (body, extra = {}) => setTimeout(() => window.vfChaserResult?.({connected, valid, rows: valid ? rows : [],
+    message: said(), action: body.action || '', key: body.key || '', ...extra}), 250);
+  window.webkit = {messageHandlers: {chaser: {postMessage(body) {
+    if (body.action === 'connect') { connected = valid = true; rows = sample.map(r => ({...r})); }
+    if (body.action === 'disconnect') { connected = valid = false; rows = []; }
+    const row = valid && rows.find(r => r.key === body.key);
+    if (row && body.action === 'acknowledge') row.acknowledged = true;
+    if (row && body.action === 'complete') rows = rows.filter(r => r !== row);
+    if (row && body.action === 'reschedule') row.due = body.due;
+    answer(body, row ? {update: 'saved'} : {});
+  }}}};
+})();</script>'''
+
+
+def chaser_bridge(start):
+    start = start if start in ('on', 'off', 'rejected') else 'on'
+    return CHASER_BRIDGE.replace('__ROWS__', json.dumps(preview_chaser_rows()).replace('<', '\\u003c')).replace('__START__', start)
 LOCK = threading.Lock()
 lyrics_ready = False
 ENGINE = {'version': '2026.10.26', 'source': 'bundled', 'bundled': '2026.10.26', 'checked': time.time() - 3 * 86400,
@@ -293,6 +320,7 @@ class Handler(BaseHTTPRequestHandler):
             page = page.replace('__GREY_HUE__', str(PREFERENCES.get('grey_hue', 250)))
             page = page.replace('__LIGHTNESS__', str(PREFERENCES.get('lightness', 0)))
             page = page.replace('</body>', BADGE + '</body>')
+            page = page.replace('<head>', '<head>' + chaser_bridge(parse_qs(p.query).get('chaser', ['on'])[0]), 1)
             return self.send(200, page.encode(), 'text/html; charset=utf-8')
         if p.path.startswith('/assets/'):
             path = (APP / 'assets' / p.path[8:]).resolve()
@@ -346,7 +374,8 @@ class Handler(BaseHTTPRequestHandler):
                                                                        'visual', 'custom_palette')})
             return self.reply(PREFERENCES)
         if path == '/dashboard':
-            reply = lambda state: {**state, 'remote': preview_remote(), 'sources': work_sources.status()}
+            # Like the real server: no tasks from here (Home and My tasks come from the Chaser bridge above).
+            reply = lambda state: {**state, 'remote': work_sources.remote_items(), 'sources': work_sources.status()}
             if not req:
                 return self.reply(reply(PLANNER))
             if req.get('revision') != PLANNER['revision']:

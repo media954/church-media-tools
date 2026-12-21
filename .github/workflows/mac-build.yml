@@ -1,20 +1,32 @@
-# Compiles Media Tools' Swift on a GitHub-hosted Mac on every push to main and every pull request, runs the Chaser
-# Swift tests and the Python and browser suites. Unsigned and unpackaged: no credentials, nothing installed.
+# Compiles Media Tools' Swift on a GitHub-hosted Mac, runs the Chaser Swift tests and the Python and browser
+# suites. Unsigned and unpackaged: no credentials, nothing installed.
 # The swiftc line mirrors build_app.py; test_ci.py fails if their files, frameworks or target drift apart.
+# The app's updater offers a release (a vX.Y.Z tag from scripts/release.py) only once the `build` job below has
+# passed on its commit, so keep the job's name. Docs and notes don't run it; release tags always do (GitHub
+# doesn't apply path filters to tags).
 name: Mac build
 
 on:
   push:
     branches: [main]
+    tags: ['v*']
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!review/**'
+      - '!.claude/**'
+      - '!**/*.md'
+      - '**/CHANGELOG.md'
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A later push never cancels a release's check: the updater waits for it.
 concurrency:
   group: mac-build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -44,5 +56,5 @@ jobs:
 
       - name: Python and browser tests
         run: |
-          python -m pip install -q -r "Media Downloader/requirements.txt"
+          python -m pip install -q -r "Media Downloader/requirements.txt" pyflakes
           python scripts/run_tests.py all

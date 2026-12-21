@@ -9,7 +9,7 @@
   'use strict';
 
   const TICKS_PER_SECOND = 254016000000;   // Premiere's tick, the same at every frame rate
-  const PLUGIN_VERSION = '2.8.5';   // keep in step with manifest.json
+  const PLUGIN_VERSION = '2.8.6';   // keep in step with manifest.json
   const MAX_WORDS = 12;
   /* The two looks the editor designed in Premiere and exported as Motion Graphics templates (issue #3).
      Each template is 1080 × 1350 (4:5) and has one editable text control, TextLayer. The look (font,
@@ -67,17 +67,32 @@
     return +(m[1] || 0) * 3600 + +m[2] * 60 + +m[3] + +m[4].padEnd(3, '0') / 1000;
   }
 
+  // The formatting tags SRT and WebVTT use (<b>, <i>, <font …>, <v Name>, <c.class>, <00:01.000> and so on); any
+  // other < or > is the caption's own text.
+  const CUE_TAG = /<\/?(?:b|i|u|s|font|v|c|lang|ruby|rt|span)(?:[\s.][^<>\n]*)?>|<\d[\d:.]*>/gi;
+  const ENTITIES = {amp: '&', lt: '<', gt: '>', nbsp: ' ', lrm: '', rlm: ''};
+  const cueText = lines => clean(lines.join(' ').replace(CUE_TAG, '').replace(/&(amp|lt|gt|nbsp|lrm|rlm);/g, (m, e) => ENTITIES[e]));
+
+  /* SRT or WebVTT. A timing line starts a cue even with no blank line before it (a cue number just before it is
+     dropped); WebVTT's NOTE, STYLE and REGION blocks are skipped; a cue whose end is before its start is read the
+     right way round. */
   function parseSrt(text) {
     const cues = [];
-    const blocks = text.replace(/^﻿/, '').replace(/\r\n?/g, '\n').replace(/<[^>\n]*>/g, '').trim().split(/\n\s*\n/);
+    const blocks = String(text).replace(/^﻿/, '').replace(/\r\n?/g, '\n').trim().split(/\n\s*\n/);
     for (const block of blocks) {
       const lines = block.split('\n').map(l => l.trim()).filter(Boolean);
-      const at = lines.findIndex(l => l.includes('-->'));
-      if (at < 0) continue;
-      const [a, b] = lines[at].split('-->');
-      const start = srtSeconds(a), end = srtSeconds(b.split(/\s+/).filter(Boolean)[0] || '');
-      const words = clean(lines.slice(at + 1).join(' '));
-      if (words) cues.push({start, end, text: words});
+      if (!lines.length || /^(NOTE|STYLE|REGION)(\s|$)/.test(lines[0])) continue;
+      const stamps = lines.map((l, i) => (l.includes('-->') ? i : -1)).filter(i => i >= 0);
+      stamps.forEach((at, k) => {
+        const next = k + 1 < stamps.length ? stamps[k + 1] : lines.length;
+        let body = lines.slice(at + 1, next);
+        if (next < lines.length && body.length && /^\d+$/.test(body[body.length - 1])) body = body.slice(0, -1);
+        const [a, b] = lines[at].split('-->');
+        let start = srtSeconds(a), end = srtSeconds(b.split(/\s+/).filter(Boolean)[0] || '');
+        if (end < start) [start, end] = [end, start];
+        const words = cueText(body);
+        if (words) cues.push({start, end, text: words});
+      });
     }
     if (!cues.length) fail('This SRT has no captions in it.');
     return cues;
@@ -97,6 +112,8 @@
   const START_KEYS = [['start', 1], ['start_time', 1], ['startTime', 1], ['begin', 1], ['start_ms', 0.001], ['startMs', 0.001]];
   const END_KEYS = [['end', 1], ['end_time', 1], ['endTime', 1], ['stop', 1], ['end_ms', 0.001], ['endMs', 0.001]];
   const PUNCTUATION = /^[.,!?;:…%'"’”)\]}-]+$/;
+  // whisper.cpp's own tokens in its full JSON: [_BEG_], [_TT_150], <|endoftext|> and the like. Not words.
+  const SPECIAL = /^(?:\[_[A-Za-z0-9_]*\]|<\|[^|]*\|>)$/;
 
   // One word or segment from any Whisper-style JSON: its text (spaces kept) and times in seconds, or null.
   function piece(o) {
@@ -112,14 +129,15 @@
   /* Whisper's words, made safe to time captions with:
      - pieces of one word (no space before them, when the words otherwise come with a space before them, as
        Whisper writes them) and lone punctuation join the word before;
-     - a word without a time gets one from its neighbours (WhisperX leaves numbers untimed);
+     - a word without a time gets one from its neighbours (WhisperX leaves numbers untimed); a first word without
+       one starts just before the next timed word;
      - times never run backwards, and a word never ends before it starts.
      Nothing is dropped except empty text. */
   function mendWords(pieces, spaced) {
     const joined = [];
     for (const p of pieces) {
       const text = clean(p.raw);
-      if (!text) continue;
+      if (!text || SPECIAL.test(text)) continue;
       const prior = joined[joined.length - 1];
       if (prior && (PUNCTUATION.test(text) || (spaced && !/^\s/.test(p.raw)))) {
         prior.text += text;
@@ -131,7 +149,8 @@
     joined.forEach((w, i) => {
       if (w.start === null) {
         const before = joined[i - 1];
-        w.start = before ? (before.end !== null ? before.end : before.start) : 0;
+        const next = before ? null : joined.slice(i + 1).find(n => n.start !== null);
+        w.start = before ? (before.end !== null ? before.end : before.start) : next ? Math.max(0, next.start - 0.3) : 0;
       }
     });
     joined.forEach((w, i) => {
@@ -454,9 +473,10 @@
   function itemName(id, index) { return `Caption ${String(index + 1).padStart(4, '0')} [${id}]`; }
 
   /* The captions as an SRT, for Premiere's own captions track. Times are the frames' own (from the
-     sequence start), in milliseconds, so Premiere lands each one back on its frame. */
+     sequence start), in milliseconds, rounded up so each lands inside its frame, never just before it (at 23.976
+     and 29.97 a frame's start is rarely a whole millisecond). */
   function srtStamp(frame, ticksPerFrame) {
-    const ms = Math.round(frame * checkedTimebase(ticksPerFrame) / TICKS_PER_SECOND * 1000);
+    const ms = Math.ceil(frame * checkedTimebase(ticksPerFrame) / TICKS_PER_SECOND * 1000 - 1e-6);
     const pad = (n, w) => String(n).padStart(w || 2, '0');
     return `${pad(Math.floor(ms / 3600000))}:${pad(Math.floor(ms / 60000) % 60)}:${pad(Math.floor(ms / 1000) % 60)},${pad(ms % 1000, 3)}`;
   }
@@ -467,7 +487,10 @@
   }
 
   // The SRT's name, which is also its name in the Project panel; the id finds an earlier copy.
-  function srtName(id, look) { return `Styled captions, ${preset(look && look.preset).label} [${id}].srt`; }
+  // Characters a file name can't have (/ \ : * ? " < > |) are left out of the style's name.
+  function srtName(id, look) {
+    return `Styled captions, ${clean(preset(look && look.preset).label.replace(/[\/\\:*?"<>|]/g, ''))} [${id}].srt`;
+  }
 
   // The captions an earlier attempt with the same id hasn't made yet, so a retry never doubles one.
   function pending(frames, id, existingNames) {

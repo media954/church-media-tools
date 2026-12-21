@@ -25,11 +25,12 @@
     show(ui.details, true);
     let s;
     try {
+      // The status line is announced: it changes with the stage, not with every poll.
       s = await vf.track(id, ui.owner, s => {
-        $(ui.message).textContent = s.state === 'running' ? (s.stage || 'Working…') : s.message;
+        vf.say(ui.message, s.state === 'running' ? (s.stage || 'Working…') : s.message);
         ui.meter.update(s);
         $(ui.log).textContent = s.log || '';
-      }, ms => { $(ui.message).textContent = vf.reconnecting(ms); }, 500);
+      }, ms => { vf.say(ui.message, vf.reconnecting(ms)); }, 500);
     } finally {
       show(ui.metrics, false);   // also when the job was lost
     }
@@ -71,21 +72,30 @@
   }
   for (const [id, step] of [['leadDown', -0.1], ['leadUp', 0.1]]) {
     const button = $(id);
-    let delay = null, repeat = null;
+    // pressed: this press already stepped on pointerdown, so its click doesn't step again.
+    let delay = null, repeat = null, pressed = false;
     const stop = () => { clearTimeout(delay); clearInterval(repeat); delay = repeat = null; };
     const nudge = () => {
       const next = Math.round((readLead() + step) * 10) / 10;
       renderLead(Math.min(5, Math.max(0, next)));
-      if (button.disabled) stop();
+      if (button.disabled) {   // the end of the range: keyboard focus goes to the other button
+        stop();
+        vf.passFocus(button, step < 0 ? 'leadUp' : 'leadDown');
+      }
     };
     button.addEventListener('pointerdown', event => {
       if (button.disabled || event.button !== 0) return;
+      pressed = true;
       nudge();
       delay = setTimeout(() => { repeat = setInterval(nudge, 70); }, 380);
     });
-    for (const type of ['pointerup', 'pointerleave', 'pointercancel']) button.addEventListener(type, stop);
-    // Keyboard (Space / Enter) still steps once per press.
-    button.addEventListener('click', event => { if (event.detail === 0) nudge(); });
+    button.addEventListener('pointerup', stop);
+    for (const type of ['pointerleave', 'pointercancel']) button.addEventListener(type, () => { stop(); pressed = false; });
+    // Any other activation steps once: Space or Enter, VoiceOver, Voice Control, a click with no pointer press.
+    button.addEventListener('click', () => {
+      if (!pressed && !button.disabled) nudge();
+      pressed = false;
+    });
   }
   $('lyricLead').addEventListener('change', () => renderLead());
   $('lyricLead').addEventListener('keydown', event => {
@@ -247,7 +257,8 @@
       if (ticket === sourceTicket) sourceProblem(error.message);
       return;
     }
-    if (ticket !== sourceTicket || (lyricJob && !resuming)) return;
+    if (ticket !== sourceTicket) return;
+    if (lyricJob && !resuming) { sourceProblem('Wait for the current captions to finish, then choose another recording.'); return; }
     lyricSource = info.file;
     sourceInfo = info;
     tracks = [];
@@ -279,6 +290,7 @@
       $('useLatest').title = latest.file;
       $('useLatest').disabled = !!lyricJob;
     }
+    if (!offer) vf.passFocus($('useLatest'), 'transcriptFrom', 'chooseRecording');
   }
   $('useLatest').onclick = () => { if (lyricState?.latest) chooseSource(lyricState.latest.file); };
 
@@ -492,11 +504,16 @@
   }
 
   // Follows a captions, transcription or setup job to the end; also used to pick one up again after a reload.
-  async function runLyrics(id, setup, rebuilt = false) {
+  // A run the Premiere panel started (Transcribe timeline audio) is its own: the recording chosen here and the files
+  // of the last run made here stay, and are back on screen when it ends.
+  async function runLyrics(id, setup, rebuilt = false, premiere = false) {
+    const kept = premiere && lastResult ? {result: lastResult, outcome: lastOutcome} : null;
+    let failed = false;
     lastResult = null;
     showResult(null);
     $('lyricLog').textContent = '';
-    $('lyricHeadline').textContent = setup ? 'Setting up transcribing' : rebuilt ? 'Rebuilding captions' : 'Making captions';
+    $('lyricHeadline').textContent = premiere ? 'Making captions for Premiere' : setup ? 'Setting up transcribing'
+      : rebuilt ? 'Rebuilding captions' : 'Making captions';
     $('lyricMessage').textContent = 'Starting…';
     lyricControls(true);
     setActive(true);
@@ -505,6 +522,9 @@
       renderLyricButton();
       renderLatest();
       show('lyricCancel', true);
+      show('lyricMetrics', true);
+      // Make captions is disabled now: keyboard focus goes to the progress it started.
+      vf.passFocus($('lyricStart'), 'lyricProgress', 'lyricHeadline');
       const result = await follow(lyricJob, lyricUI);
       if (!result) {
         $('lyricHeadline').textContent = 'Cancelled';
@@ -512,6 +532,10 @@
       } else if (setup) {
         $('lyricHeadline').textContent = 'Transcribing is set up';
         $('lyricMessage').textContent = lyricSource ? 'You can make captions now.' : 'Choose a recording to begin.';
+      } else if (premiere) {
+        $('lyricHeadline').textContent = 'Premiere captions ready';
+        $('lyricMessage').textContent = 'Made from the timeline audio; the Premiere panel loads them by itself.' +
+          (lyricSource ? ' The recording chosen here is unchanged.' : '');
       } else {
         lastResult = result.result || {};
         const run = fileName(lastResult.folder || '');
@@ -522,10 +546,14 @@
         showResult(lastResult);
       }
     } catch (error) {
-      $('lyricHeadline').textContent = setup ? 'Setup stopped' : 'Captions stopped';
-      $('lyricMessage').textContent = error.message + (setup ? '' : ' The recording is unchanged.');
+      failed = true;
+      $('lyricHeadline').textContent = setup ? 'Setup stopped' : premiere ? 'Premiere captions stopped' : 'Captions stopped';
+      $('lyricMessage').textContent = error.message + (setup || premiere ? '' : ' The recording is unchanged.');
       show('lyricDetails', true);
     } finally {
+      // Focus on the progress or Cancel, about to go: it moves on once the outcome is on screen (below).
+      const footer = $('lyricStart').closest('.job-footer');
+      const hadFocus = footer.contains(document.activeElement) || vf.focusLost();
       lyricJob = null;
       show('lyricCancel', false);
       if (sourceInfo) {
@@ -537,17 +565,22 @@
       // Refresh the setup state and recent list, but keep this run's outcome on screen.
       // It stays visible when you switch tabs and come back, until you choose another recording.
       lastOutcome = {headline: $('lyricHeadline').textContent, message: $('lyricMessage').textContent};
+      if (kept) {
+        lastResult = kept.result;
+        if (!failed) lastOutcome = kept.outcome;
+      }
       await refreshLyrics();
-      if (lastResult) showResult(lastResult);
+      if (lastResult && !(kept && failed)) showResult(lastResult);
+      if (hadFocus) vf.passFocus(null, 'lyricShow', 'lyricStart', 'lyricHeadline');
     }
   }
 
   $('lyricCancel').onclick = async () => {
-    if (!lyricJob) return;
-    $('lyricCancel').disabled = true;
+    if (!lyricJob || vf.isWorking($('lyricCancel'))) return;
+    vf.working($('lyricCancel'), true);   // keeps focus until the run has stopped
     try { await vf.api('/cancel', {job: lyricJob}); }
     catch (error) { $('lyricMessage').textContent = error.message; }
-    finally { $('lyricCancel').disabled = false; }
+    finally { vf.working($('lyricCancel'), false); }
   };
   // Show selects the exact file in Finder; Open output folder opens this run's folder.
   for (const id of ['lyricShow', 'showSrt', 'showShorts']) {
@@ -639,7 +672,8 @@
   }
 
   async function runCheck() {
-    $('updateCheck').disabled = true;
+    // Not disabled: a check pressed by hand keeps keyboard focus on its button (a second press joins it).
+    vf.working($('updateCheck'), true);
     // An update already found stays on offer while GitHub is asked again.
     show('updateNow', updateKnown);
     const before = [$('updateHeadline').textContent, $('updateDetail').textContent];
@@ -697,6 +731,7 @@
     } finally {
       lastChecked = Date.now();
       showChecked();
+      vf.working($('updateCheck'), false);
       if (!busy()) $('updateCheck').disabled = false;
     }
   }
@@ -705,14 +740,15 @@
   $('updateNow').onclick = async () => {
     if (updateJob || $('updateNow').disabled) return;
     let id;
-    $('updateNow').disabled = true;
+    if (vf.isWorking($('updateNow'))) return;
+    vf.working($('updateNow'), true);
     try {
       id = (await vf.api('/update', {})).job;
     } catch (error) {
       $('updateMessage').textContent = error.message;
       return;
     } finally {
-      $('updateNow').disabled = false;
+      vf.working($('updateNow'), false);
     }
     updateFailure = '';
     await runUpdate(id);
@@ -720,8 +756,13 @@
 
   // Follows an update to the end; also used to pick one up again after a reload.
   async function runUpdate(id) {
+    // Update now goes away and Check for updates waits: keyboard focus on either goes to the update's progress.
+    const from = [$('updateNow'), $('updateCheck')].find(button => button === document.activeElement);
     show('updateNow', false);
     $('updateCheck').disabled = true;
+    show('updateMetrics', true);
+    show('updateCancel', true);
+    vf.passFocus(from, 'updateProgress', 'updateHeadline');
     $('updateLog').textContent = '';
     $('updateMessage').textContent = 'Starting…';
     $('updateHeadline').textContent = 'Updating Media Tools';
@@ -746,18 +787,21 @@
       show('updateDetails', true);
       show('updateNow', true);
     } finally {
+      // Focus on Cancel, or on the progress just hidden: it moves on once the outcome is on screen.
+      const hadFocus = document.activeElement === $('updateCancel') || vf.focusLost();
       updateJob = null;
       show('updateCancel', false);
       $('updateCheck').disabled = !!readyJob;
       setActive(false);
+      if (hadFocus) vf.passFocus(null, 'updateNow', 'updateRestart', 'updateCheck', 'updateHeadline');
     }
   }
   $('updateCancel').onclick = async () => {
-    if (!updateJob || $('updateCancel').disabled) return;
-    $('updateCancel').disabled = true;
+    if (!updateJob || vf.isWorking($('updateCancel'))) return;
+    vf.working($('updateCancel'), true);
     try { await vf.api('/cancel', {job: updateJob}); }
     catch (error) { $('updateMessage').textContent = error.message; }
-    finally { $('updateCancel').disabled = false; }
+    finally { vf.working($('updateCancel'), false); }
   };
   // A finished update restarts the app by itself: the swap script waits for the app to quit, puts the
   // new version in place and opens it once. While a download or captions job runs it waits and says
@@ -769,6 +813,7 @@
     restarting = true;
     show('updateRestart', false);
     $('updateHeadline').textContent = 'Update ready';
+    vf.passFocus($('updateRestart'), 'updateHeadline');
     try {
       for (;;) {
         let waiting = window.downloadActive === true ? 'the current job' : null;
@@ -821,9 +866,12 @@
   function resume(active, {open = true} = {}) {
     if (active.kind === 'update') { if (open) vf.tab('updates'); lastChecked = Date.now(); runUpdate(active.job); }
     else if (active.kind === 'lyrics' || active.kind === 'lyrics-setup') {
+      // A Premiere run's audio is the panel's export, never the recording chosen on this page.
+      const premiere = active.request?.mode === 'premiere';
+      if (premiere) followedPremiere = active.job;
       if (open) vf.tab('lyrics');
-      if (active.request?.source) chooseSource(active.request.source, true);
-      runLyrics(active.job, active.kind === 'lyrics-setup');
+      if (active.request?.source && !premiere) chooseSource(active.request.source, true);
+      runLyrics(active.job, active.kind === 'lyrics-setup', false, premiere);
     }
   }
   vf.onActive = active => resume(active);

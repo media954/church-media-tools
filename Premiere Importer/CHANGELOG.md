@@ -5,6 +5,18 @@ of the repository, under the Media Tools release they came with. A panel release
 number, so the Media Downloader app doesn't offer an update for it. Update the panel from its own **Update to …**
 button, or install the `.ccx` from `release/`.
 
+## 2.8.6: Fixes from a full review
+
+**Import Styled Captions 2.8.6** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.6%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.6.ccx))
+
+- A picked track is kept: after a stop or a failure, Add carries on there instead of on another track.
+- Transcribe timeline audio has Stop waiting, and Load the last transcription says at once when it's gone.
+- Captions from Media Downloader that can't be read no longer move the file picked before.
+- CEP: a caption is never placed over another clip already in its place, and accents, curly quotes and emoji arrive whole.
+- SRT times land on the right frame at 23.976 and 29.97 fps.
+- SRT and WebVTT files with missing blank lines, notes, styles, tags or swapped times are read correctly.
+- Tests: panel 119/119 (nine new), core 54/54 (five new), in Chromium and WebKit. Not yet run in Premiere.
+
 ## 2.8.5: A Premiere-style look that follows Premiere's theme
 
 **Import Styled Captions 2.8.5** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.5%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.5.ccx))

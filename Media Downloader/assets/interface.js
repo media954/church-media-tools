@@ -1,12 +1,53 @@
 const TOKEN = new URLSearchParams(location.search).get('token');
 const $ = id => document.getElementById(id);
 let info = null, a = 0, b = 0, v0 = 0, v1 = 1, current = 0, section = false;
-let job = null, busy = false, player = null, lastFile = null, playReady = false;
+let job = null, busy = false, lastFile = null;
 let historyRows = [], pending = false, isLocked = false;
 let configuration = Promise.resolve(), metrics = {}, tickKey = '';
 const show = (id, visible) => $(id).classList.toggle('hidden', !visible);
 // Shared with tools.js (Captions and Updates pages); hooks are filled in there.
 window.vf = {};
+// Text that only changes now and then (a live region, mostly): written only when it differs, so a status read out
+// by VoiceOver isn't read again on every poll.
+function say(target, text) {
+  const element = typeof target === 'string' ? $(target) : target;
+  if (element && element.textContent !== text) element.textContent = text;
+}
+// A control that can take keyboard focus right now: on screen, enabled and not in an inert part.
+const usable = element => !!element?.isConnected && !element.disabled && !element.closest('[inert]') &&
+  element.getClientRects().length > 0;
+// Focus that is nowhere useful: on the page itself, or on a control just hidden, disabled or removed (WebKit and
+// Chromium both keep it on a hidden control until the next frame, then drop it to the page).
+const focusLost = () => {
+  const active = document.activeElement;
+  return !active || active === document.body || active === document.documentElement || !usable(active);
+};
+/* Call right after hiding or disabling `from`: if keyboard focus was on it, it moves to the first of `next` (elements
+   or ids) that can take it. Focus anywhere else is not this call's to move: a job ending places its own.
+   With `from` undefined, it moves off any hidden or disabled control; with null, off the page itself too. */
+function passFocus(from, ...next) {
+  const active = document.activeElement;
+  const onIt = from === null ? focusLost()
+    : !!from && from !== document.body && !!active && (active === from || from.contains(active));
+  if (!onIt && !(from === undefined && active && active !== document.body && !usable(active))) return false;
+  for (const candidate of next) {
+    const element = typeof candidate === 'string' ? $(candidate) : candidate;
+    if (!usable(element)) continue;
+    if (element.tabIndex < 0 && !element.hasAttribute('tabindex')) element.setAttribute('tabindex', '-1');
+    element.focus({preventScroll: true});
+    return true;
+  }
+  return false;
+}
+// A button whose own work is under way: it reads as unavailable and ignores presses, but keeps keyboard focus
+// (a disabled one would drop it to the page). Its click handler checks isWorking too.
+function working(button, on) {
+  if (on) { button.dataset.busy = ''; button.setAttribute('aria-disabled', 'true'); }
+  else { delete button.dataset.busy; button.removeAttribute('aria-disabled'); }
+}
+const isWorking = button => 'busy' in button.dataset;
+// The open page's visible main heading: where focus goes when what it was on goes away.
+const pageHeading = () => [...document.querySelectorAll('.page:not(.hidden) h1')].find(h => h.getClientRects().length) || null;
 
 async function api(path, data, signal) {
   const response = await fetch(path, {
@@ -24,8 +65,14 @@ async function api(path, data, signal) {
   return result;
 }
 
+// The Download page's status line: the stage (announced) and, beside it in grey, what is happening right now
+// (bytes, parts; not announced).
+function setStatus(text, detail = '') {
+  say('message', text);
+  say('messageDetail', detail ? ' · ' + detail : '');
+}
 function fail(error) {
-  $('message').textContent = error.message;
+  setStatus(error.message);
   $('detailSummary').textContent = error.message;
   $('log').textContent += '\n' + error.message;
   show('detailsTab', true);
@@ -36,42 +83,72 @@ const TABS = ['download', 'home', 'lyrics', 'history', 'updates'];
 let page = 'download';
 // Every job being tracked, oldest first. The bar shows the newest one that isn't on the current page,
 // so when one of two jobs ends, the other one still running comes back into the bar.
+// A job that failed (or was stopped by something else) while its page wasn't open stays in the bar as a notice,
+// "Download · Failed. The site refused…" (announced), until that page is visited or the notice is dismissed.
 const backgroundJobs = [];
 let backgroundJob = null;   // the one the bar shows
-const PAGE_LABELS = {download: 'Download', lyrics: 'Captions', updates: 'Update'};
+const PAGE_LABELS = {download: 'Download', lyrics: 'Captions', updates: 'Update', engine: 'Download engine'};
+// The download engine's update runs on Settings, beside the app's own.
+const pageOf = owner => owner === 'engine' ? 'updates' : owner;
+// Where View job goes: the job's own progress, on its page (while a link is read, the loader stands in for it).
+const jobTarget = owner => owner === 'download' && !$('loadingStage').classList.contains('hidden') ? 'loaderTitle'
+  : {download: 'jobFooter', lyrics: 'lyricHeadline', updates: 'updateHeadline', engine: 'engineBox'}[owner];
 
+let going = false;   // a go() is on its way: it places focus itself
 function renderBackgroundJob() {
-  backgroundJob = backgroundJobs.findLast(active => active.owner !== page) || null;
+  backgroundJob = backgroundJobs.findLast(active => pageOf(active.owner) !== page) || null;
   const visible = !!backgroundJob;
   show('backgroundJob', visible);
-  if (!visible) return;
-  $('backgroundKind').textContent = PAGE_LABELS[backgroundJob.owner];
-  $('backgroundCancel').textContent = 'Cancel ' + PAGE_LABELS[backgroundJob.owner].toLowerCase();
-  $('backgroundStatus').textContent = backgroundJob.message;
+  if (!visible) {
+    // The bar went away under keyboard focus (its job ended, or View job): to the page's heading.
+    if (!going) passFocus($('backgroundJob'), pageHeading());
+    return;
+  }
+  working($('backgroundCancel'), !!backgroundJob.cancelling);
+  const label = PAGE_LABELS[backgroundJob.owner];
+  const ended = backgroundJob.ended;
+  $('backgroundJob').classList.toggle('ended', !!ended);
+  say('backgroundKind', label);
+  say('backgroundCancel', ended ? 'Dismiss' : 'Cancel ' + label.toLowerCase());
+  $('backgroundCancel').classList.toggle('danger', !ended);
+  say('backgroundStatus', ended ? `${ended === 'failed' ? 'Failed' : 'Cancelled'}. ${backgroundJob.message}` : backgroundJob.message);
+  say('backgroundDetail', backgroundJob.detail ? ' · ' + backgroundJob.detail : '');
+  show('backgroundProgress', !ended);
   const progress = $('backgroundProgress');
   if (Number.isFinite(backgroundJob.percent)) progress.value = backgroundJob.percent;
   else progress.removeAttribute('value');
 }
+function dropNotice(notice) {
+  const at = backgroundJobs.indexOf(notice);
+  if (at >= 0) backgroundJobs.splice(at, 1);
+}
 
 $('backgroundView').onclick = () => {
-  if (backgroundJob) {
-    // To the job's own progress, on its page.
-    go({download: 'jobFooter', lyrics: 'lyricHeadline', updates: 'updateHeadline'}[backgroundJob.owner]);
-  }
+  if (!backgroundJob) return;
+  const owner = backgroundJob.owner;
+  if (backgroundJob.ended) dropNotice(backgroundJob);
+  go(jobTarget(owner));
 };
 $('backgroundCancel').onclick = async () => {
   if (!backgroundJob) return;
   const active = backgroundJob;
-  $('backgroundCancel').disabled = true;
+  if (active.ended) {
+    dropNotice(active);
+    renderBackgroundJob();
+    passFocus($('backgroundCancel'), 'backgroundView', pageHeading());
+    return;
+  }
+  if (active.cancelling) return;
+  active.cancelling = true;   // stopped from here: no "cancelled" notice afterwards
+  renderBackgroundJob();
   try {
     await api('/cancel', {job: active.id});
   } catch (error) {
-    if (backgroundJobs.includes(active)) {
-      active.message = error.message;
-      renderBackgroundJob();
-    }
+    active.cancelling = false;
+    active.message = error.message;
+    active.detail = '';
   } finally {
-    $('backgroundCancel').disabled = false;
+    if (backgroundJobs.includes(active)) renderBackgroundJob();
   }
 };
 
@@ -511,7 +588,9 @@ function go(target, {block = 'nearest'} = {}) {
   if (!element) return;
   const home = element.closest('.page');
   const name = home && home.id.endsWith('Tab') ? home.id.slice(0, -3) : null;
-  if (name && name !== page) tab(name);
+  going = true;
+  try { if (name && name !== page) tab(name); }
+  finally { going = false; }
   for (let open = element.closest('details'); open; open = open.parentElement?.closest('details')) {
     if (open !== element) open.open = true;
   }
@@ -524,7 +603,9 @@ function go(target, {block = 'nearest'} = {}) {
     setTimeout(run, 80);
   };
   afterLayout(() => {
-    if (ticket !== goTicket || !element.getClientRects().length) return;
+    if (ticket !== goTicket) return;
+    // Nothing to show after all (a part that closed meanwhile): focus still lands on the page, not nowhere.
+    if (!element.getClientRects().length) { passFocus(null, pageHeading()); return; }
     const pane = $('workspace');
     const view = pane.getBoundingClientRect();
     const box = element.getBoundingClientRect();
@@ -566,6 +647,8 @@ function tab(name) {
       if (selected) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     }
+    // A notice about this page's job has been seen: the page itself says what happened.
+    for (const notice of backgroundJobs.filter(active => active.ended && pageOf(active.owner) === name)) dropNotice(notice);
     renderBackgroundJob();
     $('workspace').scrollTop = 0;
   }
@@ -676,6 +759,7 @@ class Pager {
   turn(step) {
     this.page += step;
     this.render();
+    passFocus(step < 0 ? this.previous : this.next, step < 0 ? this.next : this.previous);   // the first or last page: that button is off
   }
 
   render() {
@@ -711,15 +795,23 @@ function syncTiles() {
     if (!value) {
       value = document.createElement('span');
       value.className = 'tile-value';
+      value.setAttribute('aria-hidden', 'true');   // the menu itself says its value
       select.before(value);
     }
     value.textContent = select.selectedOptions[0]?.textContent || '';
   }
 }
-document.addEventListener('change', event => { if (event.target.closest?.('.option-tile')) syncTiles(); });
+document.addEventListener('change', event => { if (event.target.closest?.('.option-tile')) printSummary(); });
+// The same video, part and options as a download just saved: the button says Download again and steps back, so
+// the next press isn't a duplicate by accident. Any change makes it a new download again.
+let savedKey = '';
+const downloadKey = () => info ? JSON.stringify([info.url, section && [a, b], $('kind').value, $('quality').value,
+  $('subtitle').value, $('precise').checked, $('level').checked]) : '';
 function printSummary() {
   syncTiles();
-  $('download').textContent = section ? 'Download section' : 'Download video';
+  const again = !!savedKey && savedKey === downloadKey();
+  say('download', again ? 'Download again' : section ? 'Download section' : 'Download video');
+  if (!$('finder').classList.contains('primary')) $('download').classList.toggle('primary', !again);
   const format = {mp4:'MP4',mov:'MOV',mkv:'MKV',mp3:'MP3',m4a:'M4A',wav:'WAV',original:'Original audio'};
   const quality = $('quality').selectedOptions[0]?.textContent;
   const formatLabel = format[$('kind').value];
@@ -752,9 +844,12 @@ function draw() {
   $('end').value = time(b);
   $('rangeLabel').textContent = time(b-a, false)+' selected';
   $('playheadLabel').textContent = 'Playhead '+time(current);
-  $('playhead').setAttribute('aria-valuenow', String(current));
-  $('playhead').setAttribute('aria-valuemax', String(info?.duration || 0));
-  $('playhead').setAttribute('aria-valuetext', time(current));
+  // The playhead and both trim handles are sliders (arrow keys move them): each says where it is.
+  for (const [id, t] of [['playhead', current], ['startHandle', a], ['endHandle', b]]) {
+    $(id).setAttribute('aria-valuenow', String(Math.round(t * 100) / 100));
+    $(id).setAttribute('aria-valuemax', String(info?.duration || 0));
+    $(id).setAttribute('aria-valuetext', time(t));
+  }
   const key = `${v0}:${v1}`;
   if (key !== tickKey) {
     tickKey = key;
@@ -836,28 +931,94 @@ $('setEnd').onclick = () => setBoundary('end',current);
 $('zoom').onclick = () => { v0 = a; v1 = b; draw(); };
 $('resetZoom').onclick = () => { v0 = 0; v1 = info.duration; draw(); };
 
-function makePlayer(){if(!window.YT?.Player){$('playbackNote').textContent='Loading playback…';return}if(player)player.destroy();$('playerHost').innerHTML='<div id="yt"></div>';playReady=false;player=new YT.Player('yt',{videoId:info.id,playerVars:{playsinline:1,origin:location.origin,start:Math.floor(section?a:0)},events:{onReady:()=>{playReady=true;if(!$('playback').open){player.mute();player.pauseVideo();return}player.unMute();player.seekTo(section?a:0,true);player.playVideo();$('playbackNote').textContent='Playback is separate from silent frame scrubbing.'},onError:()=>{$('playbackNote').textContent='Embedded playback unavailable. Use Open original.'}}})}
-window.onYouTubeIframeAPIReady=()=>{if($('playback').open)makePlayer()};let playerScript;
-function loadPlayback() {
-  if (window.YT?.Player) { makePlayer(); return; }
-  if (playerScript) return;
-  $('playbackNote').textContent = 'Loading playback…';
-  playerScript = document.createElement('script');
-  playerScript.src = 'https://www.youtube.com/iframe_api';
-  playerScript.onerror = () => {
-    playerScript.remove();
-    playerScript = null;
-    $('playbackNote').textContent = 'Playback unavailable. Use Open original.';
-  };
-  document.head.appendChild(playerScript);
+/* Play selection: YouTube's plain embed in a frame of its own, driven by the embed's message protocol
+   (enablejsapi=1): commands go in with postMessage, and the player reports its time and state back. No YouTube
+   script runs in this page, which the Mac app trusts, and only messages from that frame at www.youtube.com count. */
+const YOUTUBE = 'https://www.youtube.com';
+const player = {frame: null, ready: false, time: 0, at: 0, state: -1, hello: 0};
+function command(func, ...args) {
+  player.frame?.contentWindow?.postMessage(JSON.stringify({event: 'command', func, args, id: 1, channel: 'widget'}), YOUTUBE);
 }
-$('play').onclick=()=>{if(!info)return;if(!/youtube/i.test(info.site)){fail(Error('Use Open original for playback on this website.'));return}$('playback').showModal();watchLoop(true);loadPlayback()};
-function stopPlayback(){player?.mute?.();player?.pauseVideo?.();$('playback').close()}
-$('closePlayback').onclick=stopPlayback;$('playback').addEventListener('close',()=>{watchLoop(false);player?.mute?.();player?.pauseVideo?.()});
-$('cc').onchange=()=>{if($('cc').checked)player?.loadModule?.('captions');else player?.unloadModule?.('captions')};
+// The events it should report besides its time: asked for with the hello, and again once ready.
+const listen = () => { command('addEventListener', 'onStateChange'); command('addEventListener', 'onError'); };
+// Where playback is now: the last time the player reported, run on while it plays (it reports a few times a second).
+const playerTime = () => player.time + (player.state === 1 ? (performance.now() - player.at) / 1000 : 0);
+function dropPlayer() {
+  clearInterval(player.hello);
+  Object.assign(player, {frame: null, ready: false, time: 0, at: performance.now(), state: -1});
+  $('playerHost').replaceChildren();
+}
+function makePlayer() {
+  dropPlayer();
+  const frame = document.createElement('iframe');
+  frame.id = 'yt';
+  frame.title = 'YouTube player';
+  frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+  const query = new URLSearchParams({enablejsapi: '1', playsinline: '1', origin: location.origin, start: String(Math.floor(section ? a : 0))});
+  frame.src = `${YOUTUBE}/embed/${encodeURIComponent(info.id)}?${query}`;
+  let loaded = false, tries = 0;
+  frame.onload = () => { loaded = true; };
+  player.frame = frame;
+  $('playerHost').replaceChildren(frame);
+  $('playbackNote').textContent = 'Loading playback…';
+  // Until the player answers, say hello now and then (the protocol's "listening"), as YouTube's own script does.
+  player.hello = setInterval(() => {
+    if (++tries > 60) {   // 15 seconds: offline, or blocked
+      clearInterval(player.hello);
+      $('playbackNote').textContent = 'Playback unavailable. Use Open original.';
+    } else if (loaded) {
+      frame.contentWindow?.postMessage(JSON.stringify({event: 'listening', id: 1, channel: 'widget'}), YOUTUBE);
+      listen();
+    }
+  }, 250);
+}
+addEventListener('message', event => {
+  if (event.origin !== YOUTUBE || !player.frame || event.source !== player.frame.contentWindow) return;
+  let data;
+  try { data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data; } catch { return; }
+  if (!data || typeof data !== 'object') return;
+  const report = data.info && typeof data.info === 'object' ? data.info : {};
+  if (Number.isFinite(report.currentTime)) Object.assign(player, {time: report.currentTime, at: performance.now()});
+  const state = data.event === 'onStateChange' ? data.info : report.playerState;
+  if (Number.isFinite(state) && state !== player.state) Object.assign(player, {time: playerTime(), at: performance.now(), state});
+  if (data.event === 'onError') $('playbackNote').textContent = 'Embedded playback unavailable. Use Open original.';
+  if (data.event !== 'onReady' || player.ready) return;
+  player.ready = true;
+  clearInterval(player.hello);
+  listen();
+  command('unMute');
+  command('seekTo', section ? a : 0, true);
+  command('playVideo');
+  if ($('cc').checked) command('loadModule', 'captions');
+  $('playbackNote').textContent = 'Playback is separate from silent frame scrubbing.';
+});
+$('play').onclick = () => {
+  if (!info) return;
+  if (!/youtube/i.test(info.site)) { fail(Error('Use Open original for playback on this website.')); return; }
+  $('playback').showModal();
+  watchLoop(true);
+  makePlayer();
+};
+// Silent at once: the dialog's own close event waits for the next frame (Esc still goes that way).
+$('closePlayback').onclick = () => { watchLoop(false); dropPlayer(); $('playback').close(); };
+// Closing takes the player away, so nothing keeps sounding (each opening makes a new one).
+$('playback').addEventListener('close', () => { watchLoop(false); dropPlayer(); });
+$('cc').onchange = () => { if (player.ready) command($('cc').checked ? 'loadModule' : 'unloadModule', 'captions'); };
 // While the playback dialog is open, stop (or loop) at the end of the section. The timer runs only then.
-let loopTimer=0;
-function watchLoop(on){clearInterval(loopTimer);loopTimer=on?setInterval(()=>{if(!playReady||!$('playback').open||!section)return;if(player.getCurrentTime()>=b&&player.getPlayerState()===1){if($('loop').checked)player.seekTo(a,true);else player.pauseVideo()}},100):0}
+let loopTimer = 0;
+function watchLoop(on) {
+  clearInterval(loopTimer);
+  loopTimer = on ? setInterval(() => {
+    if (!player.ready || !$('playback').open || !section || player.state !== 1 || playerTime() < b) return;
+    if ($('loop').checked) {
+      command('seekTo', a, true);
+      Object.assign(player, {time: a, at: performance.now()});
+    } else {
+      command('pauseVideo');
+      Object.assign(player, {time: playerTime(), at: performance.now(), state: 2});
+    }
+  }, 100) : 0;
+}
 // Before a video is loaded (several links at once) the usual heights are offered; each video
 // then gets the highest it has up to that height.
 const COMMON_HEIGHTS = [2160, 1440, 1080, 720, 480, 360];
@@ -893,6 +1054,7 @@ const fileName = path => String(path).split(/[\\/]/).filter(Boolean).pop() || St
 function setDestination(path) {
   $('destination').value = fileName(path);
   $('destination').title = path;
+  $('chooseFolder').setAttribute('aria-label', `Change download folder (now ${fileName(path)})`);
 }
 window.folderChosen = path => {
   if (!path) return;
@@ -927,6 +1089,7 @@ function showDownloadStart(visible) {
 
 function resetVideo() {
   info = null;
+  savedKey = '';
   section = false;
   lastFile = null;
   $('frameImage').onload = null;
@@ -959,10 +1122,10 @@ function lock(on) {
 // progress and its Cancel button while the tracker reconnects. Only the server saying the job has
 // ended (or no longer exists) ends tracking.
 async function track(id, owner, onState, onLost, every = 400) {
-  const active = {id, owner, message: 'Starting…', percent: null};
+  const active = {id, owner, message: 'Starting…', detail: '', percent: null};
   backgroundJobs.push(active);
   renderBackgroundJob();
-  let lostSince = null;
+  let lostSince = null, outcome = null;
   try {
     while (true) {
       let state;
@@ -973,15 +1136,21 @@ async function track(id, owner, onState, onLost, every = 400) {
         const elapsed = Date.now() - lostSince;
         onLost?.(elapsed);
         active.message = reconnecting(elapsed);
+        active.detail = '';
         renderBackgroundJob();
         await new Promise(resolve => setTimeout(resolve, Math.min(3000, 500 + elapsed / 4)));
         continue;
       }
       lostSince = null;
-      if (!state.state) throw new Error('The app no longer knows about this job. Check your folder or History.');
+      if (!state.state) {
+        outcome = {state: 'error', message: 'The app no longer knows about this job. Check your folder or History.'};
+        throw new Error(outcome.message);
+      }
       onState(state);
-      if (state.state !== 'running') return state;
-      active.message = state.detail ? `${state.stage} · ${state.detail}` : state.stage || 'Working…';
+      if (state.state !== 'running') { outcome = state; return state; }
+      // The stage is announced in the bar; the bytes and parts beside it are not.
+      active.message = state.stage || 'Working…';
+      active.detail = state.detail || '';
       active.percent = state.percent;
       renderBackgroundJob();
       await new Promise(resolve => setTimeout(resolve, every));
@@ -989,17 +1158,19 @@ async function track(id, owner, onState, onLost, every = 400) {
   } finally {
     const at = backgroundJobs.indexOf(active);
     if (at >= 0) backgroundJobs.splice(at, 1);
+    // It failed, or something else stopped it, while its page wasn't open: the bar says so (see renderBackgroundJob).
+    const ended = outcome?.state === 'error' ? 'failed' : outcome?.state === 'cancelled' && !active.cancelling ? 'cancelled' : '';
+    if (ended && pageOf(owner) !== page) {
+      backgroundJobs.push({id, owner, ended, message: outcome.message || (ended === 'failed' ? 'It stopped.' : 'It was stopped.'), detail: ''});
+    }
     renderBackgroundJob();
   }
 }
-// The stage in plain text, with what is happening right now beside it in grey ("Downloading · Video track · 12 of 80 MB").
-function showStage(element, state) {
-  element.replaceChildren(state.stage || 'Working…');
-  if (!state.detail) return;
-  const detail = document.createElement('span');
-  detail.className = 'stage-detail';
-  detail.textContent = ' · ' + state.detail;
-  element.append(detail);
+// The stage in plain text (announced), with what is happening right now beside it in grey, not announced
+// ("Downloading · Video track · 12 of 80 MB").
+function showStage(element, state, detail) {
+  say(element, state.stage || 'Working…');
+  say(detail, state.detail ? ' · ' + state.detail : '');
 }
 function reconnecting(ms) {
   return 'Reconnecting to the app’s background service…' +
@@ -1009,8 +1180,8 @@ async function watch(id, operation) {
   job = id;
   show('cancel',true);
   const state = await track(id, 'download', state => {
-    if (state.state === 'running') showStage($('message'), state);
-    else $('message').textContent = state.message;
+    if (state.state === 'running') showStage($('message'), state, $('messageDetail'));
+    else setStatus(state.message);
     jobMeter.update(state);
     if (operation === 'inspect') showLoader(state);
     $('log').textContent = state.log || '';
@@ -1019,8 +1190,8 @@ async function watch(id, operation) {
     if (Number.isFinite(state.inspection_ms)) metrics.inspectionMs = state.inspection_ms;
     updateTiming();
   }, ms => {
-    $('message').textContent = reconnecting(ms);
-    if (operation === 'inspect') $('loaderDetail').textContent = reconnecting(ms);
+    setStatus(reconnecting(ms));
+    if (operation === 'inspect') say('loaderDetail', reconnecting(ms));
   }, operation === 'inspect' ? 220 : 350);
   if (state.file) {
     lastFile = state.file;
@@ -1043,12 +1214,13 @@ function loading(on) {
     $('loaderDetail').textContent = '';
   }
 }
+// Only the stage (#loaderTitle) is announced; the percentage and the detail under it are not.
 function showLoader(state) {
   const percent = Number.isFinite(state.percent) ? Math.max(0, Math.min(100, state.percent)) : null;
   $('loaderArc').style.strokeDashoffset = String(100 - (percent ?? 0));
-  $('loaderPercent').textContent = percent === null ? '' : Math.round(percent) + '%';
-  if (state.state === 'running' && state.stage) $('loaderTitle').textContent = state.stage;
-  $('loaderDetail').textContent = state.detail || '';
+  say('loaderPercent', percent === null ? '' : Math.round(percent) + '%');
+  if (state.state === 'running' && state.stage) say('loaderTitle', state.stage);
+  say('loaderDetail', state.detail || '');
 }
 // Cancel while the link is still being sent (no job yet): remembered, and sent once the job's ID arrives.
 let cancelSoon = false;
@@ -1063,19 +1235,23 @@ $('loaderCancel').onclick = () => {
 function refocusAfterJob() {
   const was = lockedFocus;
   lockedFocus = null;
-  if (page !== 'download' || (document.activeElement && document.activeElement !== document.body)) return;
-  const usable = element => element && element.isConnected && !element.disabled && element.getClientRects().length;
-  // A loaded video: Download is the next step. Otherwise the control that had focus, or the link form.
-  if (info && usable($('download'))) $('download').focus({preventScroll: true});
+  // Focus on Cancel or the loader's Cancel, just hidden, counts as lost too.
+  if (page !== 'download' || !focusLost()) return;
+  // Just saved: Show in Finder is the next step, not the same download again. A loaded video: Download.
+  // Otherwise the control that had focus, or the link form.
+  if (lastFile && usable($('finder'))) $('finder').focus({preventScroll: true});
+  else if (info && usable($('download'))) $('download').focus({preventScroll: true});
   else if (usable(was) && was !== document.body && was !== $('url')) was.focus({preventScroll: true});
   else if ($('linkForm').getClientRects().length) restLinkFocus();
 }
-function finishJob() {
+function finishJob(shown = false) {
   job = null;
   busy = false;
   cancelSoon = false;
   lock(false);
   show('jobMetrics',false);
+  // The footer is held in view only while a download runs: how it ended stays on screen too.
+  if (shown && page === 'download') $('jobFooter').scrollIntoView({block: 'nearest'});
   refocusAfterJob();
 }
 async function loadVideo(url, saved) {
@@ -1086,9 +1262,10 @@ async function loadVideo(url, saved) {
   busy = true;
   cancelSoon = false;
   lock(true);
-  $('message').textContent = 'Reading video information…';
+  setStatus('Reading video information…');
   showDownloadStart(false);
   loading(true);
+  passFocus(lockedFocus || undefined, 'loaderTitle');   // from Load or the field, now disabled
   jobMeter.reset();
   try {
     const response = await api('/inspect',{url});
@@ -1123,7 +1300,7 @@ async function loadVideo(url, saved) {
     show('download',true);
     show('detailsTab',true);
     mode(a > 0 || b < info.duration-.01);
-    $('message').textContent = 'Ready to download';
+    setStatus('Ready to download');
     metrics.readyMs = Math.round(performance.now()-metrics.loadAt);
     if (typeof info.thumbnail === 'string' && info.thumbnail.startsWith('https://')) {
       $('frameImage').onload = () => {
@@ -1139,9 +1316,22 @@ async function loadVideo(url, saved) {
     loading(false);
     showDownloadStart(true);
     fail(error);
+    linkError = true;
   } finally {
     finishJob();
   }
+}
+// A link that couldn't be read: its error stays until another link is typed or pasted.
+let linkError = false;
+function clearLinkError() {
+  if (!linkError || busy || pending || info) return;
+  linkError = false;
+  setStatus('');
+  $('log').textContent = '';
+  $('detailSummary').textContent = '';
+  $('detailsTab').open = false;
+  show('detailsTab', false);
+  show('jobFooter', false);
 }
 // Several links at once: paste them together (spaces, commas or one per line) and they download
 // one after another, each as a whole video with the current export options.
@@ -1164,38 +1354,65 @@ function shortLink(url) {
 }
 const MEDIA_FILE = /\.(mp4|mov|mkv|mp3|m4a|wav|aac|flac|ogg|opus|webm)$/i;
 const BATCH_STATES = {waiting: 'Waiting', running: 'Downloading…', done: 'Saved', failed: 'Couldn’t download', cancelled: 'Cancelled'};
+/* One row per link, kept from poll to poll (every 350 ms): only its words and colour change, and a saved link's
+   buttons are added once. So a click, keyboard focus and the list's scroll survive the updates. */
+let batchRunning = '';
 function renderBatch(items) {
-  $('batchList').replaceChildren(...items.map(item => {
-    const row = document.createElement('li');
+  const list = $('batchList');
+  const rows = new Map([...list.children].map(row => [row.dataset.key, row]));
+  if (!rows.size) batchRunning = '';   // a new list
+  const seen = new Map();
+  items.forEach((item, index) => {
+    // The link is the key (a link listed twice gets a second key).
+    const base = String(item.url || index);
+    const key = base + '#' + (seen.get(base) || 0);
+    seen.set(base, (seen.get(base) || 0) + 1);
+    let row = rows.get(key);
+    rows.delete(key);
+    if (!row) {
+      row = document.createElement('li');
+      row.dataset.key = key;
+      const text = document.createElement('div');
+      text.append(document.createElement('strong'), document.createElement('small'));
+      row.append(text);
+    }
+    // Moved only when out of place (moving the row with focus in it would drop the focus).
+    if (list.children[index] !== row) list.insertBefore(row, list.children[index] || null);
+    const [title, state] = row.firstElementChild.children;
+    const name = item.title || shortLink(item.url);
     row.className = 'batch-item ' + item.state;
-    const text = document.createElement('div');
-    const title = document.createElement('strong');
-    title.textContent = item.title || shortLink(item.url);
-    const state = document.createElement('small');
-    state.textContent = BATCH_STATES[item.state] + (item.error ? ' · ' + item.error : '') +
-      (item.warnings?.length ? ' · ' + item.warnings.join(' ') : '');
-    text.append(title, state);
-    row.append(text);
-    if (item.state === 'done' && item.file) {
+    say(title, name);
+    say(state, row.vfProblem || BATCH_STATES[item.state] + (item.error ? ' · ' + item.error : '') +
+      (item.warnings?.length ? ' · ' + item.warnings.join(' ') : ''));
+    if (item.state === 'done' && item.file && !row.querySelector('button')) {
       const finder = document.createElement('button');
       finder.className = 'ghost';
       finder.textContent = 'Show in Finder';
-      finder.onclick = () => reveal(item.file).catch(error => { state.textContent = error.message; });
+      finder.setAttribute('aria-label', 'Show in Finder: ' + name);
+      finder.onclick = () => reveal(item.file).catch(error => { row.vfProblem = error.message; say(state, error.message); });
       row.append(finder);
       // Any saved item in a list can go to Captions, not only the last one.
       if (window.vf.useForCaptions && MEDIA_FILE.test(item.file)) {
         const captions = document.createElement('button');
         captions.className = 'ghost';
         captions.textContent = 'Use for captions';
+        captions.setAttribute('aria-label', 'Use for captions: ' + name);
         captions.onclick = () => window.vf.useForCaptions(item.file);
         row.append(captions);
       }
     }
-    return row;
-  }));
-  // In a long list, keep the link being downloaded in view.
-  const running = $('batchList').querySelector('.running');
-  if (running) $('batchList').scrollTop = running.offsetTop - $('batchList').offsetTop - 8;
+  });
+  for (const row of rows.values()) row.remove();
+  // In a long list, the link being downloaded comes into view when it changes, just enough to show it; in between,
+  // the editor's own scrolling stays.
+  const running = list.querySelector('.batch-item.running');
+  const key = running?.dataset.key || '';
+  if (key === batchRunning) return;
+  batchRunning = key;
+  if (!running) return;
+  const view = list.getBoundingClientRect(), box = running.getBoundingClientRect();
+  if (box.top < view.top) list.scrollTop += box.top - view.top;
+  else if (box.bottom > view.bottom) list.scrollTop += Math.min(box.bottom - view.bottom, box.top - view.top);
 }
 function refreshLinkMode() {
   const links = linksIn($('url').value);
@@ -1203,6 +1420,7 @@ function refreshLinkMode() {
   $('load').textContent = many ? `Download ${links.length} videos` : 'Load video';
   if ($('url').value.trim()) show('clipOffer', false);
   if (busy || pending || info) return;
+  clearLinkError();
   showDownloadStart(!many);
   show('batchPanel', many);
   show('exportOptions', many);
@@ -1240,10 +1458,11 @@ async function startBatch(urls) {
   lock(true);
   showDownloadStart(false);
   for (const id of ['batchPanel','exportOptions','jobFooter','jobMetrics','detailsTab']) show(id, true);
+  passFocus(lockedFocus || undefined, 'jobProgress');
   show('preciseOption', false);
   jobMeter.reset();
   renderBatch(urls.map(url => ({url, state: 'waiting'})));
-  $('message').textContent = 'Preparing downloads…';
+  setStatus('Preparing downloads…');
   try {
     await configuration;
     const kind = $('kind').value;
@@ -1256,7 +1475,7 @@ async function startBatch(urls) {
     fail(error);
   } finally {
     pending = false;
-    finishJob();
+    finishJob(true);
     refreshHistory();
   }
 }
@@ -1310,8 +1529,10 @@ $('download').onclick = async () => {
   show('finder',false);
   show('toLyrics',false);
   show('jobMetrics',true);
+  // Download is now disabled: keyboard focus goes to the progress it started.
+  passFocus($('download'), 'jobProgress');
   jobMeter.reset();
-  $('message').textContent = 'Preparing download…';
+  setStatus('Preparing download…');
   try {
     await configuration;
     const request = {
@@ -1323,21 +1544,25 @@ $('download').onclick = async () => {
     const response = await api('/download',request);
     metrics.downloadRequestMs = Math.round(performance.now()-pressed);
     const result = await watch(response.job,'download');
-    if (result?.warnings?.length) $('message').textContent = 'Saved with warnings: '+result.warnings.join(' ');
-    if (result && lastFile) window.vf.onDownloaded?.(lastFile);
+    if (result?.warnings?.length) setStatus('Saved with warnings: '+result.warnings.join(' '));
+    if (result && lastFile) {
+      savedKey = downloadKey();
+      printSummary();
+      window.vf.onDownloaded?.(lastFile);
+    }
   } catch (error) {
     fail(error);
   } finally {
     pending = false;
-    finishJob();
+    finishJob(true);
   }
 };
 $('cancel').onclick = async () => {
-  if (!job || $('cancel').disabled) return;
-  $('cancel').disabled = true;
+  if (!job || $('cancel').disabled || isWorking($('cancel'))) return;
+  working($('cancel'), true);   // keeps focus; finishJob() moves it on once the job has stopped
   try { await api('/cancel',{job}); }
   catch (error) { fail(error); }
-  finally { $('cancel').disabled = false; }
+  finally { working($('cancel'), false); }
 };
 function reveal(path) { return api('/folder',{file:path}); }
 $('finder').onclick = () => reveal(lastFile).catch(fail);
@@ -1360,7 +1585,7 @@ let finderTimer = 0;
 function spotlightFinder(on = true) {
   clearTimeout(finderTimer);
   $('finder').classList.toggle('primary', on);
-  $('download').classList.toggle('primary', !on);
+  $('download').classList.toggle('primary', !on && !(savedKey && savedKey === downloadKey()));
   if (on) finderTimer = setTimeout(() => spotlightFinder(false), 10000);
 }
 // History search: the matching words get an accent underline.
@@ -1446,6 +1671,9 @@ function renderHistoryList(scroll = 0) {
   }
   $('historyList').scrollTop = scroll;
   historyPlace();
+  // Announced once per search (#historyCount, which follows scrolling, is not a live region).
+  const found = $('historyList').querySelectorAll('.history-item').length;
+  say('historyFound', !query ? '' : found ? `${found} download${found === 1 ? '' : 's'} found` : 'No downloads match your search.');
 }
 function renderHistory(scroll = 0) {
   renderRecentDownloads();
@@ -1458,15 +1686,15 @@ function historyPlace() {
   placeFrame = 0;
   const list = $('historyList');
   const rows = [...list.querySelectorAll('.history-item')];
-  if (!rows.length) { $('historyCount').textContent = ''; return; }
+  if (!rows.length) { say('historyCount', ''); return; }
   const box = list.getBoundingClientRect();
   // Rows wholly in view; when none is (a very short window), the ones partly in view.
   const boxes = rows.map((row, i) => [i + 1, row.getBoundingClientRect()]);
   let seen = boxes.filter(([, r]) => r.top >= box.top - 1 && r.bottom <= box.bottom + 1).map(([i]) => i);
   if (!seen.length) seen = boxes.filter(([, r]) => r.bottom > box.top && r.top < box.bottom).map(([i]) => i);
-  $('historyCount').textContent = !seen.length || seen.length === rows.length
+  say('historyCount', !seen.length || seen.length === rows.length
     ? `${rows.length} download${rows.length === 1 ? '' : 's'}`
-    : `${seen[0]}–${seen[seen.length - 1]} of ${rows.length}`;
+    : `${seen[0]}–${seen[seen.length - 1]} of ${rows.length}`);
 }
 $('historyList').addEventListener('scroll', () => { if (!placeFrame) placeFrame = requestAnimationFrame(historyPlace); }, {passive: true});
 new ResizeObserver(() => historyPlace()).observe($('historyList'));
@@ -1481,7 +1709,7 @@ async function refreshHistory() {
   } catch (error) {
     if (request !== historyRequest) return;
     $('historyList').textContent = error.message || 'Could not read download history.';
-    $('historyCount').textContent = '';
+    say('historyCount', '');
   }
 }
 // After the page reloads (or the web view restarts) while a job runs, pick that job up again.
@@ -1499,11 +1727,11 @@ async function reattachDownload(active) {
   lock(true);
   try {
     const result = await watch(active.job, 'download');
-    if (result?.warnings?.length) $('message').textContent = 'Saved with warnings: ' + result.warnings.join(' ');
+    if (result?.warnings?.length) setStatus('Saved with warnings: ' + result.warnings.join(' '));
   } catch (error) {
     fail(error);
   } finally {
-    finishJob();
+    finishJob(true);
     refreshHistory();
     if (!info && !several) showDownloadStart(true);
   }
@@ -1527,11 +1755,11 @@ function newer(a, b) {
   return false;
 }
 function renderEngine(status, note = '') {
-  $('engineLine').textContent = (status.version ? status.version : 'Version unknown') + ' · updates itself weekly';
+  $('engineLine').textContent = status.version ? status.version : 'Version unknown';
   const lines = [];
   if (note) lines.push(note);
   else if (status.latest && newer(status.latest, status.version)) lines.push(`Version ${status.latest} is available.`);
-  if (status.checked) lines.push('Last checked ' + new Date(status.checked * 1000).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) + '. Checks weekly on its own.');
+  if (status.checked) lines.push('Last checked ' + new Date(status.checked * 1000).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) + '.');
   if (status.error) lines.push('The last update didn’t install: ' + status.error);
   $('engineDetail').textContent = lines.join(' ');
   $('engineBack').textContent = `Use previous version (${status.previous})`;
@@ -1558,35 +1786,39 @@ async function loadEngine() {
 async function watchEngine(id) {
   engineRunning = true;
   engineTicket++;   // a read already on its way is out of date
-  $('engineUpdate').disabled = true;
+  working($('engineUpdate'), true);   // keeps keyboard focus while it runs
   $('engineBack').disabled = true;
   $('engineBox').open = true;
   show('engineMetrics', true);
   engineMeter.reset();
   try {
-    const state = await track(id, 'updates', state => {
+    const state = await track(id, 'engine', state => {
       engineMeter.update(state);
-      if (state.state === 'running') $('engineDetail').textContent = state.stage || 'Working…';
-    }, ms => { $('engineDetail').textContent = reconnecting(ms); }, 400);
+      if (state.state === 'running') say('engineDetail', state.stage || 'Working…');
+    }, ms => { say('engineDetail', reconnecting(ms)); }, 400);
     if (state.state === 'error') throw new Error(state.message);
     renderEngine(await api('/engine'), state.message);
   } catch (error) {
     $('engineDetail').textContent = error.message;
   } finally {
     engineRunning = false;
-    $('engineUpdate').disabled = false;
+    working($('engineUpdate'), false);
     $('engineBack').disabled = false;
     show('engineMetrics', false);
   }
 }
 $('engineUpdate').onclick = async () => {
-  $('engineUpdate').disabled = true;
+  if (isWorking($('engineUpdate'))) return;
+  working($('engineUpdate'), true);
   $('engineDetail').textContent = 'Checking for a newer download engine…';
   try { watchEngine((await api('/engine/update', {})).job); }
-  catch (error) { $('engineDetail').textContent = error.message; $('engineUpdate').disabled = false; }
+  catch (error) { $('engineDetail').textContent = error.message; working($('engineUpdate'), false); }
 };
 $('engineBack').onclick = async () => {
-  try { renderEngine(await api('/engine/rollback', {}), 'Using the previous version again.'); }
+  try {
+    renderEngine(await api('/engine/rollback', {}), 'Using the previous version again.');
+    passFocus($('engineBack'), 'engineUpdate');   // its button can go with the version it offered
+  }
   catch (error) { $('engineDetail').textContent = error.message; }
 };
 const COOKIE_NOTES = {
@@ -1790,7 +2022,7 @@ function setupAppearance(saved) {
   };
   preview();
 }
-Object.assign(window.vf, { api, show, tab, go, time, reveal, refreshHistory, Meter, pagers, track, reconnecting, fileName, MEDIA_FILE });
+Object.assign(window.vf, { api, show, say, passFocus, focusLost, working, isWorking, usable, tab, go, time, reveal, refreshHistory, Meter, pagers, track, reconnecting, fileName, MEDIA_FILE });
 const initialState = JSON.parse($('initialState').textContent);
 const saved = initialState.preferences;
 if (Array.from($('kind').options).some(option => option.value === saved.kind)) $('kind').value = saved.kind;

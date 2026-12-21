@@ -17,6 +17,31 @@ const test = (name, fn) => tests.push([name, fn]);
 const ok = (v, what) => { if (!v) throw new Error(what); };
 const eq = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/* Waits are on what is waited for, never on "long enough", so a slow machine only makes a test slower:
+   - until(check, what): the condition itself.
+   - idle(): every reply the pretend server gave has been read and handled by the page.
+   - resized(w, h): the frame has its new size and the page has laid itself out for it.
+   A plain sleep is left only where nothing may happen in that time, or where the app measures the time itself. */
+async function until(check, what, ms = 5000) {
+  const end = Date.now() + ms;
+  while (!check()) { if (Date.now() > end) throw new Error('timed out: ' + what); await sleep(10); }
+}
+async function idle() {
+  await sleep(0);
+  await until(() => !w.__pending, 'replies handled');
+}
+async function resized(width, height) {
+  frame.style.width = width + 'px';
+  frame.style.height = height + 'px';
+  await until(() => w.innerWidth === width && w.innerHeight === height, `the frame is ${width}×${height}`);
+  // Browsers hold frames back (and resize events with them) in an iframe out of view: the event is sent here, and
+  // Home's fit, otherwise on the next frame, run directly. The time clock places itself on a frame or a 100 ms timer
+  // set by that event; a later timer of the same window always runs after it.
+  w.dispatchEvent(new w.Event('resize'));
+  await new Promise(r => w.setTimeout(r, 120));
+  w.vf.fitHome();
+  await idle();
+}
 
 const CAP = 200;
 // Runs in the frame before any of the app's scripts.
@@ -52,6 +77,7 @@ function harness(cap, empty) {
       latest: {version: '9.9.9', message: '9.9.9: Made-up release', date: '2030-01-01T00:00:00Z'}}),
   };
   window.__requests = 0;
+  window.__pending = 0;   // replies given but not handled yet (idle())
   window.fetch = async (path, options) => {
     window.__requests++;
     const key = String(path).split('?')[0];
@@ -61,7 +87,11 @@ function harness(cap, empty) {
       if (change && change.revision === planner.revision) planner = {...change, revision: planner.revision + 1, remote: planner.remote, sources: []};
     }
     const body = replies[key] ? replies[key]() : {};
-    return new Response(JSON.stringify(body), {status: 200, headers: {'Content-Type': 'application/json'}});
+    const response = new Response(JSON.stringify(body), {status: 200, headers: {'Content-Type': 'application/json'}});
+    const read = response.json.bind(response);
+    window.__pending++;
+    response.json = async () => { try { return await read(); } finally { setTimeout(() => { window.__pending--; }); } };
+    return response;
   };
 }
 
@@ -79,8 +109,8 @@ async function boot(empty = false) {
   document.body.append(frame);
   await new Promise(r => { frame.onload = r; frame.srcdoc = page; });
   w = frame.contentWindow; d = frame.contentDocument;
-  for (let i = 0; i < 50 && !d.querySelector('#hubNav .hubNavItem'); i++) await sleep(20);
-  await sleep(100);
+  await until(() => d.querySelector('#hubNav .hubNavItem'), 'Home is drawn', 10000);
+  await idle();
 }
 
 // After the switch, a timer, the next click and the watcher count all have to come out right.
@@ -88,7 +118,8 @@ async function settled(what) {
   const before = w.__observerCalls;
   let timer = false;
   w.setTimeout(() => { timer = true; }, 0);
-  await sleep(120);
+  await until(() => timer, what + ': a timer in the page runs');
+  await sleep(100);   // a stretch of nothing happening: only a watcher that keeps firing shows in it
   ok(!w.__runaway, `${what}: a watcher ran away (${w.__observerCalls} calls), which freezes the Mac app`);
   ok(timer, `${what}: a timer in the page never ran`);
   ok(w.__observerCalls - before < 20, `${what}: ${w.__observerCalls - before} watcher calls after settling`);
@@ -111,14 +142,14 @@ test('Leaving Home for each page leaves the page responsive', async () => {
 
 test('Hovering the row below floats one icon at a time: no preview, nothing opens, nothing dims', async () => {
   click('homeNav');
-  await sleep(50);
+  await idle();
   const nav = d.getElementById('hubNav'), item = dock('Projects'), r = item.getBoundingClientRect();
   ok(!d.getElementById('hubPeek'), 'there is no preview layer');
   const rules = [...d.styleSheets].flatMap(sheet => { try { return [...sheet.cssRules]; } catch { return []; } })
     .map(rule => rule.cssText).join('\n');
   ok(/\.hubNavItem:is\(:hover, :focus-visible\) \.hubFace \{ transform: translateY/.test(rules), 'the hovered icon lifts (CSS)');
   nav.dispatchEvent(new w.PointerEvent('pointermove', {pointerType: 'mouse', clientX: r.left + r.width / 2, clientY: r.top + 10, bubbles: true}));
-  await sleep(100);
+  await idle();
   ok([...nav.querySelectorAll('.hubFace')].every(face => !face.style.transform), 'no icon is moved by the pointer’s distance');
   eq(d.getElementById('hubTitle').textContent, 'Today', 'hovering opens nothing');
   eq(w.getComputedStyle(d.getElementById('hubContent')).opacity, '1', 'the list stays fully visible');
@@ -128,17 +159,17 @@ test('Hovering the row below floats one icon at a time: no preview, nothing open
 
 test('Home keeps one list of current work; the dock reaches everything else', async () => {
   click('homeNav');
-  await sleep(30);
+  await idle();
   eq(d.querySelectorAll('.hubOverview, .hubMiniMonth, .hubMiniDay').length, 0, 'no overview columns or mini calendar');
   eq(d.querySelectorAll('#hubGrid .hubMain').length, 1, 'a single primary list');
   ok(d.querySelectorAll('#hubGrid .hubRow').length >= 1, 'today’s work is there');
   ok(!d.querySelector('.hubWeekButton').hidden, 'View the week is in the header');
   for (const name of ['My tasks', 'Projects', 'Services', 'Calendar']) ok(dock(name), name + ' is in the dock');
   dock('Projects').click();
-  await sleep(30);
+  await idle();
   eq(d.getElementById('hubTitle').textContent, 'Projects', 'Projects opens from the dock');
   click('homeNav');
-  await sleep(30);
+  await idle();
   await settled('after Projects');
 });
 
@@ -146,16 +177,16 @@ test('Empty Home keeps all destinations, View the week and a working Add action'
   const old = {frame,w,d};
   try {
     await boot(true);
-    await sleep(30);
+    await idle();
     eq(d.querySelectorAll('#hubNav .hubNavItem').length, 4, 'all destinations in the dock');
     ok(!d.querySelector('.hubWeekButton').hidden, 'View the week shows with no tasks');
     eq(d.querySelector('.hubUpcoming'), null, 'no Upcoming without future work');
     d.querySelector('.hubWeekButton').click();
-    await sleep(30);
+    await idle();
     ok(d.getElementById('homeTab').classList.contains('calView') && d.querySelector('.calWeekView'), 'it opens the week');
     ok(/Back to month/.test(d.querySelector('[data-focus="cal:mode"]').textContent), 'with Back to month');
     click('homeNav');
-    await sleep(30);
+    await idle();
     const opened = [];
     w.open = (...args) => { opened.push(args[0]); return null; };
     d.querySelector('.hubEmpty button').click();
@@ -172,7 +203,7 @@ test('Empty Home keeps all destinations, View the week and a working Add action'
 
 test('History is one panel: the page stays put, the list scrolls inside it and says where you are', async () => {
   click('historyNav');
-  await sleep(150);
+  await idle();
   d.getAnimations().forEach(a => a.finish());
   const ws = d.getElementById('workspace'), list = d.getElementById('historyList');
   eq(d.querySelectorAll('.history-item').length, 40, 'forty downloads');
@@ -183,18 +214,18 @@ test('History is one panel: the page stays put, the list scrolls inside it and s
   ok(/^1–\d+ of 40$/.test(d.getElementById('historyCount').textContent), 'place: ' + d.getElementById('historyCount').textContent);
   list.scrollTop = list.scrollHeight;
   list.dispatchEvent(new Event('scroll'));
-  await sleep(50);
+  await idle();
   w.historyPlace?.();
   ok(/\d+–40 of 40$/.test(d.getElementById('historyCount').textContent), 'at the end: ' + d.getElementById('historyCount').textContent);
 });
 
 test('Highlights: search matches are underlined, Resets hide at the default, a running job marks its tab', async () => {
   click('historyNav');
-  await sleep(50);
+  await idle();
   const search = d.getElementById('historySearch');
   search.value = 'download 3';
   search.dispatchEvent(new Event('input'));
-  await sleep(30);
+  await idle();
   const marks = [...d.querySelectorAll('#historyList mark')];
   ok(marks.length >= 1 && marks.every(m => m.textContent.toLowerCase() === 'download 3'), 'matches are marked: ' + marks.length);
   eq(w.getComputedStyle(marks[0]).backgroundColor, 'rgba(0, 0, 0, 0)', 'underlined, not filled');
@@ -208,18 +239,18 @@ test('Highlights: search matches are underlined, Resets hide at the default, a r
 });
 
 test('An update waiting puts a dot on the Settings gear', async () => {
-  for (let i = 0; i < 40 && !d.getElementById('updatesNav').classList.contains('has-update'); i++) await sleep(250);
+  await until(() => d.getElementById('updatesNav').classList.contains('has-update'), 'the opening check found an update', 10000);
   ok(d.getElementById('updatesNav').classList.contains('has-update'), 'the gear has its dot');
   eq(d.getElementById('updatesNav').getAttribute('aria-label'), 'Settings, update available', 'and says so');
   click('updatesNav');
-  await sleep(50);
+  await idle();
   ok(/Made-up release\./.test(d.getElementById('updateDetail').textContent), 'the notes say what it did: ' + d.getElementById('updateDetail').textContent);
   ok(!/9\.9\.9:/.test(d.getElementById('updateDetail').textContent), 'without the version in front');
 });
 
 test('Captions to Home: no sideways scroll bar while the page slides in', async () => {
   click('lyricsNav');
-  await sleep(30);
+  await idle();
   click('homeNav');
   const c = d.getElementById('hubContent');
   eq(w.getComputedStyle(c).overflowX, 'hidden', 'Home never scrolls sideways');
@@ -249,7 +280,7 @@ test('Headings slide intact with natural text, icon and width in both directions
   for (const [id, heading] of [['lyricsNav','lyricsHeading'],['downloadNav','downloadHeading'],['historyNav','historyHeading'],['updatesNav','settingsHeading'],['homeNav','hubTitle']]) {
     const title = d.getElementById(heading);
     const icon = title.querySelector('svg'), nodes = title.childNodes.length;
-    await sleep(420);
+    await rest();
     click(id);
     const text = title.textContent;
     ok(text.trim() && !title.querySelector('.tracking-word, span') && title.childNodes.length === nodes, id + ': one readable title, never split itself');
@@ -266,7 +297,7 @@ test('Headings slide intact with natural text, icon and width in both directions
   click('homeNav');
   dock('Projects').click();
   d.getAnimations().forEach(a => a.finish());
-  await sleep(30);
+  await idle();
   eq(d.getElementById('hubTitle').textContent, 'Projects', 'the heading shows the view that opened');
   d.dispatchEvent(new w.KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
 });
@@ -383,11 +414,10 @@ test('Brightness and Saturation are independent, bounded and resettable, and kee
 
 test('Compact, regular and wide layouts keep controls inside the workspace', async () => {
   for (const [width,height] of [[760,620],[1200,820],[1728,1080]]) {
-    frame.style.width = width+'px';
-    frame.style.height = height+'px';
+    await resized(width, height);
     for (const id of ['homeNav','lyricsNav','historyNav','downloadNav','updatesNav']) {
       click(id);
-      await sleep(70);
+      await idle();
       d.getAnimations().forEach(a => { if (a.effect.getTiming().iterations !== Infinity) a.finish(); });
       const workspace = d.getElementById('workspace');
       ok(workspace.scrollWidth <= workspace.clientWidth+1, id+' overflow at '+width);
@@ -400,9 +430,9 @@ test('Compact, regular and wide layouts keep controls inside the workspace', asy
         const baseline = bounds();
         for (const section of ['colour','background','palette']) {
           click(section+'Toggle');
-          await sleep(60);
+          await idle();
           eq(bounds(),baseline,'stable during switch at '+width);
-          await sleep(200);
+          await idle();
           // Headless runs use virtual time, so the 210 ms transition is finished rather than waited out.
           d.getAnimations().forEach(a => { if (a.effect.getTiming().iterations !== Infinity) a.finish(); });
           eq(bounds(),baseline,'stable at rest at '+width);
@@ -431,8 +461,7 @@ test('Compact, regular and wide layouts keep controls inside the workspace', asy
       }
     }
   }
-  frame.style.width = '1200px';
-  frame.style.height = '820px';
+  await resized(1200, 820);
 });
 
 test('Thirty rounds of switching, including the current page again, stay responsive', async () => {
@@ -453,7 +482,7 @@ test('One highlight: the centre pill only for Download, Home and Captions; Histo
                                      ['updatesNav', 'updates', false], ['homeNav', 'home', true],
                                      ['historyNav', 'history', false], ['lyricsNav', 'lyrics', true]]) {
     click(id);
-    await sleep(30);
+    await idle();
     eq(activeTabs(), [tabName], id + ' is the only selected control');
     eq(d.querySelectorAll('[aria-current=page][data-tab]').length, 1, id + ': one aria-current');
     eq(glider().style.opacity !== '0', pill, id + ': centre pill shown');
@@ -474,7 +503,7 @@ test('One highlight: the centre pill only for Download, Home and Captions; Histo
   eq(glider().getAnimations().length, 0, 'Settings to History: no pill animation');
   // History's current-page cue is quiet: no glow, unlike the centre tabs.
   click('historyNav');
-  await sleep(30);
+  await idle();
   eq(w.getComputedStyle(d.getElementById('historyNav')).textShadow, 'none', 'History has no glow');
 });
 
@@ -500,7 +529,7 @@ test('Every dock item toggles Home, and the return arrow never displaces the doc
 
 test('Recent downloads page by four without carrying over the History filter', async () => {
   click('historyNav');
-  await sleep(50);
+  await idle();
   const input = d.getElementById('historySearch');
   input.value = 'download';
   input.dispatchEvent(new w.Event('input'));
@@ -517,13 +546,13 @@ test('Recent downloads page by four without carrying over the History filter', a
 
 test('The house marks the workspace; only the opened bottom destination is selected', async () => {
   click('homeNav');
-  await sleep(30);
+  await idle();
   dock('Projects').click();
-  await sleep(30);
+  await idle();
   eq(activeTabs(), ['home'], 'house stays the top-level page');
   eq([...d.querySelectorAll('#hubNav [aria-current]')].map(b => b.dataset.view), ['Projects'], 'Projects selected');
   d.dispatchEvent(new w.KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
-  await sleep(30);
+  await idle();
   eq(d.querySelectorAll('#hubNav [aria-current]').length, 0, 'on Today no bottom item is selected');
   await settled('Escape back to Today');
 });
@@ -544,7 +573,7 @@ test('Today shows only overdue and due today, with a direct View the week', asyn
 test('Calendar opens to this month: Sunday first, complete weeks, titles inside the dates', async () => {
   click('homeNav');
   dock('Calendar').click();
-  await sleep(30);
+  await idle();
   ok(d.querySelector('.calMonth') && !d.querySelector('.calWeekView'),'Month is the default');
   eq([...d.querySelectorAll('.calWeekdays span')].map(s => s.title)[0],'Sunday','Sunday first');
   const cells = d.querySelectorAll('.calCell');
@@ -577,8 +606,7 @@ test('A packed day: arrows move the date, "+N more" counts exactly, the list has
   const rows = Array.from({length: 12}, (_, i) => ({key: 'packed-' + i, title: 'Packed example with a long name ' + i, due: day, source: 'Slack', link: 'https://example.invalid/' + i}));
   w.vfCalendarResult({status: 'connected', rows});
   // A compact window: no agenda beside the grid, so a day opens its list (calendar.test.html covers the agenda).
-  frame.style.width = '760px'; frame.style.height = '620px';
-  await sleep(80);
+  await resized(760, 620);
   click('homeNav');
   dock('Calendar').click();
   const num = d.querySelector('.calCell.selected .calNum');
@@ -607,8 +635,7 @@ test('A packed day: arrows move the date, "+N more" counts exactly, the list has
   key('Enter', d.querySelector(`[data-focus="day:${day}"]`));
   w.vfCalendarResult({status:'',rows:[]});
   click('homeNav');
-  frame.style.width = '1200px'; frame.style.height = '820px';
-  await sleep(80);
+  await resized(1200, 820);
 });
 
 test('Home → View the week → Back to month keeps the place, across weeks', async () => {
@@ -667,7 +694,7 @@ test('Church calendar deadlines live only in Calendar: never Home, Upcoming, My 
                 {key:'VF-MEDIA-TASK:c3',title:'Calendar-only later',due:dayKey(60),source:'Slack',link:'https://example.invalid/c3'}];
   click('homeNav');
   w.vfCalendarResult({status:'connected',rows});
-  await sleep(20);
+  await idle();
   const grid = () => d.getElementById('hubGrid').textContent;
   eq([...d.querySelectorAll('#hubGrid .hubTitle')].filter(t => t.textContent === 'Made-up task for today').length,1,'the local task with the same title stays, once');
   eq(d.querySelectorAll('#hubGrid .hubRow[data-key^="VF-MEDIA-TASK"]').length,0,'no calendar rows on Home');
@@ -738,9 +765,7 @@ test('Upcoming: the nearest date’s tasks in full, wrapping at every width; ope
     eq(section().querySelector('.hubUpcomingDate').textContent, 'Tomorrow', 'under a plain date');
     ok(!/·|\d+ tasks?|made-up task/.test(section().textContent.replace(LONG, '')), 'no counts and no later dates on Home: ' + section().textContent);
     for (const [width, height] of [[1200, 820], [1600, 1000], [760, 620], [560, 620]]) {
-      frame.style.width = width + 'px';
-      frame.style.height = height + 'px';
-      await sleep(80);
+      await resized(width, height);
       const wrapped = titles().map((t, i) => wholeTitle(t, `${width}×${height} title ${i + 1}`));
       if (width < 760) ok(wrapped[homeOrder.indexOf(LONG)], `${width}: the long title wraps rather than running off`);
     }
@@ -749,8 +774,7 @@ test('Upcoming: the nearest date’s tasks in full, wrapping at every width; ope
     const today = d.querySelector('.hubMain > .hubList .hubRow');
     ok(today && !today.hidden && today.getBoundingClientRect().bottom <= d.getElementById('hubContent').getBoundingClientRect().bottom, 'Today’s row is on screen');
     ok(today.compareDocumentPosition(section()) & Node.DOCUMENT_POSITION_FOLLOWING, 'Upcoming follows Today');
-    frame.style.width = '1200px'; frame.style.height = '';
-    await sleep(50);
+    await resized(1200, 820);
     // A stale search in My tasks never narrows what Upcoming opens.
     dock('My tasks').click();
     const search = d.querySelector('[data-focus="mine:search"]');
@@ -766,12 +790,10 @@ test('Upcoming: the nearest date’s tasks in full, wrapping at every width; ope
     const list = [...d.querySelectorAll('.mineResults .hubRow .hubTitle')].map(t => t.textContent);
     eq(list, [...homeOrder, 'Second date made-up task', 'Date 3 made-up task', 'Date 4 made-up task',
       'Date 5 made-up task', 'Two months away made-up task'], 'every future task, earliest first, the fifth date and two months out included, today left out');
-    frame.style.width = '560px';
-    await sleep(80);
+    await resized(560, 820);
     const long = [...d.querySelectorAll('.mineResults .hubRow .hubTitle')].find(t => t.textContent === LONG);
     ok(wholeTitle(long, 'My tasks at 560'), 'the long title wraps whole in My tasks too');
-    frame.style.width = '1200px';
-    await sleep(30);
+    await resized(1200, 820);
   } finally {
     if (frame !== old.frame) frame.remove();
     ({frame,w,d} = old);
@@ -823,7 +845,7 @@ test('My tasks: filters show, survive a detail, come off and reset; View all kee
   eq([...d.querySelectorAll('.mineSeg[aria-pressed=true]')].map(c => c.dataset.due),['overdue'],'still filtered after a detail');
   d.querySelector('[data-focus="more:slack:s1"]').click();
   [...d.querySelectorAll('.hubMenuItem')].find(b => b.textContent === 'Star').click();
-  for (let i = 0; i < 20 && !d.querySelector('.hubStar'); i++) await sleep(20);
+  await until(() => d.querySelector('.hubStar'), 'the star shows');
   ok(d.querySelector('.hubRow.synced .hubStar'),'starred, on this Mac');
   eq(d.querySelector('.hubRow.synced .hubDue').textContent,'3 days overdue','a star never changes the deadline');
   d.querySelector('[data-focus="mine:reset"]').click();
@@ -839,11 +861,10 @@ test('My tasks: filters show, survive a detail, come off and reset; View all kee
 
 test('Calendar fits the window: no hidden Sunday, no sideways scroll, never under the dock', async () => {
   for (const [width, height] of [[760, 620], [1200, 820], [1728, 1080]]) {
-    frame.style.width = width + 'px';
-    frame.style.height = height + 'px';
+    await resized(width, height);
     click('homeNav');
     dock('Calendar').click();
-    await sleep(80);
+    await idle();
     d.getAnimations().forEach(a => { if (a.effect.getTiming().iterations !== Infinity) a.finish(); });
     for (const mode of ['month', 'week']) {
       const ws = d.getElementById('workspace'), content = d.getElementById('hubContent');
@@ -857,8 +878,7 @@ test('Calendar fits the window: no hidden Sunday, no sideways scroll, never unde
       if (mode === 'month') d.querySelector('[data-focus="cal:mode"]').click();
     }
   }
-  frame.style.width = '1200px';
-  frame.style.height = '820px';
+  await resized(1200, 820);
   click('homeNav');
 });
 
@@ -868,8 +888,7 @@ test('Review fixes: popovers never stack twice', async () => {
   // Two items from one day list: the second replaces the first detail instead of stacking on it.
   w.vfCalendarResult({status:'connected',rows:[{key:'p1',title:'Pop one',due:dayKey(3),source:'Slack'},{key:'p2',title:'Pop two',due:dayKey(3),source:'Slack'}]});
   // A compact window, where a date opens its day list (wide windows show the agenda beside the grid).
-  frame.style.width = '760px'; frame.style.height = '620px';
-  await sleep(80);
+  await resized(760, 620);
   dock('Calendar').click();
   const day = dayKey(3);
   let num = d.querySelector(`[data-focus="day:${day}"]`);
@@ -885,8 +904,7 @@ test('Review fixes: popovers never stack twice', async () => {
   key('Escape'); key('Escape');
   eq(d.querySelectorAll('.hubPop').length,0,'all closed');
   w.vfCalendarResult({status:'',rows:[]});
-  frame.style.width = '1200px'; frame.style.height = '820px';
-  await sleep(80);
+  await resized(1200, 820);
   click('homeNav');
 });
 
@@ -1016,14 +1034,13 @@ test('A Premiere captions job picked up in the background never changes the page
     click('historyNav');
     routes['/active'] = () => ({job: 'made-up-premiere', kind: 'lyrics', request: {mode: 'premiere'}});
     routes['/job'] = () => ({state: 'running', stage: 'Transcribing', percent: 12});
-    await sleep(3600);
+    await until(() => !hidden('backgroundJob'), 'the page’s own look for a job picks it up', 10000);
     eq(activeTabs(), ['history'], 'still on History');
     ok(!hidden('backgroundJob'), 'the background job bar shows');
     eq(d.getElementById('backgroundKind').textContent, 'Captions', 'for Captions');
-    routes['/job'] = () => ({state: 'cancelled', message: 'Cancelled.'});
+    routes['/job'] = () => ({state: 'done', message: 'Done.', result: {}});
     routes['/active'] = () => ({});
-    await sleep(800);
-    ok(hidden('backgroundJob'), 'gone when it ends');
+    await until(() => hidden('backgroundJob'), 'gone when it ends');
   });
 });
 
@@ -1038,28 +1055,452 @@ test('Two jobs at once: when the newer ends, the one still running stays in the 
     };
     w.vf.track('job-a', 'lyrics', () => {}, null, 50);
     w.vf.track('job-b', 'updates', () => {}, null, 50);
-    await sleep(120);
+    await until(() => d.getElementById('backgroundKind').textContent === 'Update', 'the newest shows');
     eq(d.getElementById('backgroundKind').textContent, 'Update', 'the newest shows');
     running.delete('job-b');
-    await sleep(200);
+    await until(() => d.getElementById('backgroundKind').textContent === 'Captions', 'back to the job still running');
     ok(!hidden('backgroundJob'), 'the bar stays');
     eq(d.getElementById('backgroundKind').textContent, 'Captions', 'with the job still running');
     running.delete('job-a');
-    await sleep(200);
+    await until(() => hidden('backgroundJob'), 'the bar goes');
     ok(hidden('backgroundJob'), 'and goes when both have ended');
+  });
+});
+
+// ---- The Download, Captions, History and Settings pages while jobs run (each in its own frame; made-up data) ----
+const LINK = 'https://www.youtube.com/watch?v=madeup';
+const VIDEO = {id: 'madeup', title: 'Made-up video', duration: 60, site: 'youtube', url: LINK, thumbnail: '', heights: [1080, 720],
+  subtitles: [{value: 'en', label: 'English'}]};
+const byId = id => d.getElementById(id);
+const text = id => byId(id).textContent;
+// Jobs by ID: the page's polls are answered from here, and counted, so a test can wait for real polls.
+function jobRoutes(routes, jobs) {
+  const seen = {};
+  routes['/job'] = path => {
+    const id = new URL(path, 'http://x').searchParams.get('id');
+    seen[id] = (seen[id] || 0) + 1;
+    return typeof jobs[id] === 'function' ? jobs[id](seen[id]) : jobs[id];
+  };
+  routes['/inspect'] = () => ({job: 'read'});
+  jobs.read ??= {state: 'done', message: '', result: VIDEO};
+  // The last poll counted may still be on its way to the page: one more proves the ones before it were handled.
+  return async (id, n = 2) => { const from = seen[id] || 0; await until(() => (seen[id] || 0) > from + n, id + ' was asked about'); };
+}
+async function loadLink() {
+  if (activeTabs()[0] !== 'download') click('downloadNav');
+  byId('url').value = LINK;
+  byId('linkForm').requestSubmit();
+  await until(() => !hidden('mediaWorkspace') && !byId('download').disabled, 'the video is loaded');
+}
+const LINKS = Array.from({length: 24}, (_, i) => 'https://www.youtube.com/watch?v=madeup' + i);
+
+test('Several links: rows stay the same through updates, so a click, focus and the scroll hold', async () => {
+  const routes = {}, jobs = {};
+  await shellFrame(routes, async () => {
+    const polled = jobRoutes(routes, jobs);
+    const items = LINKS.map(url => ({url, state: 'waiting'}));
+    items[0] = {...items[0], state: 'done', title: 'First made-up', file: '/made/up/first.mp4'};
+    items[1].state = 'running';
+    jobs.many = n => ({state: 'running', stage: 'Downloading', detail: n + ' MB', percent: n, items});
+    routes['/download-batch'] = () => ({job: 'many'});
+    click('downloadNav');
+    byId('url').value = LINKS.join(' ');
+    byId('linkForm').requestSubmit();
+    const list = byId('batchList');
+    await until(() => list.querySelector('.done button'), 'the saved one has its buttons');
+    const rows = [...list.children], button = rows[0].querySelector('button');
+    eq(rows.length, LINKS.length, 'one row per link');
+    button.focus({preventScroll: true});   // WebKit brings a focused control into view a moment later
+    list.scrollTop = 40;
+    items[2].title = 'Third made-up';
+    await polled('many', 3);
+    ok(list.children.length === rows.length && rows.every((row, i) => row === list.children[i]), 'the same rows');
+    ok(d.activeElement === button && button.isConnected, 'focus stays on the button');
+    eq(rows[0].querySelectorAll('button').length, 2, 'its two buttons are added once');
+    eq(list.scrollTop, 40, 'the scroll stays');
+    eq(rows[2].querySelector('strong').textContent, 'Third made-up', 'words change in place');
+    // The next link to download comes into view once, just enough; scrolling away again holds.
+    items[1] = {...items[1], state: 'done', file: '/made/up/second.mp4'};
+    items[20].state = 'running';
+    await until(() => rows[20].classList.contains('running'), 'the next one runs');
+    const box = rows[20].getBoundingClientRect(), view = list.getBoundingClientRect();
+    ok(box.top >= view.top - 1 && box.bottom <= view.bottom + 1, 'the running link is in view');
+    ok(d.activeElement === button, 'and focus did not move');
+    list.scrollTop = 0;
+    await polled('many');
+    eq(list.scrollTop, 0, 'the editor’s own scroll holds while the same link runs');
+  });
+});
+
+test('Focus on Cancel moves on when the download stops; a saved one goes to Show in Finder', async () => {
+  const routes = {}, jobs = {};
+  await shellFrame(routes, async () => {
+    jobRoutes(routes, jobs);
+    routes['/download'] = () => ({job: 'get'});
+    routes['/cancel'] = () => { jobs.get = {state: 'cancelled', message: 'Cancelled.'}; return {}; };
+    await loadLink();
+    jobs.get = {state: 'running', stage: 'Downloading', percent: 5};
+    byId('download').focus();
+    click('download');
+    eq(focused(), 'jobProgress', 'Download is off while it runs: focus is on its progress');
+    await until(() => !hidden('cancel'), 'Cancel shows');
+    byId('cancel').focus();
+    click('cancel');
+    eq(focused(), 'cancel', 'and stays on Cancel while it stops');
+    await until(() => hidden('cancel'), 'it stopped');
+    eq(focused(), 'download', 'then goes to Download');
+    eq(text('download'), 'Download video', 'nothing was saved');
+    jobs.get = {state: 'done', message: 'Saved.', file: '/made/up/video.mp4', result: {warnings: []}};
+    click('download');
+    await until(() => !hidden('finder') && !byId('download').disabled, 'it is saved');
+    eq(focused(), 'finder', 'a saved download goes to Show in Finder, not the same download again');
+    eq(text('download'), 'Download again', 'the button says it would be a second copy');
+    w.spotlightFinder(false);
+    ok(!byId('download').classList.contains('primary'), 'and steps back');
+    byId('kind').value = 'mp3';
+    byId('kind').dispatchEvent(new w.Event('change', {bubbles: true}));
+    ok(text('download') === 'Download video' && byId('download').classList.contains('primary'), 'other options make it a new download');
+  });
+});
+
+test('View job while a link is read lands on the loader; an ended job never leaves focus on nothing', async () => {
+  const routes = {}, jobs = {read: {state: 'running', stage: 'Reading', percent: 10}};
+  await shellFrame(routes, async () => {
+    jobRoutes(routes, jobs);
+    click('downloadNav');
+    byId('url').value = LINK;
+    byId('linkForm').requestSubmit();
+    click('historyNav');
+    await until(() => !hidden('backgroundJob'), 'the job bar shows');
+    byId('backgroundView').focus();
+    click('backgroundView');
+    await until(() => focused() === 'loaderTitle', 'focus is on what the job is doing');
+    click('historyNav');
+    byId('backgroundView').focus();
+    jobs.read = {state: 'done', message: '', result: VIDEO};
+    await until(() => hidden('backgroundJob'), 'the bar goes when the link is read');
+    eq(focused(), 'historyHeading', 'focus goes to the page’s heading');
+  });
+});
+
+test('Focus holds through Make captions, Check for updates, Update now and the download engine', async () => {
+  const routes = {}, jobs = {};
+  await shellFrame(routes, async () => {
+    jobRoutes(routes, jobs);
+    await until(() => byId('updatesNav').classList.contains('has-update'), 'the opening check answered', 10000);
+    routes['/lyrics/source'] = () => ({file: '/made/up/talk.mp4', name: 'talk.mp4', kind: 'video'});
+    routes['/lyrics'] = () => ({job: 'words'});
+    jobs.words = {state: 'running', stage: 'Transcribing', percent: 5};
+    click('lyricsNav');
+    await idle();
+    await w.fileChosen('/made/up/talk.mp4');
+    byId('lyricStart').focus();
+    click('lyricStart');
+    await until(() => !hidden('lyricCancel'), 'it runs');
+    eq(focused(), 'lyricProgress', 'Make captions: on its progress');
+    jobs.words = {state: 'done', message: 'Done.', result: {folder: '/made/up/run', precision: 'word', files: {premiere: '/made/up/run/a.json'}}};
+    await until(() => !hidden('lyricShow') && !byId('lyricStart').disabled, 'it is done');
+    await idle();
+    eq(focused(), 'lyricShow', 'then on the file it made');
+
+    click('updatesNav');
+    await idle();
+    const check = later();
+    routes['/update/check'] = () => check.promise;
+    byId('updateCheck').focus();
+    click('updateCheck');
+    eq([focused(), byId('updateCheck').getAttribute('aria-disabled')], ['updateCheck', 'true'], 'Check for updates keeps focus while it asks');
+    check.resolve({available: true, can_update: true, current: {version: '0.0.0'}, latest: {version: '9.9.9', message: 'x', date: '2030-01-01T00:00:00Z'}});
+    await until(() => !byId('updateCheck').hasAttribute('aria-disabled'), 'it answered');
+    eq(focused(), 'updateCheck', 'and after');
+    routes['/update'] = () => ({job: 'up'});
+    jobs.up = {state: 'running', stage: 'Downloading', percent: 5};
+    byId('updateNow').focus();
+    click('updateNow');
+    await until(() => hidden('updateNow'), 'the update runs');
+    eq(focused(), 'updateProgress', 'Update now: on its progress');
+    byId('updateCancel').focus();
+    jobs.up = {state: 'cancelled', message: 'Cancelled.'};
+    await until(() => hidden('updateCancel'), 'it stopped');
+    eq(focused(), 'updateNow', 'then back on Update now');
+
+    routes['/engine/update'] = () => ({job: 'eng'});
+    jobs.eng = {state: 'running', stage: 'Downloading', percent: 5};
+    byId('engineBox').open = true;
+    byId('engineUpdate').focus();
+    click('engineUpdate');
+    await until(() => !hidden('engineMetrics'), 'the engine update runs');
+    eq(focused(), 'engineUpdate', 'the engine’s button keeps focus');
+    click('historyNav');
+    eq([text('backgroundKind'), text('backgroundCancel')], ['Download engine', 'Cancel download engine'], 'the bar names the engine, not the app');
+    click('backgroundView');
+    await until(() => focused() === 'engineBox', 'View job goes to the engine');
+    jobs.eng = {state: 'done', message: 'Up to date.'};
+    await until(() => hidden('engineMetrics'), 'done');
+    ok(!byId('engineUpdate').hasAttribute('aria-disabled'), 'and can be pressed again');
+    eq((byId('engineBox').textContent.match(/week/g) || []).length, 1, '“every week” is said once');
+  });
+});
+
+test('Status lines are announced per stage: bytes, percentages and scrolling never touch a live region', async () => {
+  const routes = {}, jobs = {};
+  await shellFrame(routes, async () => {
+    const polled = jobRoutes(routes, jobs);
+    let stage = 'Downloading';
+    jobs.get = n => ({state: 'running', stage, detail: n + ' of 80 MB', percent: n});
+    jobs.read = n => ({state: 'running', stage: 'Reading', detail: 'part ' + n, percent: n});
+    routes['/download'] = () => ({job: 'get'});
+    const writes = [];
+    const watch = new MutationObserver(records => records.forEach(r => {
+      const live = (r.target.nodeType === 1 ? r.target : r.target.parentElement)?.closest('[role=status],[role=alert],[aria-live]');
+      if (live) writes.push(live.id + ': ' + live.textContent);
+    }));
+    const steady = async (id, what) => { writes.length = 0; await polled(id, 3); eq(writes, [], what); };
+    try {
+      click('downloadNav');
+      byId('url').value = LINK;
+      byId('linkForm').requestSubmit();
+      await until(() => /part/.test(text('loaderDetail')), 'the loader shows its detail');
+      watch.observe(d.getElementById('downloadTab'), {childList: true, characterData: true, subtree: true});
+      watch.observe(d.getElementById('historyTab'), {childList: true, characterData: true, subtree: true});
+      watch.observe(d.getElementById('backgroundJob'), {childList: true, characterData: true, subtree: true});
+      await steady('read', 'reading a link');
+      jobs.read = {state: 'done', message: '', result: VIDEO};
+      await until(() => !byId('download').disabled, 'loaded');
+      click('download');
+      await until(() => /MB/.test(text('messageDetail')), 'the bytes show');
+      eq(text('message'), 'Downloading', 'the announced line is the stage alone');
+      await steady('get', 'downloading, on its page');
+      click('historyNav');
+      await until(() => /MB/.test(text('backgroundDetail')), 'and in the bar');
+      eq(text('backgroundStatus'), 'Downloading', 'the bar announces the stage alone');
+      await steady('get', 'downloading, in the bar');
+      writes.length = 0;
+      stage = 'Finishing';
+      await until(() => writes.includes('backgroundStatus: Finishing'), 'a new stage is announced');
+      // History's place follows the scroll; only a search's result is announced.
+      const list = byId('historyList'), place = text('historyCount');
+      writes.length = 0;
+      list.scrollTop = list.scrollHeight;
+      w.historyPlace();
+      ok(text('historyCount') !== place, 'the place moved: ' + text('historyCount'));
+      await idle();
+      eq(writes, [], 'nothing announced while scrolling');
+      byId('historySearch').value = 'download 40';
+      byId('historySearch').dispatchEvent(new w.Event('input'));
+      eq(text('historyFound'), '1 download found', 'a search says what it found');
+    } finally { watch.disconnect(); }
+  });
+});
+
+test('A job that fails or is stopped while its page is closed says so in the bar until seen or dismissed', async () => {
+  const routes = {}, jobs = {};
+  await shellFrame(routes, async () => {
+    jobRoutes(routes, jobs);
+    routes['/download'] = () => ({job: 'get'});
+    await loadLink();
+    const start = async () => {
+      jobs.get = {state: 'running', stage: 'Downloading', percent: 5};
+      if (activeTabs()[0] !== 'download') click('downloadNav');
+      click('download');
+      await until(() => !hidden('cancel'), 'it runs');
+      click('historyNav');
+    };
+    const away = async outcome => {
+      await start();
+      jobs.get = outcome;
+      await until(() => byId('backgroundJob').classList.contains('ended'), 'the bar keeps a notice');
+    };
+    await away({state: 'error', message: 'The made-up site refused it.'});
+    ok(!hidden('backgroundJob'), 'on screen');
+    eq([text('backgroundKind'), text('backgroundStatus'), text('backgroundCancel')],
+       ['Download', 'Failed. The made-up site refused it.', 'Dismiss'], 'what happened');
+    ok(hidden('backgroundProgress'), 'no progress bar');
+    click('homeNav');
+    ok(!hidden('backgroundJob'), 'it stays on other pages');
+    click('backgroundView');
+    await until(() => focused() === 'jobFooter', 'View job goes to it');
+    eq(text('message'), 'The made-up site refused it.', 'the page has the message');
+    click('historyNav');
+    ok(hidden('backgroundJob'), 'seen: gone');
+    await away({state: 'cancelled', message: 'Stopped.'});
+    eq(text('backgroundStatus'), 'Cancelled. Stopped.', 'stopped by something else');
+    byId('backgroundCancel').focus();
+    click('backgroundCancel');
+    ok(hidden('backgroundJob'), 'dismissed');
+    eq(focused(), 'historyHeading', 'focus goes to the heading');
+    // Cancelled from the bar itself: nothing more to say.
+    await start();
+    routes['/cancel'] = () => { jobs.get = {state: 'cancelled', message: 'Cancelled.'}; return {}; };
+    click('backgroundCancel');
+    await until(() => hidden('backgroundJob'), 'cancelled here: no notice');
+  });
+});
+
+test('A Premiere run never replaces the recording chosen on Captions, or the files made there', async () => {
+  const routes = {}, jobs = {};
+  await shellFrame(routes, async () => {
+    jobRoutes(routes, jobs);
+    let asked = 0;
+    routes['/lyrics/source'] = () => { asked++; return {file: '/made/up/mine.mp4', name: 'mine.mp4', kind: 'video'}; };
+    click('lyricsNav');
+    await idle();
+    await w.fileChosen('/made/up/mine.mp4');
+    routes['/lyrics'] = () => ({job: 'words'});
+    jobs.words = {state: 'done', message: 'Done.', result: {folder: '/made/up/run', precision: 'word', files: {premiere: '/made/up/run/mine.json'}}};
+    click('lyricStart');
+    await until(() => !hidden('lyricShow') && !byId('lyricStart').disabled, 'my captions are made');
+    const mine = () => [byId('lyricSource').value, byId('lyricSource').title, text('lyricHeadline'), text('resultName')];
+    const before = mine();
+    jobs.pr = {state: 'running', stage: 'Transcribing', percent: 12};
+    routes['/active'] = () => ({job: 'pr', kind: 'lyrics', request: {mode: 'premiere', source: '/tmp/timeline.wav'}});
+    await until(() => text('lyricHeadline') === 'Making captions for Premiere', 'shown as a Premiere run', 10000);
+    eq(byId('lyricSource').value, 'mine.mp4', 'my recording stays while it runs');
+    routes['/active'] = () => ({});
+    jobs.pr = {state: 'done', message: 'Done.', result: {folder: '/made/up/pr', files: {premiere: '/made/up/pr/timeline.json'}}};
+    await until(() => hidden('lyricCancel') && !hidden('lyricShow'), 'it ends');
+    eq(mine(), before, 'my recording and its files are back');
+    eq(asked, 1, 'the panel’s audio was never chosen here');
+    ok(!byId('lyricStart').disabled, 'and Make captions is ready');
+  });
+});
+
+test('A link’s error goes when another link is typed', async () => {
+  const routes = {};
+  await shellFrame(routes, async () => {
+    jobRoutes(routes, {});
+    routes['/inspect'] = () => new w.Response(JSON.stringify({error: 'That made-up link isn’t a video.'}), {status: 400});
+    click('downloadNav');
+    byId('url').value = LINK;
+    byId('linkForm').requestSubmit();
+    await until(() => /isn’t a video/.test(text('message')) && !byId('url').disabled, 'the error shows');
+    ok(!hidden('jobFooter'), 'on the page');
+    byId('url').value = LINK + '2';
+    byId('url').dispatchEvent(new w.Event('input'));
+    ok(hidden('jobFooter') && !text('message'), 'gone with the next link');
+  });
+});
+
+test('760×620: back on Download, a section’s progress is in view, and how it ended too', async () => {
+  const routes = {}, jobs = {};
+  await shellFrame(routes, async () => {
+    jobRoutes(routes, jobs);
+    routes['/download'] = () => ({job: 'get'});
+    jobs.get = {state: 'running', stage: 'Downloading', percent: 5};
+    await resized(760, 620);
+    await loadLink();
+    click('section');
+    click('download');
+    await until(() => !hidden('cancel'), 'it runs');
+    click('historyNav');
+    click('downloadNav');
+    finishAll();
+    const inView = id => { const r = byId(id).getBoundingClientRect(), v = byId('workspace').getBoundingClientRect();
+      return r.height > 0 && r.top >= v.top - 1 && r.bottom <= v.bottom + 1; };
+    ok(byId('workspace').scrollHeight > byId('workspace').clientHeight, 'the page is taller than the window');
+    ok(inView('jobProgress') && inView('cancel'), 'the progress and Cancel show');
+    jobs.get = {state: 'done', message: 'Saved.', file: '/made/up/video.mp4', result: {}};
+    await until(() => !byId('download').disabled, 'saved');
+    ok(inView('finder'), 'Show in Finder shows');
+  });
+});
+
+test('Names and values: trim handles, cards, the folder button, the title and the playback dialog', async () => {
+  const routes = {};
+  await shellFrame(routes, async () => {
+    jobRoutes(routes, {});
+    await loadLink();
+    eq([...d.querySelectorAll('#downloadTab h1')].filter(h => h.getClientRects().length).map(h => h.textContent), ['Made-up video'], 'one heading: the video');
+    click('section');
+    byId('start').value = '5';
+    byId('start').dispatchEvent(new w.Event('change'));
+    const handle = byId('startHandle');
+    eq(['role', 'aria-valuenow', 'aria-valuemax', 'aria-valuetext'].map(k => handle.getAttribute(k)), ['slider', '5', '60', '00:00:05.00'], 'Trim start');
+    eq(byId('endHandle').getAttribute('aria-valuetext'), '00:01:00.00', 'Trim end');
+    ok([...d.querySelectorAll('.tile-value')].every(v => v.getAttribute('aria-hidden') === 'true'), 'a card’s drawn value isn’t read twice');
+    ok(/^Change download folder/.test(byId('chooseFolder').getAttribute('aria-label')), 'Change… says what');
+    eq(text(byId('playback').getAttribute('aria-labelledby')), 'Play selection', 'the dialog has a name');
+  });
+});
+
+test('Show early by: any kind of activation steps once, a pointer press never twice', async () => {
+  const routes = {};
+  await shellFrame(routes, async () => {
+    click('lyricsNav');
+    await idle();
+    const up = byId('leadUp'), value = () => byId('lyricLead').value;
+    up.dispatchEvent(new w.MouseEvent('click', {bubbles: true, detail: 1}));   // VoiceOver: a click with no press
+    eq(value(), '0.1', 'a click without a pointer press');
+    up.click();
+    eq(value(), '0.2', 'the keyboard');
+    for (const type of ['pointerdown', 'pointerup']) up.dispatchEvent(new w.PointerEvent(type, {bubbles: true, button: 0}));
+    up.dispatchEvent(new w.MouseEvent('click', {bubbles: true, detail: 1}));
+    eq(value(), '0.3', 'a mouse press');
+    const down = byId('leadDown');
+    down.focus();
+    for (let i = 0; i < 3; i++) down.click();
+    eq([value(), focused()], ['0.0', 'leadUp'], 'at the end of the range focus goes to the other button');
+  });
+});
+
+test('Play selection: YouTube’s embed in its own frame, spoken to by messages; no YouTube script in the page', async () => {
+  const routes = {};
+  await shellFrame(routes, async () => {
+    jobRoutes(routes, {});
+    // No network: a frame asked to load YouTube gets a stand-in that keeps what it is sent.
+    const asked = [];
+    w.__sent = [];
+    Object.defineProperty(w.HTMLIFrameElement.prototype, 'src', {configurable: true, set(url) {
+      asked.push(new URL(url));
+      this.srcdoc = '<script>window.postMessage = (data, to) => parent.__sent.push([JSON.parse(data), to]);<\/script>';
+    }});
+    const sent = func => w.__sent.filter(([m]) => m.func === func).map(([m]) => m.args);
+    const from = (data, origin = 'https://www.youtube.com', source = byId('yt').contentWindow) =>
+      w.dispatchEvent(new w.MessageEvent('message', {data: JSON.stringify(data), origin, source}));
+    await loadLink();
+    click('section');
+    for (const [id, value] of [['start', '5'], ['end', '8']]) { byId(id).value = value; byId(id).dispatchEvent(new w.Event('change')); }
+    click('play');
+    ok(byId('playback').open, 'the dialog opens');
+    ok(![...d.scripts].some(s => /youtube|ytimg/.test(s.src)), 'no YouTube script in the page');
+    eq([asked[0].origin, asked[0].pathname, asked[0].searchParams.get('enablejsapi'), asked[0].searchParams.get('start')],
+       ['https://www.youtube.com', '/embed/madeup', '1', '5'], 'the plain embed');
+    await until(() => w.__sent.some(([m]) => m.event === 'listening'), 'it says hello');
+    ok(w.__sent.every(([, to]) => to === 'https://www.youtube.com'), 'and only to YouTube');
+    // Messages from anywhere else are ignored, whatever they claim.
+    from({event: 'onReady'}, 'https://example.invalid');
+    from({event: 'onReady'}, 'https://www.youtube.com', w);
+    eq(sent('playVideo').length, 0, 'a stranger’s “ready” does nothing');
+    from({event: 'onReady', info: null});
+    eq([sent('seekTo'), sent('playVideo').length, sent('unMute').length], [[[5, true]], 1, 1], 'it plays from the start of the section');
+    // At the end of the section it stops, or goes round when Loop is on.
+    from({event: 'infoDelivery', info: {currentTime: 7, playerState: 1}});
+    from({event: 'infoDelivery', info: {currentTime: 8.01}});
+    await until(() => sent('pauseVideo').length, 'it stops at the end');
+    byId('loop').checked = true;
+    from({event: 'onStateChange', info: 1});
+    from({event: 'infoDelivery', info: {currentTime: 8.01}});
+    await until(() => sent('seekTo').length > 1, 'Loop goes round');
+    eq(sent('seekTo').at(-1), [5, true], 'to the start');
+    byId('cc').click();
+    eq(sent('loadModule'), [['captions']], 'Subtitles on');
+    from({event: 'onError', info: 150});
+    ok(/Use Open original/.test(text('playbackNote')), 'a video that can’t be embedded says so');
+    click('closePlayback');
+    ok(!byId('yt'), 'Close takes the player away at once, before any frame is drawn');
   });
 });
 
 test('A failed update check keeps Update now when an update was already found', async () => {
   const routes = {};
   await shellFrame(routes, async () => {
-    for (let i = 0; i < 40 && !d.getElementById('updatesNav').classList.contains('has-update'); i++) await sleep(250);
+    await until(() => d.getElementById('updatesNav').classList.contains('has-update'), 'the opening check found an update', 10000);
     click('updatesNav');
-    await sleep(50);
+    await idle();
     ok(!hidden('updateNow'), 'Update now after the first check');
     routes['/update/check'] = () => new w.Response(JSON.stringify({error: 'Made-up network failure.'}), {status: 500});
     click('updateCheck');
-    await sleep(50);
+    await until(() => /Could not check/.test(d.getElementById('updateHeadline').textContent), 'the check answers');
     eq(d.getElementById('updateHeadline').textContent, 'Could not check for updates', 'the check failed');
     ok(!hidden('updateNow'), 'Update now is still offered');
   });
@@ -1074,7 +1515,7 @@ test('A copied link read after leaving Download is not offered there', async () 
     click('downloadNav');   // asks for the clipboard
     click('historyNav');    // and leaves before it answers
     reply.resolve({links: ['https://www.youtube.com/watch?v=madeup']});
-    await sleep(50);
+    await idle();
     ok(hidden('clipOffer'), 'no offer appears behind the editor’s back');
   });
 });
@@ -1087,11 +1528,11 @@ test('Cancel while a link is still being sent stops that job once it has an ID',
     routes['/inspect'] = () => reply.promise;
     d.getElementById('url').value = 'https://www.youtube.com/watch?v=madeup';
     d.getElementById('linkForm').requestSubmit();
-    await sleep(20);
+    await until(() => !hidden('loadingStage'), 'the loader opens');
     ok(!hidden('loadingStage'), 'the loader shows');
     click('loaderCancel');
     reply.resolve({job: 'made-up-inspect'});
-    await sleep(50);
+    await until(() => hidden('loadingStage'), 'the loader is done');
     ok(w.__calls.some(([path, body]) => path === '/cancel' && body?.job === 'made-up-inspect'), 'Cancel was sent for it');
     ok(hidden('loadingStage'), 'the loader closes');
     ok(!w.__calls.some(([path]) => path.startsWith('/job')), 'the job isn’t followed');
@@ -1199,12 +1640,14 @@ function updateHooks() {
   const base = window.fetch;
   window.__paths = [];
   window.__updateChecks = 0;
+  window.__checkTimes = [];
   window.vfUpdateTiming = parent.__updateTiming;
   window.fetch = async (path, options) => {
     const key = String(path).split('?')[0];
     window.__paths.push(key);
     if (key !== '/update/check') return base(path, options);
     window.__updateChecks++;
+    window.__checkTimes.push(performance.now());
     const body = await parent.__updateRoute(window.__updateChecks);
     return new Response(JSON.stringify(body), {status: 200, headers: {'Content-Type': 'application/json'}});
   };
@@ -1226,7 +1669,7 @@ async function updateFrame(route, timing, fn) {
     document.body.append(frame);
     await new Promise(r => { frame.onload = r; frame.srcdoc = page; });
     w = frame.contentWindow; d = frame.contentDocument;
-    for (let i = 0; i < 50 && !d.querySelector('#hubNav .hubNavItem'); i++) await sleep(20);
+    await until(() => d.querySelector('#hubNav .hubNavItem'), 'Home is drawn', 10000);
     await fn();
   } finally {
     if (frame !== old.frame) frame.remove();
@@ -1235,11 +1678,13 @@ async function updateFrame(route, timing, fn) {
 }
 const dotted = () => d.getElementById('updatesNav').classList.contains('has-update');
 const installs = () => w.__paths.filter(p => p === '/update' || p === '/update/restart' || p === '/cancel');
+// How long after check n the next one came.
+const gap = n => Math.round(w.__checkTimes[n] - w.__checkTimes[n - 1]);
 const SLOW = {stale: 60e3, settings: 60e3, retry: [60e3]};
 
 test('Opening the app checks for updates once, quietly: the gear shows the dot without opening Settings', async () => {
   await updateFrame(() => NEWER, SLOW, async () => {
-    await sleep(400);
+    await until(() => w.__updateChecks && dotted(), 'the opening check answers');
     eq(w.__updateChecks, 1, 'exactly one check at opening');
     ok(dotted(), 'the gear has its dot');
     eq(d.getElementById('updatesNav').getAttribute('aria-label'), 'Settings, update available', 'and says so');
@@ -1247,7 +1692,7 @@ test('Opening the app checks for updates once, quietly: the gear shows the dot w
     ok(!/updatesNav|updateNow|updateCheck/.test(d.activeElement?.id || ''), 'focus was not moved');
     eq(installs(), [], 'nothing downloads, installs or restarts');
     ok(!w.__paths.includes('/job'), 'no job is followed');
-    await sleep(300);
+    await sleep(300);   // nothing more is due: only a second check would show here
     eq(w.__updateChecks, 1, 'still one: no second check by itself');
     eq(installs(), [], 'still nothing installed');
   });
@@ -1256,20 +1701,20 @@ test('Opening the app checks for updates once, quietly: the gear shows the dot w
 test('Check for updates while the opening check is out joins it, then asks again on its own', async () => {
   const reply = later();
   await updateFrame(n => n === 1 ? reply.promise : CURRENT, SLOW, async () => {
-    await sleep(100);
+    await until(() => w.__updateChecks, 'the opening check goes out');
     eq(w.__updateChecks, 1, 'the opening check is out');
     click('updatesNav');            // opening Settings joins it
     d.getElementById('updateCheck').onclick();   // and so does Check for updates (pressed by hand)
     d.getElementById('updateCheck').onclick();
-    await sleep(50);
+    await idle();
     eq(w.__updateChecks, 1, 'no second request while one is on its way');
     eq(d.getElementById('updateHeadline').textContent, 'Checking GitHub…', 'Settings says it is checking');
     reply.resolve(CURRENT);
-    await sleep(50);
+    await until(() => !/Checking/.test(d.getElementById('updateHeadline').textContent), 'the answer lands');
     eq(d.getElementById('updateHeadline').textContent, 'Media Tools is up to date', 'the shared answer shows');
     ok(!dotted() && hidden('updateNow'), 'no dot and no Update now when current');
     click('updateCheck');
-    await sleep(50);
+    await until(() => w.__updateChecks > 1, 'a new check goes out');
     eq(w.__updateChecks, 2, 'a later Check for updates asks again');
     eq(installs(), [], 'nothing installed');
   });
@@ -1277,20 +1722,17 @@ test('Check for updates while the opening check is out joins it, then asks again
 
 test('Offline at opening: it retries after a backoff, stays quiet, then finds the update', async () => {
   const offline = () => { throw new TypeError('Made-up offline'); };
-  await updateFrame(n => n <= 2 ? offline() : NEWER, {stale: 60e3, settings: 60e3, retry: [300, 900]}, async () => {
-    await sleep(120);
+  await updateFrame(n => n <= 2 ? offline() : NEWER, {stale: 60e3, settings: 60e3, retry: [700, 1500]}, async () => {
+    await until(() => w.__updateChecks && !/Checking/.test(d.getElementById('updateHeadline').textContent), 'the first check fails');
     eq(w.__updateChecks, 1, 'one check at opening');
     ok(!dotted(), 'no dot while offline');
     ok(!activeTabs().includes('updates'), 'no page opens for a failure');
     w.dispatchEvent(new w.Event('focus'));
-    await sleep(20);
     eq(w.__updateChecks, 1, 'focus before the retry is due doesn’t ask again');
-    await sleep(300);
-    eq(w.__updateChecks, 2, 'retried after the first wait');
-    await sleep(400);
-    eq(w.__updateChecks, 2, 'the second wait is longer');
-    await sleep(500);
-    eq(w.__updateChecks, 3, 'retried again');
+    await until(() => w.__updateChecks > 1, 'a retry', 6000);
+    ok(gap(1) >= 650, 'retried after the first wait: ' + gap(1));
+    await until(() => w.__updateChecks > 2 && dotted(), 'another retry finds the update', 6000);
+    ok(gap(2) >= 1450, 'the second wait is longer: ' + gap(2));
     ok(dotted(), 'the update found once back online shows on the gear');
     eq(installs(), [], 'and is not installed by itself');
   });
@@ -1300,16 +1742,16 @@ test('A failed check keeps a found update and the failed install message', async
   const found = {...NEWER, last_error: 'Made-up install failure.'};
   await updateFrame(n => { if (n === 1) return found; throw new TypeError('Made-up offline'); },
                     {stale: 60e3, settings: 60e3, retry: [200]}, async () => {
-    await sleep(150);
+    await until(dotted, 'the opening check found it');
     click('updatesNav');
-    await sleep(50);
+    await idle();
     ok(!hidden('updateNow') && dotted(), 'Update now and the dot after the first check');
     click('updateCheck');
-    await sleep(50);
+    await until(() => /Could not check/.test(d.getElementById('updateHeadline').textContent), 'the check by hand fails');
     eq(d.getElementById('updateHeadline').textContent, 'Could not check for updates', 'a failed check by hand says so');
     ok(!hidden('updateNow') && dotted(), 'the update found earlier is still offered');
     ok(/Made-up install failure/.test(d.getElementById('updateMessage').textContent), 'the install failure is still shown');
-    await sleep(300);
+    await until(() => w.__updateChecks > 2 && !/Checking/.test(d.getElementById('updateHeadline').textContent), 'the quiet retry');
     eq(w.__updateChecks, 3, 'a quiet retry followed');
     ok(!hidden('updateNow') && dotted(), 'and kept the update on offer');
     ok(/Made-up install failure/.test(d.getElementById('updateMessage').textContent), 'and the install failure');
@@ -1318,24 +1760,24 @@ test('A failed check keeps a found update and the failed install message', async
 });
 
 test('Back to a window left open past the stale time checks once; focus and page switches before that don’t', async () => {
-  await updateFrame(() => CURRENT, {stale: 300, settings: 60e3, retry: [60e3]}, async () => {
-    await sleep(120);
+  await updateFrame(() => CURRENT, {stale: 1500, settings: 60e3, retry: [60e3]}, async () => {
+    await until(() => w.__updateChecks && !/Checking/.test(d.getElementById('updateHeadline').textContent), 'the opening check answers');
     eq(w.__updateChecks, 1, 'one check at opening');
     let away = true;
     Object.defineProperty(d, 'hidden', {configurable: true, get: () => away});
     for (const id of ['historyNav', 'updatesNav', 'homeNav', 'updatesNav']) click(id);
     w.dispatchEvent(new w.Event('focus'));
-    await sleep(400);
+    await sleep(1600);   // past the stale time, with the window away
     eq(w.__updateChecks, 1, 'nothing while the window is away or before the stale time');
     away = false;
     d.dispatchEvent(new w.Event('visibilitychange'));
     w.dispatchEvent(new w.Event('focus'));
     w.dispatchEvent(new w.Event('focus'));
-    await sleep(50);
+    await until(() => !/Checking/.test(d.getElementById('updateHeadline').textContent), 'the answer lands');
     eq(w.__updateChecks, 2, 'coming back after the stale time checks exactly once');
     w.dispatchEvent(new w.Event('focus'));
     click('homeNav'); click('updatesNav');
-    await sleep(50);
+    await idle();
     eq(w.__updateChecks, 2, 'more focus and page switches don’t ask again');
     delete d.hidden;
   });
@@ -1453,12 +1895,10 @@ test('To acknowledge: its height is reserved, a long brief stays bounded and sma
   const shown = grid.querySelectorAll('.hubMain > .hubList .hubRow:not([hidden])').length;
   ok(shown < 14 && /View all 15 · \d+ more/.test(grid.querySelector('.hubMore').textContent), 'room is shared: ' + grid.querySelector('.hubMore').textContent);
   eq(+grid.querySelector('.hubMore').textContent.match(/(\d+) more/)[1], 14 - shown, '“more” counts only the list');
-  frame.style.height = '430px';
-  await sleep(150);
+  await resized(1200, 430);
   check('small');
   ok(canvas.scrollHeight >= canvas.clientHeight, 'small: the page scrolls rather than clipping');
-  frame.style.height = '';
-  await sleep(50);
+  await resized(1200, 820);
 });
 
 test('Chaser background reads: one at a time, 2 minutes on return when stale, backoff after failures', async () => {
@@ -1489,15 +1929,7 @@ const busyWeek = () => [
   assignment('pending', dayKey(1), 4, false, {title: 'Made-up pending task'}),
   assignment('tomorrow', dayKey(1), 0, true, {title: 'Made-up tomorrow task'}),
 ];
-const sized = async (width, height) => {
-  frame.style.width = width + 'px';
-  frame.style.height = height + 'px';
-  // Home fits itself on an animation frame after a resize, and browsers hold frames back in an iframe out of view
-  // (WebKit stalls on them): wait on a timer, then run that same fit directly.
-  await sleep(100);
-  w.vf.fitHome();
-  await sleep(20);
-};
+const sized = resized;
 const shown = n => n && !n.closest('[hidden]') && n.getBoundingClientRect().height > 0;
 
 test('Home at 760×620: Today stays visible beside ten overdue, the pending task shows once, Upcoming opens both', async () => {
@@ -1852,15 +2284,22 @@ test('Motion: a long, scrolled list leaves as it looked: its scroll kept, far ro
     content.scrollTop = 600;
     const scroll = content.scrollTop;
     ok(scroll > 100, 'the list scrolls: ' + scroll);
-    dock('Calendar').click();
-    const copy = ghost().shadowRoot.querySelector('#hubContent');
+    // The next frame is drawn by the test, late, as on a busy Mac (headless browsers can go seconds without one).
+    const frameOf = w.requestAnimationFrame, late = [];
+    w.requestAnimationFrame = fn => late.push(fn);
+    let copy;
+    try { dock('Calendar').click(); copy = ghost().shadowRoot.querySelector('#hubContent'); }
+    finally { w.requestAnimationFrame = frameOf; }
     const stands = [...copy.querySelectorAll('*')].filter(e => e.style.visibility === 'hidden' && e.style.maxHeight);
     ok(stands.length && stands.every(e => !e.firstChild && !e.id && parseFloat(e.style.height) > 0), 'far rows are empty boxes of their size: ' + stands.length);
     ok([...copy.querySelectorAll('.hubRow')].some(r => !stands.some(e => e.contains(r)) && /Made-up long-list task/.test(r.textContent)),
        'rows on screen are copied whole');
-    ghostParts().forEach(a => a.pause());   // held while it is checked (a slow first frame could end its short flight)
-    // Set as frames are drawn: within a few frames even when the first one is slow (as on CI).
-    for (let i = 0; i < 4 && Math.abs(copy.scrollTop - scroll) > 1; i++) await new Promise(r => w.requestAnimationFrame(() => r()));
+    // Held while it is checked: a slow first frame could end its short flight, or outlast its safety timer.
+    ghostParts().forEach(a => a.pause());
+    w.clearTimeout(ghost().vfTimer);
+    await sleep(500);
+    late.forEach(fn => fn(w.performance.now()));
+    ok(copy.isConnected, 'the copy is still there to look at');
     ok(Math.abs(copy.scrollTop - scroll) <= 1, `the copy keeps the scroll (${copy.scrollTop} vs ${scroll})`);
     await landed();
     clean('after a long list');
@@ -1906,7 +2345,7 @@ test('Motion: rapid input retargets from what is on screen and leaves nothing be
   eq(d.getElementById('hubTitle').textContent, 'Services', 'the last choice wins');
   eq(dock('Services').getAttribute('aria-current'), 'page', 'and is selected');
   await landed();
-  for (let i = 0; i < 20 && d.querySelector('.vfOutgoing'); i++) await sleep(25);
+  await until(() => !d.querySelector('.vfOutgoing'), 'the copies go');
   clean('after the burst');
   // A resize settles everything at once.
   await rest();
@@ -1932,7 +2371,7 @@ async function rapidRound(what) {
   eq(d.activeElement?.id, 'homeNav', what + ': focus on Home');
   eq([...d.querySelectorAll('#homeTab h1')].filter(h => h.getClientRects().length).length, 1, what + ': one heading');
   await landed();
-  for (let i = 0; i < 20 && d.querySelector('.vfOutgoing, .vfLetters'); i++) await sleep(25);
+  await until(() => !d.querySelector('.vfOutgoing, .vfLetters'), what + ': the layers go');
   clean(what);
   eq(d.getElementById('hubTitle').textContent, 'Today', what + ': still Home');
   ok(underHome(), what + ': the underline is under Home');
@@ -2064,9 +2503,9 @@ test('Motion: reduced motion (the system’s) is instant everywhere, with no lay
     document.body.append(frame);
     await new Promise(r => { frame.onload = r; frame.srcdoc = page; });
     w = frame.contentWindow; d = frame.contentDocument;
-    for (let i = 0; i < 50 && !d.querySelector('#hubNav .hubNavItem'); i++) await sleep(20);
+    await until(() => d.querySelector('#hubNav .hubNavItem'), 'Home is drawn', 10000);
     frame.scrollIntoView();
-    await sleep(50);
+    await idle();
     for (const go of [() => dock('My tasks').click(), () => dock('Calendar').click(), () => click('hubReturn'),
                       () => click('lyricsNav'), () => click('downloadNav'), () => click('homeNav')]) {
       go();

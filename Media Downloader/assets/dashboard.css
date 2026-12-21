@@ -318,7 +318,11 @@ button.calItem.review { border:1px dashed var(--muted); color:var(--muted); padd
 .calTime { flex:none; color:var(--muted); font-variant-numeric:tabular-nums; font-size:12px; }
 .calTitle { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 button.calItem.two { height:auto; min-height:20px; padding-block:2px; align-items:flex-start; }
-button.calItem.two .calTitle { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; white-space:normal; overflow-wrap:anywhere; line-height:1.25; }
+button.calItem.two .calTitle { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; white-space:normal; overflow-wrap:break-word; word-break:normal; line-height:1.25; }
+/* A timed item (a service) with room for two lines: its time on the first, its name on the second, cut with an
+   ellipsis. Beside the time the name had a sliver left and broke mid-word ("Sunda" / "y"). */
+button.calItem.two.timed { flex-wrap:wrap; row-gap:0; }
+button.calItem.two.timed .calTitle { flex:1 0 100%; display:block; white-space:nowrap; }
 button.calItem.two:is(.task,.event)::before { margin-top:3px; }
 button.calItem.wrap, button.calItem.wide { height:auto; min-height:24px; padding:3px 4px; align-items:flex-start; }
 button.calItem.wrap .calTitle, button.calItem.wide .calTitle { white-space:normal; overflow-wrap:break-word; word-break:normal; hyphens:auto; }

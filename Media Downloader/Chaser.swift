@@ -15,6 +15,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 // coming forward each try again at once; after a failed try a few spaced retries follow. Without an unlock seen
 // the retries simply stop and the next trigger starts them again. Still refused after an unlock and every retry:
 // the key needs permission (as after an update), which only the person can give (Allow Keychain Access).
+// Refused while the Mac is plainly unlocked is permission at once, with no waiting (KeychainOutcome.checked).
 // Pure state, so the order of events is tested without Keychain or AppKit (test/ChaserTests.swift).
 struct KeychainRecovery {
     enum Event { case unlock, wake, activate }
@@ -22,18 +23,27 @@ struct KeychainRecovery {
     private(set) var waiting = false
     private(set) var attempts = 0
     private(set) var sawUnlock = false
+    // An event that came while a read was running: tried again as soon as that read ends.
+    private(set) var missed = false
     // Bumped whenever waiting ends (a good read, connect or disconnect): an older read's answer is then ignored.
     private(set) var generation = 0
     mutating func begin() {
         guard !waiting else { return }
         waiting = true; attempts = 0; sawUnlock = false
     }
-    mutating func end() { waiting = false; attempts = 0; sawUnlock = false; generation += 1 }
-    // Whether this lifecycle event should try a read now. An unlock restarts the retry budget.
-    mutating func trigger(_ event: Event) -> Bool {
+    mutating func end() { waiting = false; attempts = 0; sawUnlock = false; missed = false; generation += 1 }
+    // Whether this lifecycle event should try a read now. An unlock restarts the retry budget. The event always
+    // counts, even while a read runs (busy): then it waits for that read to end (takeMissed).
+    mutating func trigger(_ event: Event, busy: Bool = false) -> Bool {
         guard waiting else { return false }
         if event == .unlock { sawUnlock = true; attempts = 0 }
+        if busy { missed = true; return false }
         return true
+    }
+    // After a read: whether an event came while it ran, so it tries again at once. Clears the flag.
+    mutating func takeMissed() -> Bool {
+        defer { missed = false }
+        return waiting && missed
     }
     // After a refused silent read: seconds until the next try, or nil when the retries are used up.
     mutating func failed() -> Double? {
@@ -43,6 +53,21 @@ struct KeychainRecovery {
     }
     // Retries used up after an unlock: permission is needed, not time.
     var needsPermission: Bool { waiting && sawUnlock && attempts >= Self.delays.count }
+}
+
+// One Chaser read or request at a time. Each start gets a ticket and only the newest may finish (clear busy or
+// change the connection). Disconnect cancels every ticket, so an answer that lands later can never reconnect.
+struct WorkGate {
+    private(set) var busy = false
+    private var ticket = 0
+    mutating func start() -> Int { ticket += 1; busy = true; return ticket }
+    func current(_ id: Int) -> Bool { id == ticket }
+    mutating func finish(_ id: Int) -> Bool {
+        guard id == ticket else { return false }
+        busy = false
+        return true
+    }
+    mutating func cancel() { ticket += 1; busy = false }
 }
 
 // What a read of the saved key means. Only "locked" is retried silently; the rest need the person.
@@ -65,6 +90,13 @@ enum KeychainOutcome: Equatable {
         case errSecDecode: return .invalid
         default: return .other(status)
         }
+    }
+    // A silent read is refused the same way when the keychain is locked and when this app needs permission (an
+    // update changed its signature). Locked before or after the read (or unknown): wait. Unlocked both times:
+    // permission now, so the page offers Allow Keychain Access instead of reconnecting forever.
+    func checked(locked samples: [Bool?]) -> KeychainOutcome {
+        guard self == .locked, !samples.isEmpty, samples.allSatisfy({ $0 == false }) else { return self }
+        return .permission
     }
 }
 
@@ -105,6 +137,15 @@ enum KeychainOutcome: Equatable {
         query[kSecReturnData as String] = true
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         return (status, item as? Data)
+    }
+    // Whether the Mac is locked right now: the screen, or the login keychain itself. nil when it can't be told.
+    nonisolated static func macLocked() -> Bool? {
+        if (CGSessionCopyCurrentDictionary() as? [String:Any])?["CGSSessionScreenIsLocked"] as? Bool == true { return true }
+        var keychain: SecKeychain?
+        var status = SecKeychainStatus(0)
+        guard SecKeychainCopyDefault(&keychain) == errSecSuccess, let keychain,
+              SecKeychainGetStatus(keychain, &status) == errSecSuccess else { return nil }
+        return status & SecKeychainStatus(kSecUnlockStateStatus) == 0
     }
     // Only cache the projected rows. The saved Keychain credential and member
     // must match before any snapshot can be decrypted, even after a crash.
@@ -157,7 +198,8 @@ enum KeychainOutcome: Equatable {
     private var seen:[String:Int]?
     private var seenOwner = ""
     private var refreshTask: Task<Void, Never>?
-    private var busy = false
+    private var gate = WorkGate()
+    private var busy: Bool { gate.busy }
     private var rows: [Row] = []
     private var key = ""
     private var member = ""
@@ -323,13 +365,21 @@ enum KeychainOutcome: Equatable {
         }
     }
 
+    // tasks.list with its query. URLComponents leaves "+" as is, which servers read as a space: a cursor holding
+    // one would fetch the wrong page, so it is encoded too.
+    nonisolated static func listURL(_ params:Row) -> URL? {
+        guard var parts = URLComponents(string:"https://api.trychaser.com/v2/tasks.list") else { return nil }
+        parts.queryItems = params.keys.sorted().map { URLQueryItem(name:$0,value:String(describing:params[$0]!)) }
+        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of:"+", with:"%2B")
+        return parts.url
+    }
+
     // The key is passed in: a reconnect that fails never changes the key in use.
     private func request(_ method:String, _ body:Row, key:String) async throws -> Row {
         var req = URLRequest(url:URL(string:"https://api.trychaser.com/v2/tasks."+method)!,timeoutInterval:15)
         if method == "list" {
-            var parts = URLComponents(url:req.url!,resolvingAgainstBaseURL:false)!
-            parts.queryItems = body.map { URLQueryItem(name:$0.key,value:String(describing:$0.value)) }
-            req.url = parts.url
+            guard let url = Self.listURL(body) else { throw Failure.format }
+            req.url = url
         } else {
             req.httpMethod = "POST"
             req.setValue("application/json",forHTTPHeaderField:"Content-Type")
@@ -398,14 +448,17 @@ enum KeychainOutcome: Equatable {
         }
         retryTask?.cancel(); retryTask = nil
         let generation = recovery.generation
-        busy = true
+        let ticket = gate.start()
         Task { @MainActor in
-            let (status, data) = await Task.detached(priority: .userInitiated) {
-                allowPrompt ? Self.readCredentialAllowingPrompt() : Self.readCredential()
+            // The lock state is read on both sides of the read: a refusal only counts as "locked" if it was.
+            let (status, data, locked) = await Task.detached(priority: .userInitiated) { () -> (OSStatus, Data?, [Bool?]) in
+                let before = Self.macLocked()
+                let (status, data) = allowPrompt ? Self.readCredentialAllowingPrompt() : Self.readCredential()
+                return (status, data, [before, Self.macLocked()])
             }.value
-            busy = false
+            guard gate.finish(ticket) else { return }   // disconnected meanwhile: this answer is dropped
             guard generation == recovery.generation, key.isEmpty else { return }   // connected or disconnected meanwhile
-            switch KeychainOutcome.from(status, data) {
+            switch KeychainOutcome.from(status, data).checked(locked:locked) {
             case .saved(let token, let who):
                 stopRecovery()
                 key = token; member = who; savedMember = who
@@ -446,6 +499,8 @@ enum KeychainOutcome: Equatable {
                 member = ""; rows = []; valid = false
                 say(Self.keychainReason(status == errSecSuccess ? errSecDecode : status))
             }
+            // An unlock, wake or activation came while this read ran: try again now rather than drop it.
+            if recovery.takeMissed(), key.isEmpty, !busy, let web = page { readSaved(web:web) }
         }
     }
     private func stopRecovery() {
@@ -453,10 +508,10 @@ enum KeychainOutcome: Equatable {
         retryTask?.cancel(); retryTask = nil
         keychain = ""
     }
-    // Unlock, wake and the app coming forward. Repeats while a read runs are dropped (busy); a scheduled retry is
-    // replaced by an immediate one.
+    // Unlock, wake and the app coming forward. One that comes while a read runs (busy) is kept and tried once that
+    // read ends; a scheduled retry is replaced by an immediate one.
     private func lifecycle(_ event:KeychainRecovery.Event) {
-        guard key.isEmpty, !busy, recovery.trigger(event), let web = page else { return }
+        guard key.isEmpty, recovery.trigger(event, busy:busy), let web = page else { return }
         readSaved(web:web)
     }
     private func watchLifecycle() {
@@ -489,16 +544,21 @@ enum KeychainOutcome: Equatable {
         guard let action = body["action"] as? String else { return }
         page = web
         watchLifecycle()
-        // Disconnecting ends any wait for the saved key, and a late answer is ignored. (A connect ends it only once
-        // the new key is accepted: a cancelled Connect leaves the wait, and its unlock retries, as they were.)
-        if action == "disconnect" && !busy { stopRecovery() }
+        // Disconnecting always wins: it ends any wait for the saved key and drops whatever is running (a Keychain
+        // read, a refresh, a connect), so a late answer can't reconnect. (A connect ends the wait only once the new
+        // key is accepted: a cancelled Connect leaves the wait, and its unlock retries, as they were.)
+        if action == "disconnect" {
+            stopRecovery()
+            refreshTask?.cancel(); refreshTask = nil
+            gate.cancel()
+        }
         // Already working: say so (the answer to that request follows when it finishes).
         // A user's action takes priority over a periodic read.
         // Never interrupt a write, restore or account change.
         if busy && refreshTask != nil && valid && ["complete","acknowledge","reschedule"].contains(action) {
             refreshTask?.cancel()
             refreshTask = nil
-            busy = false
+            gate.cancel()
             message = "Chaser"
         }
         if busy { report(message.isEmpty ? "Refreshing Chaser…" : message); return }
@@ -557,13 +617,14 @@ enum KeychainOutcome: Equatable {
             target = change
         }
         let wasValid = valid, tryKey = useKey, tryMember = useMember, mutation = target
-        busy = true
+        let ticket = gate.start()
         if action != "refresh" { valid = false }
         if mutation != nil { UserDefaults.standard.removeObject(forKey:Self.snapshot) }
         report(mutation == nil ? "Refreshing Chaser…" : "Updating Chaser…", update:mutation == nil ? nil : "sending")
         let operation = Task { @MainActor in
+            // Replaced (a user's action) or dropped (Disconnect): the newer work owns busy and the connection.
             defer {
-                if !Task.isCancelled { busy = false; refreshTask = nil }
+                if gate.finish(ticket) { refreshTask = nil }
             }
             var accepted = false
             do {
@@ -572,7 +633,7 @@ enum KeychainOutcome: Equatable {
                     accepted = true
                 }
                 let found = try await list(key:tryKey, member:tryMember)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, gate.current(ticket) else { return }
                 let owner = found.member + "\u{0}" + tryKey
                 let prior = seenOwner == owner ? seen : loadSeen(key:tryKey, member:found.member)
                 let ordered = Self.firstSeen(found.rows, seen:prior)
@@ -596,7 +657,7 @@ enum KeychainOutcome: Equatable {
                 report("Chaser · \(rows.count) open · updated "+DateFormatter.localizedString(from:Date(),dateStyle:.none,timeStyle:.short),
                        update:mutation == nil ? nil : "saved")
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, gate.current(ticket) else { return }
                 valid = false
                 // A failed reconnect keeps what was working before (the same key Keychain still holds).
                 if action == "connect" { valid = wasValid }

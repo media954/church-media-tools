@@ -159,6 +159,21 @@ import Security
         precondition(KeychainOutcome.from(errSecItemNotFound, nil) == .missing)
         precondition(KeychainOutcome.from(-1, nil) == .other(-1))
         precondition(Chaser.keychainReason(errSecAuthFailed).contains("Allow Keychain Access"))
+        // After an update the silent read is refused just as when locked. Unlocked before and after the read:
+        // permission at once. Locked on either side, or the state unknown: still waiting.
+        precondition(KeychainOutcome.locked.checked(locked:[false, false]) == .permission)
+        precondition(KeychainOutcome.locked.checked(locked:[true, false]) == .locked)
+        precondition(KeychainOutcome.locked.checked(locked:[false, true]) == .locked)
+        precondition(KeychainOutcome.locked.checked(locked:[nil, false]) == .locked)
+        precondition(KeychainOutcome.locked.checked(locked:[]) == .locked)
+        precondition(KeychainOutcome.missing.checked(locked:[false, false]) == .missing)
+        precondition(KeychainOutcome.from(errSecInteractionNotAllowed, nil).checked(locked:[false, false]) == .permission)
+
+        // A pagination cursor with "+" reaches Chaser as "+", never as a space.
+        let next = Chaser.listURL(["assigned_to_me":true, "limit":50, "cursor":"ab+c/d="])!
+        precondition(next.absoluteString.contains("cursor=ab%2Bc") && !next.absoluteString.contains("+"))
+        precondition(next.absoluteString.contains("assigned_to_me=true") && next.absoluteString.contains("limit=50"))
+        precondition(next.host == "api.trychaser.com" && next.path == "/v2/tasks.list")
 
         // Temporary denial, then success: one retry, then the wait ends and older answers are ignored.
         var r = KeychainRecovery()
@@ -192,6 +207,35 @@ import Security
         let before = r.generation
         r.end()
         precondition(r.generation == before + 1 && !r.trigger(.unlock) && !r.needsPermission)
+
+        // An unlock while a read runs is never lost: it counts at once (unlock seen, fresh budget) and is tried
+        // again as soon as that read ends, once.
+        var busy = KeychainRecovery()
+        busy.begin()
+        while busy.failed() != nil {}
+        precondition(!busy.trigger(.unlock, busy:true) && busy.missed)
+        precondition(busy.sawUnlock && busy.attempts == 0 && !busy.needsPermission)
+        precondition(busy.takeMissed() && !busy.takeMissed())
+        precondition(!busy.takeMissed())   // nothing came during the next read
+        // Disconnect while a read runs: the missed event goes too, and the read's answer belongs to an old wait.
+        let during = busy.generation
+        precondition(!busy.trigger(.activate, busy:true))
+        busy.end()
+        precondition(!busy.takeMissed() && busy.generation == during + 1)
+
+        // Disconnect always wins: it cancels the running read or request, whose late finish then changes nothing.
+        var gate = WorkGate()
+        let read = gate.start()
+        precondition(gate.busy && gate.current(read))
+        gate.cancel()
+        precondition(!gate.busy && !gate.current(read) && !gate.finish(read))
+        // New work after it: the old answer still can't clear its busy flag.
+        let connect = gate.start()
+        precondition(!gate.finish(read) && gate.busy)
+        precondition(gate.finish(connect) && !gate.busy)
+        // A newer start replaces an older one (a user's action over a periodic refresh).
+        let refresh = gate.start(), action = gate.start()
+        precondition(!gate.finish(refresh) && gate.busy && gate.finish(action) && !gate.busy)
         print("Keychain recovery checks passed")
     }
 }

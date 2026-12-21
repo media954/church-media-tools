@@ -3,6 +3,8 @@ disk, a Premiere request left behind by a quit, and the list of finished jobs. S
 folders, no network."""
 import io
 import json
+import os
+import re
 import sys
 import tempfile
 import threading
@@ -181,6 +183,20 @@ class DamagedFileTests(unittest.TestCase):
                 self.assertEqual(code, 200)
                 self.assertIn('"warmth": 50', page)
 
+    def test_damaged_preferences_are_kept_aside_when_a_setting_is_saved(self):
+        for damaged in ('{"destination": "/Volumes/X", "cookies": "chrome",', '[1, 2]', 'null', '"text"'):
+            with self.subTest(damaged=damaged):
+                server.PREFERENCES.write_text(damaged, encoding='utf-8')
+                server.save_preferences({'level': True})
+                self.assertEqual(json.loads(server.PREFERENCES.read_text(encoding='utf-8')), {'level': True})
+                kept = list(self.root.glob('preferences.damaged-*.json'))
+                self.assertEqual([p.read_text(encoding='utf-8') for p in kept], [damaged])
+                for p in kept: p.unlink()
+        # A good file is only updated, never set aside.
+        server.save_preferences({'kind': 'mp3'})
+        self.assertEqual(json.loads(server.PREFERENCES.read_text(encoding='utf-8')), {'level': True, 'kind': 'mp3'})
+        self.assertFalse(list(self.root.glob('preferences.damaged-*.json')))
+
     def test_atomic_writes_leave_no_temporary_file(self):
         server.save_preferences({'kind': 'mp3'})
         server.add_history({'file': str(self.root / 'a.mp4'), 'title': 'A'})
@@ -231,6 +247,139 @@ class HandoffRecoveryTests(unittest.TestCase):
             self.assertEqual(server.periodic_engine_check(1000.0, now=later), later)
             thread.assert_called_once_with(target=server.weekly_engine_check, daemon=True)
 
+
+
+def wait_for(condition, timeout=10):
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline: raise AssertionError('timed out')
+        time.sleep(0.01)
+
+
+class CancelAndQuitTests(unittest.TestCase):
+    def setUp(self):
+        p = patch.dict(server.JOBS, clear=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_a_tool_that_ignores_sigterm_is_killed(self):
+        sent = []
+
+        class Stubborn:   # keeps running whatever it is sent, like a tool that ignores SIGTERM
+            pid = 4242
+            def poll(self): return None
+            def kill(self): sent.append('kill')
+
+        proc = Stubborn()
+        job = {'state': 'running', 'proc': proc}
+        with patch.object(server.os, 'killpg', lambda pid, sig: sent.append(sig), create=True), \
+             patch.object(server, 'KILL', 99):
+            timer = server.cancel_job(job, grace=0.05)
+            timer.join(5)
+        self.assertTrue(job['cancel'])
+        self.assertEqual(sent, [server.signal.SIGTERM, 99])
+
+    def test_a_tool_that_stops_on_sigterm_is_left_alone(self):
+        sent = []
+        proc = type('Quick', (), {'pid': 4242, 'poll': lambda self: None})()
+        job = {'state': 'running', 'proc': proc}
+        with patch.object(server.os, 'killpg', lambda pid, sig: sent.append(sig), create=True), \
+             patch.object(server, 'KILL', 99):
+            timer = server.cancel_job(job, grace=0.05)
+            job.pop('proc')   # run() lets go once the tool's output ends
+            timer.join(5)
+        self.assertEqual(sent, [server.signal.SIGTERM])
+
+    def test_cancel_route_uses_the_kill_fallback(self):
+        job = {'state': 'running'}
+        server.JOBS['k'] = job
+        with patch.object(server, 'cancel_job') as cancel:
+            h = handler('/cancel')
+            raw = json.dumps({'job': 'k'}).encode()
+            h.headers['Content-Length'] = str(len(raw)); h.rfile = io.BytesIO(raw)
+            h.do_POST()
+        self.assertEqual(h.status, [200])
+        cancel.assert_called_once_with(job)
+
+    def test_quit_cancels_a_saving_copy_and_waits_for_it_to_clean_up(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        final = root / 'final.mp4'
+        final.write_bytes(b'x' * (1 << 20))
+        output = root / 'Media'
+        output.mkdir()
+        copying = threading.Event()
+        job = {'state': 'running', 'kind': 'download'}
+        server.JOBS['k'] = job
+
+        def slow_fraction(j, value):   # Saving, with no tool running: only the cancel flag can stop it
+            copying.set()
+            wait_for(lambda: j.get('cancel'))
+
+        def save(j, req):
+            with patch.object(server.progress, 'fraction', slow_fraction):
+                server.publish_file(j, final, output, 'Sunday')
+
+        threading.Thread(target=server.worker, args=(job, save, {}), daemon=True).start()
+        copying.wait(5)
+        self.assertTrue(list(output.glob('.vf-*.tmp')))
+        with self.assertRaises(SystemExit):
+            server.stop_app()
+        self.assertEqual(job['state'], 'cancelled')
+        self.assertEqual(list(output.iterdir()), [], 'the hidden copy is gone before the app exits')
+
+    def test_saving_sweeps_hidden_copies_left_by_an_old_quit(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        output = Path(folder.name)
+        final = output / 'source.bin'
+        final.write_bytes(b'media')
+        stale, fresh = output / '.vf-old.tmp', output / '.vf-busy.tmp'
+        stale.write_bytes(b'left'); fresh.write_bytes(b'copying')
+        old = time.time() - server.STALE_COPY - 60
+        os.utime(stale, (old, old))
+        target = server.publish_file({}, final, output, 'Sunday')
+        self.assertEqual(target.read_bytes(), b'media')
+        self.assertFalse(stale.exists())
+        self.assertTrue(fresh.exists(), 'a copy that may still be running is left alone')
+
+
+class RouteTests(unittest.TestCase):
+    def post(self, path, body):
+        h = handler(path)
+        raw = json.dumps(body).encode()
+        h.headers['Content-Length'] = str(len(raw)); h.rfile = io.BytesIO(raw)
+        h.do_POST()
+        return h.status[0], json.loads(h.wfile.getvalue())
+
+    def test_retired_routes_are_unknown(self):
+        for path in ('/frame', '/lyrics/preview', '/lyrics/rebuild'):
+            self.assertEqual(self.post(path, {'x': 1}), (400, {'error': 'Unknown request'}), path)
+
+    def test_the_page_has_a_content_security_policy(self):
+        h = handler('/?token=' + server.TOKEN)
+        headers = {}
+        h.send_header = lambda k, v: headers.__setitem__(k, v)
+        with patch.object(server, 'preferences', lambda aside=False: {}), \
+             patch.object(server, 'history_rows', lambda: []):
+            h.do_GET()
+        self.assertEqual(h.status, [200])
+        policy = dict(part.strip().split(' ', 1) for part in headers['Content-Security-Policy'].split(';'))
+        self.assertEqual(policy['object-src'], "'none'")
+        self.assertEqual(policy['base-uri'], "'none'")
+        self.assertEqual(policy['frame-ancestors'], "'none'")
+        self.assertEqual(policy['script-src'], "'self'")   # YouTube's player is a frame, never a script here
+        self.assertEqual(policy['frame-src'], 'https://www.youtube.com')
+        # script-src allows no inline code: the page's only inline script is the JSON data block.
+        page = h.wfile.getvalue().decode('utf-8')
+        inline = [s for s in re.findall(r'<script\b([^>]*)>', page) if 'src=' not in s]
+        self.assertEqual(inline, [' id="initialState" type="application/json"'])
+        self.assertIsNone(re.search(r'\son[a-z]+\s*=', re.sub(r'<script id="initialState".*?</script>', '', page, flags=re.S)))
+        self.assertNotIn('javascript:', page)
+        # Every script, style, image and font the page loads is one of its own assets.
+        for ref in re.findall(r'(?:src|href)="(/[^"]*)"', page):
+            self.assertTrue(ref.startswith('/assets/') and ref[8:] in server.ASSET_TYPES, ref)
 
 
 class ParentWatch(unittest.TestCase):

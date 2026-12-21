@@ -16,8 +16,7 @@ import sys
 
 from lyric_paths import ffmpeg, output_root
 from caption_tracks import clip, read_track
-from caption_groups import (DEFAULT_WORDS, FUNCTION_WORDS, checked_words, cue_srt, group_transcript, grouped_srt,
-                            over_limit, phrase_text, split_words, stamp, sustained_word, word_count, word_token)
+from caption_groups import DEFAULT_WORDS, checked_words, cue_srt, group_transcript, grouped_srt, over_limit, stamp
 import transcript_export
 
 ROOT = Path(__file__).resolve().parent

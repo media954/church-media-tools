@@ -11,17 +11,21 @@ uses changed, it refuses a panel-only release.
 
 Before it does anything it checks the changelog heading is there (write the entry first: it's the one part that
 needs thought): "## 1.23.8: Title" in CHANGELOG.md for the app, "## 2.5.7: Title" in
-Premiere Importer/CHANGELOG.md for the panel. And that the tests pass (scripts/run_tests.py; --skip-tests to
-leave them out, --all-tests to add Media Downloader's). Then:
+Premiere Importer/CHANGELOG.md for the panel. That each version is higher than the current one. That there are
+no new, untracked files outside Premiere Importer/release/ and docs/claude-prompts/ (--include-new to publish
+them: the repository is public). And that the tests pass (scripts/run_tests.py: every set for an app release,
+--skip-downloader to leave out Media Downloader's Python tests; panel and core for a panel release, --all-tests
+for every set; --skip-tests for none). Then:
 
   1. With a Media Tools version: VERSION gets it.
   2. With --panel: the version in captions-core.js, manifest.json and CSXS/manifest.xml; the package links in
      docs/premiere-styled-captions.md; build.py; the old packages in Premiere Importer/release/ swapped for the
      new ones; and this computer's installed CEP copy, if there is one, updated.
-  3. Every change is staged (git add -A), checked for Windows line endings (CR), and committed as
-     "1.23.8: Title (panel 2.5.7)", or "Premiere panel 2.5.7: Title", with --body's text under it and the
-     Co-Authored-By line.
-  4. Pushed to origin main, unless --no-push.
+  3. Every change is staged (git add -A) and listed, checked for Windows line endings (CR) and for .command
+     and .zsh scripts that lost their executable mode, and committed as "1.23.8: Title (panel 2.5.7)", or
+     "Premiere panel 2.5.7: Title", with --body's text under it and the Co-Authored-By line.
+  4. Pushed to origin main, unless --no-push. Then tagged v1.23.8 (and panel-2.5.7) and the tags pushed. The
+     app's updater offers only a v tag whose Mac build passed on GitHub, and builds exactly that commit.
 
 It stops at the first problem, before committing anything.
 """
@@ -37,7 +41,10 @@ ROOT = Path(__file__).resolve().parent.parent
 PREMIERE = ROOT / 'Premiere Importer'
 PANEL_LOG = PREMIERE / 'CHANGELOG.md'
 # Paths the app doesn't use: changing only these is no reason to raise VERSION.
-NOT_APP = ('Premiere Importer/', 'docs/', '.claude/', 'CLAUDE.md', 'scripts/release.py', 'scripts/run_tests.py')
+NOT_APP = ('Premiere Importer/', 'docs/', '.claude/', 'review/', 'scripts/release.py', 'scripts/run_tests.py')
+NOT_APP_ROOT = re.compile(r'(CLAUDE(_[^/]*)?|AGENTS|README)\.md')
+# New files a release may add without --include-new: the panel's packages and reports from the Mac.
+NEW_OK = ('Premiere Importer/release/', 'docs/claude-prompts/')
 PLUGIN = PREMIERE / 'plugin'
 RELEASE = PREMIERE / 'release'
 DIST = PREMIERE / 'dist'
@@ -108,6 +115,37 @@ def build_panel(new):
             print(f'Updated the installed CEP copy: {target}')
 
 
+def changed_paths():
+    """Every changed or untracked path as (status, path), from git status -z: names are exact (never C-quoted),
+    and a rename gives both its new and its old path."""
+    out = subprocess.run(['git', 'status', '--porcelain', '-z', '--untracked-files=all'], cwd=ROOT,
+                         capture_output=True)
+    if out.returncode:
+        fail('git status failed: ' + out.stderr.decode('utf-8', 'replace').strip())
+    fields = [f.decode('utf-8', 'surrogateescape') for f in out.stdout.split(b'\0')]
+    paths, i = [], 0
+    while i < len(fields):
+        entry = fields[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        status, path = entry[:2], entry[3:]
+        paths.append((status, path))
+        if 'R' in status or 'C' in status:
+            paths.append((status, fields[i]))   # the path it was renamed (or copied) from
+            i += 1
+    return paths
+
+
+def is_app(path):
+    return not (path.startswith(NOT_APP) or NOT_APP_ROOT.fullmatch(path))
+
+
+def higher(new, old):
+    """Whether version new is above old: 1.10.0 is above 1.9.9."""
+    return tuple(map(int, new.split('.'))) > tuple(map(int, old.split('.')))
+
+
 def staged_files():
     """The staged (added, changed or renamed) paths, exactly as git has them: NUL-separated, so names with
     spaces, quotes or accents are never C-quoted."""
@@ -129,6 +167,26 @@ def check_line_endings():
         fail('these files have Windows line endings (CR); convert them to LF first:\n  ' + '\n  '.join(bad))
 
 
+def check_modes():
+    """The .command and .zsh scripts must stay executable (100755), or the Mac won't run them."""
+    out = subprocess.run(['git', 'ls-files', '-s', '-z', '--', '*.command', '*.zsh'], cwd=ROOT, capture_output=True)
+    if out.returncode:
+        fail('git ls-files failed: ' + out.stderr.decode('utf-8', 'replace').strip())
+    bad = []
+    for entry in out.stdout.split(b'\0'):
+        if entry:
+            info, _, name = entry.decode('utf-8', 'surrogateescape').partition('\t')
+            if not info.startswith('100755'):
+                bad.append(name)
+    if bad:
+        fail('these scripts aren\'t executable; run git update-index --chmod=+x on them:\n  ' + '\n  '.join(bad))
+
+
+def tag_exists(tag):
+    return subprocess.run(['git', 'rev-parse', '-q', '--verify', f'refs/tags/{tag}'], cwd=ROOT,
+                          capture_output=True).returncode == 0
+
+
 def main():
     ap = argparse.ArgumentParser(description='Release Media Tools (and the Premiere panel) in one go.')
     ap.add_argument('version', nargs='?', help='the new Media Tools version, as in VERSION (e.g. 1.23.8), when the app changed')
@@ -136,7 +194,10 @@ def main():
     ap.add_argument('--body', help='a text file with the commit message body (what changed and why)')
     ap.add_argument('--trailer', default=TRAILER, help='the attribution line that ends the commit message')
     ap.add_argument('--skip-tests', action='store_true')
-    ap.add_argument('--all-tests', action='store_true', help='also run Media Downloader\'s Python tests')
+    ap.add_argument('--all-tests', action='store_true', help='run every test set for a panel-only release too')
+    ap.add_argument('--skip-downloader', action='store_true', help='leave out Media Downloader\'s Python tests')
+    ap.add_argument('--include-new', action='store_true',
+                    help='also publish new, untracked files outside Premiere Importer/release/ and docs/claude-prompts/')
     ap.add_argument('--no-push', action='store_true')
     a = ap.parse_args()
 
@@ -155,22 +216,34 @@ def main():
 
     if version:
         current = (ROOT / 'VERSION').read_text(encoding='utf-8').strip()
-        if version == current:
-            fail(f'VERSION is already {current}')
+        if not higher(version, current):
+            fail(f'{version} isn\'t higher than VERSION ({current})')
+        if tag_exists(f'v{version}'):
+            fail(f'the tag v{version} already exists')
         title = heading(ROOT / 'CHANGELOG.md', version)
     old_panel = panel_version()
     if a.panel:
-        if a.panel == old_panel:
-            fail(f'the panel is already {old_panel}')
+        if not higher(a.panel, old_panel):
+            fail(f'{a.panel} isn\'t higher than the panel\'s version ({old_panel})')
+        if tag_exists(f'panel-{a.panel}'):
+            fail(f'the tag panel-{a.panel} already exists')
         panel_title = heading(PANEL_LOG, a.panel)
+    changed = changed_paths()
     if not version:
-        changed = git('status', '--porcelain', capture=True).splitlines()
-        app = [line[3:].strip('"') for line in changed if not line[3:].strip('"').startswith(NOT_APP)]
+        app = sorted({path for _, path in changed if is_app(path)})
         if app:
             fail('these change the app, so it needs a Media Tools version too:\n  ' + '\n  '.join(app))
+    new = sorted(path for status, path in changed if status == '??' and not path.startswith(NEW_OK))
+    if new and not a.include_new:
+        fail('these new files would be published (the repository is public); delete them, add them to\n'
+             '.gitignore, or pass --include-new:\n  ' + '\n  '.join(new))
 
     if not a.skip_tests:
-        sets = ['panel', 'core'] + (['home', 'nav'] if a.version else []) + (['downloader'] if a.all_tests else [])
+        if version or a.all_tests:
+            sets = ['panel', 'core', 'home', 'nav', 'connect', 'login', 'calendar', 'timeclock', 'provider']
+            sets += [] if a.skip_downloader else ['downloader']
+        else:
+            sets = ['panel', 'core']
         if subprocess.run([sys.executable, str(ROOT / 'scripts' / 'run_tests.py'), *sets], cwd=ROOT).returncode:
             fail('tests failed; nothing was changed')
 
@@ -182,7 +255,9 @@ def main():
         build_panel(a.panel)
 
     git('add', '-A')
+    print('Staged:\n  ' + '\n  '.join(f'{status} {path}' for status, path in changed_paths() if status != '??'))
     check_line_endings()
+    check_modes()
     if version:
         subject = f'{version}: {title}' + (f' (panel {a.panel})' if a.panel and f'panel {a.panel}' not in title else '')
     else:
@@ -205,8 +280,18 @@ def main():
             if new:
                 print('New from GitHub (check with /mac-report):\n' + new)
         print('Pushed to origin main.')
-    else:
-        print('Committed; not pushed (--no-push).')
+    # Tagged once the commit is final (a rebase above gives it a new hash). The updater offers only v tags.
+    tags = ([f'v{version}'] if version else []) + ([f'panel-{a.panel}'] if a.panel else [])
+    for tag in tags:
+        git('tag', '-a', tag, '-m', subject)
+    if a.no_push:
+        print(f'Committed and tagged {", ".join(tags)}; not pushed (--no-push). Push with: '
+              f'git push origin main {" ".join(tags)}')
+        return
+    if subprocess.run(['git', 'push', '-q', 'origin', *tags], cwd=ROOT).returncode:
+        fail(f'the commit is on GitHub but the tags aren\'t, so the app won\'t offer it yet. Push them with: '
+             f'git push origin {" ".join(tags)}')
+    print(f'Pushed the tags {", ".join(tags)}.')
 
 
 if __name__ == '__main__':

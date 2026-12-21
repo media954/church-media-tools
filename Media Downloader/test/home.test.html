@@ -283,6 +283,23 @@ test('Fitting keeps one due-today row visible when overdue work would fill the l
   eq(W.fitVisible(e(10), 3 * 46 + 40, 40, ['today', ...Array(9).fill('overdue')]), [0, 1, 2], 'today already shows');
 });
 
+test('One column: the first overdue row comes before Today, even with room for one row', () => {
+  const e = n => Array.from({length: n}, () => ({head: 0, row: 46}));
+  const buckets = ['overdue', 'overdue', 'today'];
+  eq(W.fitVisible(e(3), 46 + 40, 40, buckets), [2], 'two columns: room for one, the today row');
+  eq(W.fitVisible(e(3), 46 + 40, 40, buckets, 1), [0, 2], 'one column: the first overdue row, then today');
+  eq(W.fitVisible(e(3), 1000, 40, buckets, 1), [0, 1, 2], 'room for all: all of them');
+  eq(W.fitVisible(e(3), 46 + 40, 40, ['today', 'overdue', 'overdue'], 1), [0], 'today first already: unchanged');
+  eq(W.fitVisible(e(10), 3 * 46 + 40 + 30, 40, [...Array(9).fill('overdue'), 'today'], 1), [0, 1, 9], 'room for more: as before');
+});
+
+test('Calendar items: a service is keyed by its own id, so its place in the list never renames it', () => {
+  const services = [{id: 'sA', title: 'A', when: '2030-01-12T09:00'}, {id: 'sB', title: 'B', when: '2030-01-13T09:00'}];
+  eq(W.calendarItems([], services).map(i => i.id), ['service:sA', 'service:sB'], 'by id');
+  eq(W.calendarItems([], services.slice(1)).map(i => i.id), ['service:sB'], 'the same id after the first is gone');
+  eq(W.calendarItems([], [{title: 'Old', when: '2030-01-12T09:00'}]).map(i => i.id), ['service:0'], 'by position only without an id');
+});
+
 test('Upcoming preview: one pass, the featured task left out before the date is picked', () => {
   const tomorrow = '2030-01-10';
   const q = W.queue(W.rows([], [assigned('ack', tomorrow, 1), {key: 'slack:x', source: 'Slack', title: 'Other tomorrow', due: tomorrow},

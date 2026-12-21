@@ -40,7 +40,7 @@ the largest $top, and filtering TimeEntries by id or ordering by time desc (stan
 import json
 import re
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from urllib.parse import quote, urlencode
 
 DOCS = 'https://docs.api.jibble.io/'
@@ -754,7 +754,8 @@ class Connection:
         """Resend a punch that reconcile() showed never arrived, with the same id. Jibble stamps its own time."""
         if not self.pending or not self.pending.get('retryable'):
             raise ProviderError('busy', 'Check whether the last punch reached Jibble first.')
-        pending, self.pending = self.pending, None
+        # The record stays until the resend lands: a refused resend can still be retried or discarded.
+        pending = self.pending
         return self._write(pending['transition'], pending['clicked_at'], pending['event_id'])
 
     def discard(self):
@@ -765,11 +766,16 @@ class Connection:
         return self.status()
 
     def _retry_ms(self):
-        """When Jibble said to try again: X-Rate-Limit-Reset (an instant) or Retry-After (seconds); a minute
-        after the refusal when neither could be read."""
+        """When Jibble said to try again: X-Rate-Limit-Reset (an instant, ISO or epoch seconds or milliseconds) or
+        Retry-After (seconds); a minute after the refusal when neither could be read."""
         value = self.retry_at
         if isinstance(value, str) and value.strip().isdigit():
-            return self.failed_at + int(value.strip()) * 1000
+            number = int(value.strip())
+            if number >= 10 ** 12:
+                return number                    # epoch milliseconds
+            if number >= 10 ** 9:
+                return number * 1000             # epoch seconds
+            return self.failed_at + number * 1000
         try:
             return utc_ms(value)
         except ProviderError:

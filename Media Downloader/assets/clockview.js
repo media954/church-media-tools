@@ -3,14 +3,16 @@
 // never moves with a page, never rides in Home's outgoing copy, and is built once: only the time's text node
 // changes, once a second, while the window is visible. The time is always worked out from the saved timestamps,
 // so sleep, hidden windows and late timers never drift it; coming back (visible, focused, a new day) repaints it.
-// Reading order: "Jibble · Local only" (opens the summary), then the state and its time, then the actions.
+// Reading order: "Time clock · this Mac" (opens the summary), then the state and its time, then the actions. It
+// never says Jibble on its own: nothing here reaches Jibble, and the summary says the hours still go in there.
 // Also here: the optional reminders' in-app cue, the Settings section for them, and window.vfClockQuit, which
 // App.swift asks before the window closes or the app quits.
 (root => {
   const T = root.VFTimeclock;
   const LABEL = {off: 'Off the clock', working: 'Working', break: 'On break'};
   // The secondary and primary action in each state (the primary sits at the trailing edge and never moves).
-  const ACTIONS = {off: [['in', 'Clock in']], working: [['out', 'Clock out'], ['break', 'Start break']],
+  // Working, the filled button is Start break: ending the shift is the quieter choice, and never the easy mistake.
+  const ACTIONS = {off: [['in', 'Clock in']], working: [['break', 'Start break'], ['out', 'Clock out']],
                    break: [['resume', 'Resume'], ['out', 'Clock out']]};
   // A brief word in place of the label after an action, and what a screen reader hears.
   const DONE = {in: 'Clocked in', break: 'Break started', resume: 'Resumed', out: 'Clocked out'};
@@ -18,6 +20,7 @@
   // double-click) is the same gesture, even when the save landed at once and the button now means something else.
   const GUARD_MS = 500;
   const LOCAL_NOTE = 'This time clock is on this Mac only, so record your hours in Jibble too.';
+  const QUALIFIER = 'Time clock · this Mac';
   const time = t => new Date(t).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
   // A time, with its weekday when it isn't today (a shift that crossed midnight shows where it really began).
   const when = (t, day) => t >= day ? time(t) : new Date(t).toLocaleDateString([], {weekday: 'short'}) + ' ' + time(t);
@@ -42,14 +45,14 @@
     const make = maker(doc);
     const box = make('div', null, 'tcClock');
     box.setAttribute('role', 'group');
-    box.setAttribute('aria-label', 'Time clock, Jibble, local only');
+    box.setAttribute('aria-label', 'Time clock, on this Mac only');
     box.dataset.fit = 'full';
     host.append(box);
     // 1. The qualifier, which is also the summary's disclosure.
     const more = make('button', box, 'ghost tcMore');
     more.type = 'button';
     more.insertAdjacentHTML('beforeend', CLOCK_SVG);
-    make('span', more, 'tcMoreText', 'Jibble · Local only');
+    make('span', more, 'tcMoreText', QUALIFIER);
     more.insertAdjacentHTML('beforeend', CHEVRON_SVG);
     // 2. The state and its time.
     const status = make('span', box, 'tcStatus');
@@ -122,7 +125,7 @@
       text(primaryFace, aText);
       actionOf.set(primary, a);
       // Off the clock the secondary's room is kept (so nothing moves), empty and out of reach.
-      text(secondFace, b ? bText : 'Start break');
+      text(secondFace, b ? bText : 'Clock out');
       second.classList.toggle('tcVoid', !b);
       attr(second, 'tabindex', b ? null : '-1');
       attr(second, 'aria-hidden', b ? null : 'true');
@@ -146,10 +149,24 @@
     // A save problem: the last saved state stays; an unsaved change can be saved at its own time or discarded.
     let noteKey = '';
     function paintNote() {
+      // An entry dated in the future (the Mac's date was wrong): nothing can be saved until it goes.
+      if (clock.future && !clock.unsaved) {
+        const text = 'An entry is dated in the future. If this Mac’s date is right, remove entries after now?';
+        const key = 'future|' + clock.error;
+        if (key === noteKey && !note.hidden) return;
+        noteKey = key;
+        note.replaceChildren();
+        note.hidden = false;
+        make('span', note, 'tcNoteText', text);
+        const remove = make('button', note, 'ghost tcRemoveFuture', 'Remove');
+        remove.type = 'button';
+        remove.onclick = async () => { if (await clock.dropFuture()) primary.focus(); };
+        return;
+      }
       if (!clock.error) { noteKey = ''; if (!note.hidden) { note.hidden = true; note.replaceChildren(); } return; }
       const u = clock.unsaved;
-      const text = u ? (clock.uncertain ? `Couldn’t confirm ${T.NAME[u.type]} at ${time(u.at)} was saved.`
-                                        : `${T.NAME[u.type]} at ${time(u.at)} wasn’t saved.`) : clock.error;
+      const text = u ? (clock.uncertain ? `Couldn’t confirm ${T.NAME[u.type]} at ${when(u.at, clock.view().day)} was saved.`
+                                        : `${T.NAME[u.type]} at ${when(u.at, clock.view().day)} wasn’t saved.`) : clock.error;
       // Rebuilt only when it says something new, so focus on Retry survives a repaint.
       const key = text + '|' + !!u + '|' + clock.loaded;
       if (key === noteKey && !note.hidden) return;
@@ -165,15 +182,15 @@
       else button('OK', () => { clock.discard(); primary.focus(); }, 'ghost tcDismiss');
     }
 
-    // One short accent emphasis on the first use of the day, once a day. Remembered in this page's storage only
+    // One short accent emphasis on the first use of the day, once a day. Remembered in a cookie only
     // (best effort, never a write to the Mac's files: using the app shouldn't save anything).
     const CUE_KEY = 'vf.timeclock.cue';
-    const cueSeen = day => { try { return root.localStorage?.getItem(CUE_KEY) === day; } catch { return false; } };
+    const cueSeen = day => { try { return T.pageStore.getItem(CUE_KEY) === day; } catch { return false; } };
     function nudge(v) {
       const day = today(v);
       if (box.dataset.nudged === day || clock.reminders.seen.cue === day || cueSeen(day)) return;
       box.dataset.nudged = day;
-      try { root.localStorage?.setItem(CUE_KEY, day); } catch {}
+      try { T.pageStore.setItem(CUE_KEY, day); } catch {}
       primary.classList.remove('tcNudge');
       void primary.offsetWidth;
       primary.classList.add('tcNudge');
@@ -188,12 +205,15 @@
     }
 
     /* ---- Reminders: shown in the app, once per day each, snoozed or dismissed; never a punch on their own. ---- */
+    // A cue goes when it no longer applies, when its day is over, or once it is as old as a stale reminder.
+    const dayOf = t => clock.dateKey ? clock.dateKey(t) : T.dateKey(t);
     function checkReminder(v = clock.view()) {
       if (!clock.loaded) return;
       if (reminder) {
-        const still = reminder.kind === 'start' ? v.mode === 'off' && !v.entries.length : v.mode !== 'off';
-        if (!still) hideReminder();
-        return;
+        const still = (reminder.kind === 'start' ? v.mode === 'off' && !v.entries.length : v.mode !== 'off')
+          && reminder.date === dayOf(v.now) && v.now - (reminder.snoozed || reminder.at) <= T.STALE;
+        if (still) return;
+        hideReminder();
       }
       const due = clock.due(v.now);
       if (!due) return;
@@ -267,7 +287,9 @@
       if (!shown || doc.hidden) return;
       const now = clock.now();
       if (clock.view().mode === 'off') {
-        const next = Math.min(T.dayStart(now, 1), clock.nextReminder(now));
+        // A cue left up goes when it is stale, so that moment counts too.
+        const stale = reminder ? (reminder.snoozed || reminder.at) + T.STALE + 1 : Infinity;
+        const next = Math.min(T.dayStart(now, 1), clock.nextReminder(now), stale);
         idle = setTimeout(wake, Math.max(1000, Math.min(next - now + 50, 2147483647)));
         return;
       }
@@ -279,7 +301,7 @@
       panel.replaceChildren();
       panelNodes = [];
       const live_ = (parent, fn) => { const n = doc.createTextNode(fn(v)); parent.append(n); panelNodes.push([n, fn]); };
-      make('p', panel, 'tcLocal', 'Saved on this Mac. Record your hours separately in Jibble.');
+      make('p', panel, 'tcLocal', 'Saved on this Mac only. Your hours still go into Jibble: enter them there.');
       const table = make('dl', panel, 'tcTotals');
       for (const [name, key] of [['Today', 'today'], ['This week', 'week']]) {
         make('dt', table, '', name);
@@ -387,9 +409,11 @@
        dropped first ("lean"); then the control takes the row. Never offsets the centred tabs or hides an action. */
     const FITS = ['full', 'lean'];
     let widths = null, widthKey = '', placing = 0;
+    let placements = 0;
     function place() {
       if (placing) { cancelAnimationFrame(placing.frame); clearTimeout(placing.timer); }
       placing = 0;
+      placements++;
       if (!row) return;
       const bar = host.closest('.topbar'), tabs = bar?.querySelector('nav.tabs'), end = host.parentElement;
       if (!bar || !tabs || !end) return;
@@ -428,27 +452,36 @@
     place();
 
     // App.swift asks this before the window closes or the app quits (one question with any download in progress).
+    // Besides the words: saving (a punch is still on its way), unsaved and uncertain (one failed or wasn't confirmed),
+    // with its type and time. Older App.swift reads only the words and still asks the right question.
+    let asked = null;
     const quit = {
       // null when nothing needs asking; otherwise the question's words.
       check() {
+        asked = null;
         if (!clock.loaded) return null;
-        const v = clock.view(), u = clock.unsaved;
-        if (u) return {title: 'A time clock change isn’t saved',
-          detail: `${T.NAME[u.type]} at ${time(u.at)} wasn’t saved on this Mac. Try Again saves it at that time. ${LOCAL_NOTE}`,
-          save: 'Try Again', leave: 'Quit Without Saving'};
+        const v = clock.view(), u = clock.unsaved, p = clock.saving;
+        if (clock.pending) return asked = {title: 'The time clock is still saving',
+          detail: `${p ? `${T.NAME[p.type]} at ${when(p.at, clock.view().day)}` : 'A change'} is still being saved on this Mac. Try Again waits for it to finish; quitting now may lose it. ${LOCAL_NOTE}`,
+          save: 'Try Again', leave: 'Quit Without Saving', saving: true, unsaved: false, uncertain: false, type: p?.type ?? null, at: p?.at ?? null};
+        if (u) return asked = {title: 'A time clock change isn’t saved',
+          detail: `${T.NAME[u.type]} at ${when(u.at, clock.view().day)} wasn’t saved on this Mac. Try Again saves it at that time. ${LOCAL_NOTE}`,
+          save: 'Try Again', leave: 'Quit Without Saving', saving: false, unsaved: true, uncertain: clock.uncertain, type: u.type, at: u.at};
         if (v.mode === 'off') return null;
         const since = v.mode === 'break' ? `On a break since ${when(v.session.breakStart, v.day)}` : `Clocked in since ${when(v.session.start, v.day)}`;
-        return {title: 'Still clocked in',
+        return asked = {title: 'Still clocked in',
           detail: `${since}, ${T.hours(v.session.worked)} worked. Quitting doesn’t clock you out: Leave Running keeps this shift open for when you come back. ${LOCAL_NOTE}`,
-          save: 'Clock Out', leave: 'Leave Running'};
+          save: 'Clock Out', leave: 'Leave Running', saving: false, unsaved: false, uncertain: false, type: null, at: null};
       },
-      // Clock out (or save the unsaved change) and answer only once it is saved: {ok, message}.
+      // Clock out (or save the unsaved change, or let the one on its way finish) and answer only once it is saved:
+      // {ok, message}. After "still saving", it only waits: it never clocks out on its own.
       async save() {
-        for (let i = 0; i < 200 && clock.pending; i++) await sleep(25);
+        const waiting = !!asked?.saving;
+        for (let i = 0; i < 360 && clock.pending; i++) await sleep(25);
         if (clock.pending) return {ok: false, message: 'Still saving.'};
         let ok;
         if (clock.unsaved) ok = await clock.retry();
-        else if (clock.view().mode === 'off') return {ok: true, message: ''};
+        else if (waiting || clock.view().mode === 'off') return {ok: true, message: ''};
         else {
           ok = await clock.act('out');
           if (ok) { lastChange = performance.now(); announce('Clocked out. Saved on this Mac.'); }
@@ -470,6 +503,9 @@
       },
       paint, place,
       get ticking() { return !!timer; },
+      // How many times placement has run, and whether one is still to come (tests wait on these, not on a delay).
+      get placements() { return placements; },
+      get placing() { return !!placing; },
       get reminder() { return reminder && {...reminder}; },
       get placement() { return box.parentElement === row ? 'row' : 'bar'; },
       dispose() {
@@ -521,7 +557,7 @@
       panelBody.hidden = !open;
     };
     make('p', panelBody, 'muted tcSetAbout', 'Optional reminders inside Media Tools while it’s open. They never clock you in or out. '
-      + 'Jibble isn’t connected: record your hours there too.');
+      + 'Your hours still go into Jibble: enter them there.');
     const days = make('div', panelBody, 'tcDays');
     days.setAttribute('role', 'group');
     days.setAttribute('aria-label', 'Reminder days');

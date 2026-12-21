@@ -546,6 +546,35 @@ class SettingsFlow(unittest.TestCase):
             .on('GET', is_find, found())
         self.assertEqual(self.conn.submit('out')['sync'], 'confirmed')
 
+    def test_rate_limit_reset_as_epoch_seconds_or_milliseconds(self):
+        reset = jp.utc_ms('2026-12-15T17:06:00Z')
+        for header in (str(reset // 1000), str(reset)):
+            self.setUp()
+            self.connect()
+            self.fake.on('GET', is_latest, status(429, b'', {'X-Rate-Limit-Reset': header}))
+            self.conn.refresh()
+            self.assertEqual(self.conn._retry_ms(), reset, header)
+        self.setUp()
+        self.connect()
+        self.fake.on('GET', is_latest, status(429, b'', {'Retry-After': '30'}))
+        self.conn.refresh()
+        self.assertEqual(self.conn._retry_ms(), self.conn.failed_at + 30000)   # a short count is still seconds
+
+    def test_a_refused_resend_keeps_the_pending_punch(self):
+        self.connect()
+        self.fake.on('GET', is_latest, 'latest_in.json').on('POST', TRACK, jp.TimedOut())
+        self.conn.submit('out')
+        self.fake.on('GET', is_find, 'empty.json').on('GET', is_latest, 'latest_in.json')
+        self.conn.reconcile()
+        self.fake.on('GET', is_latest, 'latest_in.json').on('POST', TRACK, jp.Offline())
+        shown = self.conn.retry()
+        self.assertEqual(shown['sync'], 'offline')
+        self.assertEqual(self.conn.pending['event_id'], NEW_ID)        # still there to retry or discard
+        self.assertTrue(self.conn.pending['retryable'])
+        self.fake.on('GET', is_latest, 'latest_in.json').on('POST', TRACK, status(200)).on('GET', is_find, found())
+        self.assertEqual(self.conn.retry()['sync'], 'confirmed')
+        self.assertIsNone(self.conn.pending)
+
     def test_stale_after_a_while_and_on_return_to_the_window(self):
         self.connect()
         self.clock.at = NOW + jp.STALE_MS + 1

@@ -1,4 +1,4 @@
-import hashlib, io, json, os, tempfile, unittest, zipfile
+import hashlib, io, os, sys, tempfile, threading, time, unittest, zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -95,6 +95,46 @@ class EngineTests(unittest.TestCase):
             self.install(version)
         folders = sorted(p.name for p in (self.storage / 'engine').iterdir() if p.is_dir())
         self.assertEqual(folders, ['2026.11.2', '2026.11.3'])
+
+    def test_the_pip_step_gets_the_job_so_cancel_reaches_it(self):
+        seen = []
+        job = {}
+
+        def pip(python, target, version, vendor, given):
+            seen.append(given)
+            given['cancel'] = True
+            raise InterruptedError('Cancelled')
+
+        with self.assertRaises(InterruptedError):
+            engine.install(job, self.storage, self.vendor, 'python', fetch=self.pypi('2026.12.1', b''), pip=pip)
+        self.assertIs(seen[0], job)
+        self.assertEqual(engine.status(self.storage, self.vendor)['error'], '', 'a cancel is not an error')
+        self.assertEqual([p.name for p in (self.storage / 'engine').iterdir() if p.is_dir()], [])
+        with mock.patch.object(engine, 'cancellable', return_value=True) as run:
+            self.assertTrue(engine.pip_install('python', self.root / 'work', '2026.12.1', self.vendor, job))
+        self.assertIs(run.call_args.args[0], job)
+        self.assertEqual(run.call_args.kwargs['timeout'], 600)
+
+    def test_cancel_stops_a_running_step_at_once(self):
+        started = self.root / 'started'
+        job = {}
+
+        def cancel_when_started():
+            while not started.exists(): time.sleep(0.01)
+            job['cancel'] = True
+
+        threading.Thread(target=cancel_when_started, daemon=True).start()
+        began = time.monotonic()
+        with self.assertRaises(InterruptedError):
+            engine.cancellable(job, [sys.executable, '-c', 'import pathlib, sys, time; '
+                                     'pathlib.Path(sys.argv[1]).write_text("x"); time.sleep(60)', started], timeout=120)
+        self.assertLess(time.monotonic() - began, 30)
+
+    def test_a_step_that_runs_too_long_fails(self):
+        self.assertFalse(engine.cancellable({}, [sys.executable, '-c', 'import time; time.sleep(60)'], timeout=0.3))
+        self.assertTrue(engine.cancellable(None, [sys.executable, '-c', 'pass']))
+        self.assertFalse(engine.cancellable(None, [sys.executable, '-c', 'raise SystemExit(3)']))
+        self.assertFalse(engine.cancellable(None, [str(self.root / 'missing-tool')]))
 
     def test_weekly_due(self):
         self.assertTrue(engine.due(self.storage))

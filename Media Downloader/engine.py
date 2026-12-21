@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import time
 import urllib.request
@@ -165,18 +166,52 @@ def works(python, path, version):
     return result.returncode == 0 and version_key(result.stdout.strip()) == version_key(version)
 
 
-def pip_install(python, target, version, vendor):
+def end_group(proc):
+    """Kill a child and everything it started (its own process group), then wait for it."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (AttributeError, OSError):   # no process groups (Windows), or it just ended
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    proc.wait()
+
+
+def cancellable(job, args, env=None, timeout=60):
+    """Run a short tool quietly; True if it succeeded. Cancel (job['cancel']) stops it within a moment and
+    raises InterruptedError; a tool that takes longer than timeout seconds is stopped and counts as failed."""
+    job = {} if job is None else job
+    if job.get('cancel'):
+        raise InterruptedError('Cancelled')
+    try:
+        proc = subprocess.Popen([str(a) for a in args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+    except OSError:
+        return False
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            try:
+                return proc.wait(timeout=0.2) == 0
+            except subprocess.TimeoutExpired:
+                pass
+            if job.get('cancel'):
+                raise InterruptedError('Cancelled')
+            if time.monotonic() > deadline:
+                return False
+    finally:
+        if proc.poll() is None:
+            end_group(proc)
+
+
+def pip_install(python, target, version, vendor, job=None):
     """Install yt-dlp with its current helper packages, so new releases get what they need."""
     env = dict(os.environ)
     env.pop('PYTHONHOME', None)
     env.pop('PYTHONPATH', None)
-    try:
-        result = subprocess.run([str(python), '-m', 'pip', 'install', '--disable-pip-version-check',
-                                 '--no-input', '--quiet', '--target', str(target), f'yt-dlp[default]=={version}'],
-                                capture_output=True, text=True, timeout=600, env=env)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return result.returncode == 0
+    return cancellable(job, [python, '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', '--quiet',
+                             '--target', target, f'yt-dlp[default]=={version}'], env, timeout=600)
 
 
 def install(job, storage, vendor, python, fetch=urlopen_json, get=download, pip=pip_install, automatic=False):
@@ -203,7 +238,7 @@ def install(job, storage, vendor, python, fetch=urlopen_json, get=download, pip=
         # yt-dlp package alone is unpacked from PyPI's wheel (checked against PyPI's hash) and
         # uses the helpers bundled with the app.
         progress.phase(job, 5, 80, 'Downloading the download engine', expected=25)
-        if not pip(python, work, version, vendor):
+        if not pip(python, work, version, vendor, job):
             shutil.rmtree(work, ignore_errors=True)
             work.mkdir(parents=True)
             wheel = work.parent / f'.{version}.whl'

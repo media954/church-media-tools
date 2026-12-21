@@ -99,7 +99,7 @@
         <button id="clipDismiss" type="button" class="ghost" aria-label="Don’t use the copied link">×</button>
       </div>
       <!-- While a link is read: one big, lively ring in the middle of the page. -->
-      <div id="loadingStage" class="loading-stage hidden" role="status" aria-live="polite">
+      <div id="loadingStage" class="loading-stage hidden">
         <div class="loader" aria-hidden="true">
           <svg viewBox="0 0 160 160">
             <circle class="loader-track" cx="80" cy="80" r="68"/>
@@ -109,7 +109,7 @@
           </svg>
           <b id="loaderPercent" class="loader-percent"></b>
         </div>
-        <b id="loaderTitle">Reading video information</b>
+        <b id="loaderTitle" role="status">Reading video information</b>
         <span id="loaderDetail" class="muted"></span>
         <button id="loaderCancel" type="button" class="ghost">Cancel</button>
       </div>
@@ -137,7 +137,7 @@
       <div id="mediaWorkspace" class="hidden">
         <div class="source-line">
           <div class="source-text">
-            <h2 id="title"></h2>
+            <h1 id="title"></h1>
             <span class="muted"><span id="sourceMeta"></span> · <a id="external" target="_blank" rel="noreferrer">Open original</a></span>
           </div>
           <div class="toggle" aria-label="What to download">
@@ -164,8 +164,8 @@
             </div>
             <div class="rail" id="rail">
               <div class="selection" id="selection"></div>
-              <button class="handle" id="startHandle" aria-label="Trim start"></button>
-              <button class="handle" id="endHandle" aria-label="Trim end"></button>
+              <button class="handle" id="startHandle" aria-label="Trim start" role="slider" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></button>
+              <button class="handle" id="endHandle" aria-label="Trim end" role="slider" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></button>
               <button class="playhead" id="playhead" aria-label="Preview playhead" role="slider" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></button>
             </div>
             <div id="ticks" class="ticks" aria-hidden="true"></div>
@@ -206,7 +206,7 @@
         <div class="job-controls">
           <div class="job-status">
             <b id="exportSummary"></b>
-            <div id="message" role="status"></div>
+            <div class="job-message"><span id="message" role="status"></span><span id="messageDetail" class="stage-detail"></span></div>
             <div id="jobMetrics" class="meter hidden">
               <progress id="jobProgress" max="100" aria-label="Job progress"></progress>
               <div class="metrics"><b id="jobPercent"></b><span id="jobElapsed"></span><span id="jobEta"></span></div>
@@ -326,7 +326,8 @@
       <div class="page-head history-head">
         <h1 id="historyHeading"><svg class="page-icon" aria-hidden="true" focusable="false"><use href="#icon-history"/></svg>Download history</h1>
         <div class="history-tools">
-          <span id="historyCount" class="muted" aria-live="polite"></span>
+          <span id="historyCount" class="muted"></span>
+          <span id="historyFound" class="sr-only" role="status"></span>
           <input id="historySearch" type="search" aria-label="Search download history" placeholder="Search downloads">
         </div>
       </div>
@@ -485,13 +486,13 @@
 
   <aside id="backgroundJob" class="background-job hidden" aria-label="Active job">
     <div class="background-inner">
-      <div class="background-copy"><strong id="backgroundKind"></strong><span id="backgroundStatus" role="status"></span></div>
+      <div class="background-copy"><strong id="backgroundKind"></strong><span><span id="backgroundStatus" role="status"></span><span id="backgroundDetail" class="stage-detail"></span></span></div>
       <progress id="backgroundProgress" max="100" aria-label="Active job progress"></progress>
       <button id="backgroundView">View job</button>
       <button id="backgroundCancel" class="danger">Cancel</button>
     </div>
   </aside>
 </div>
-<dialog id="playback"><div class="row"><b>Play selection</b><label><input type="checkbox" id="cc"> Subtitles</label><button id="closePlayback">Close</button></div><div id="playerHost"></div><p id="playbackNote"></p></dialog>
+<dialog id="playback" aria-labelledby="playbackTitle"><div class="row"><b id="playbackTitle">Play selection</b><label><input type="checkbox" id="cc"> Subtitles</label><button id="closePlayback">Close</button></div><div id="playerHost"></div><p id="playbackNote"></p></dialog>
 </body>
 </html>

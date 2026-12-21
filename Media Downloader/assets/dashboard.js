@@ -83,12 +83,35 @@
     el('span', box, e.message || String(e));
     button(box, 'Reload', () => { box.replaceChildren(); load(); }, 'ghost');
   }
+  /* Every service has an id, kept through saves (the server stores services as sent), so an edit, a delete or a
+     checkbox always finds the service it was opened for, never one at an old position. One saved before ids gets
+     one from its own title and time (the same on every read until it is saved with it); a new one a random id. */
+  const hash = text => { let h = 2166136261; for (const c of text) h = Math.imul(h ^ c.codePointAt(0), 16777619) >>> 0; return h.toString(36); };
+  const newServiceId = () => 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  function serviceIds(list) {
+    const seen = new Map(), taken = new Set(list.map(s => s.id).filter(id => typeof id === 'string' && id));
+    return list.map(s => {
+      if (typeof s.id === 'string' && s.id) return s;
+      const base = 'k' + hash(String(s.title) + '\n' + String(s.when)), n = seen.get(base) || 0;
+      seen.set(base, n + 1);
+      let id = base + '-' + n;
+      while (taken.has(id)) id += '+';
+      taken.add(id);
+      return {...s, id};
+    });
+  }
+  // A service by id in a planner, or -1. An action on one that is gone is refused, never done to another.
+  const serviceAt = (p, id) => id ? p.services.findIndex(s => s.id === id) : -1;
+  const SERVICE_GONE = 'This service changed. Reload.';
+  const gone = text => Object.assign(new Error(text), {stale: true});
+  // Today now, for any action that means "today" (the `today` a view was drawn with can be yesterday's).
+  const todayNow = () => W.localKey(new Date());
   /* The planner as the page keeps it: lists are always lists, and it holds no tasks (Home and My tasks come from
      Chaser; tasks once made on this Mac are kept aside by the server, see keptTasks). A damaged reply never
      reaches the drawing code as nulls. */
   const planner = p => {
     const s = p && typeof p === 'object' ? p : {};
-    return {...s, tasks: [], services: Array.isArray(s.services) ? s.services.filter(x => x && typeof x === 'object') : [],
+    return {...s, tasks: [], services: serviceIds(Array.isArray(s.services) ? s.services.filter(x => x && typeof x === 'object') : []),
       stars: Array.isArray(s.stars) ? s.stars.filter(k => typeof k === 'string') : [],
       remote: Array.isArray(s.remote) ? s.remote : [], sources: Array.isArray(s.sources) ? s.sources.filter(x => x && typeof x === 'object') : []};
   };
@@ -119,18 +142,20 @@
     if (saving || !state) return false;
     saving = true;
     grid.inert = true;
-    const next = structuredClone(state);
-    change(next);
     let ok = false;
+    // The change runs inside try too: whatever it throws, saving and the grid are always released below.
     try {
+      const next = structuredClone(state);
+      change(next);
       state = planner(await api('/dashboard', next));
       error(null);
       ok = true;
       dialog.close();
     } catch (e) {
-      // The dialog stays open with what was typed, so Save is the retry.
-      if (dialog.open) $('hubFormError').textContent = e.message + ' Nothing was changed. Try Save again.';
-      else error(new Error(e.message + ' Nothing was changed.'));
+      // The dialog stays open with what was typed, so Save is the retry (not for a service that is gone).
+      const text = e?.message || String(e);
+      if (dialog.open) $('hubFormError').textContent = e?.stale ? text : text + ' Nothing was changed. Try Save again.';
+      else error(new Error(e?.stale ? text : text + ' Nothing was changed.'));
       focusAfter = null;
     } finally {
       saving = false;
@@ -159,7 +184,12 @@
     if (key === 'tasks') { newTask(); return; }
     closePops(false);
     const profile = key === 'displayName', service = key === 'services';
-    const index = service && item ? state.services.indexOf(item) : -1;
+    // A service is found again by id in the planner as it is now: the one shown may be from before a reload.
+    const id = service && item ? item.id : '';
+    if (id) {
+      item = state.services[serviceAt(state, id)];
+      if (!item) { error(new Error(SERVICE_GONE)); return; }
+    }
     $('hubFormError').textContent = '';
     $('hubNameLabel').textContent = profile ? 'Display name on this Mac' : 'Title';
     $('hubName').maxLength = profile ? 40 : 100;
@@ -178,7 +208,12 @@
     $('hubDelete').onclick = () => {
       // WKWebView has no native confirm handler. Confirm inside this dialog.
       $('hubDelete').textContent = 'Confirm delete';
-      $('hubDelete').onclick = () => save(next => { if (service) next.services.splice(index, 1); });
+      $('hubDelete').onclick = () => save(next => {
+        if (!service) return;
+        const at = serviceAt(next, id);
+        if (at < 0) throw gone(SERVICE_GONE);
+        next.services.splice(at, 1);
+      });
     };
     $('hubCancel').onclick = () => dialog.close();
     $('hubForm').onsubmit = event => {
@@ -187,8 +222,13 @@
       if (!title) return;
       if (profile) return save(next => { next.displayName = title; });
       if (service) {
-        const record = {title, when: $('hubTime').value, checks: item?.checks || steps.map(() => false)};
-        return save(next => { if (item) next.services[index] = record; else next.services.push(record); });
+        const when = $('hubTime').value;
+        return save(next => {
+          if (!id) { next.services.push({id: newServiceId(), title, when, checks: steps.map(() => false)}); return; }
+          const at = serviceAt(next, id);
+          if (at < 0) throw gone(SERVICE_GONE);
+          next.services[at] = {...next.services[at], title, when};
+        });
       }
     };
     dialog.showModal();
@@ -211,7 +251,7 @@
   }
   function newService(day) {
     edit('services');
-    $('hubTime').value = (day || today) + 'T09:00';
+    $('hubTime').value = (day || todayNow()) + 'T09:00';
   }
 
   // ---- Popovers: the day list, task details and small menus. Anchored to what opened them, kept inside the
@@ -275,7 +315,9 @@
     box.setAttribute('role', 'menu');
     items.forEach((item, i) => {
       // A disabled item stays listed (and focusable) so the menu doesn't change shape while Chaser refreshes.
-      const b = button(box, item.label, () => { if (item.disabled) return; closeTop(); item.run(); }, 'hubMenuItem' + (item.sep ? ' sep' : ''));
+      // The item acts first, on the page it was chosen from: a redraw a refresh left waiting comes after (its
+      // anchor still in place, so a form or detail it opens sits beside it).
+      const b = button(box, item.label, () => { if (item.disabled) return; closeTop(true, true); item.run(); }, 'hubMenuItem' + (item.sep ? ' sep' : ''));
       b.setAttribute('role', 'menuitem');
       if (item.disabled) b.setAttribute('aria-disabled', 'true');
       if (item.title) b.title = item.title;
@@ -326,11 +368,27 @@
   const taskProblem = () => !chaser.valid && !!chaser.message && !chaserBusy();
   // Swift is reading the saved key back after a lock (Chaser.swift KeychainRecovery): it reconnects by itself.
   const chaserWaits = () => !chaser.connected && chaser.keychain === 'waiting';
-  // The one fix a Chaser problem offers: wait for the unlock (Try now), allow the saved key, try again, or connect.
+  /* Chaser refused the saved key (Chaser.swift reason(): invalid_api_key, HTTP 401, or 403 "denied access"; a
+     status field if a later bridge sends one). Trying again can't help: only another key can. */
+  const keyRejected = () => chaser.connected && !chaser.valid && !chaserBusy() && ([401, 403].includes(+chaser.status) ||
+    /invalid_api_key|\bHTTP 40[13]\b|denied access/i.test(chaser.message || ''));
+  // The one fix a Chaser problem offers: wait for the unlock (Try now), allow the saved key, replace a refused key,
+  // try again, or connect.
   function chaserFix() {
     if (!chaser.connected && chaser.keychain === 'waiting') return {label: 'Try now', run: () => sendChaser('restore')};
     if (!chaser.connected && chaser.keychain === 'permission') return {label: 'Allow Keychain Access', run: () => sendChaser('permit')};
+    if (keyRejected()) return {label: 'Replace API key…', run: () => sendChaser('connect')};
     return chaser.connected ? {label: 'Try again', run: () => sendChaser('refresh')} : {label: 'Connect Chaser', run: () => sendChaser('connect')};
+  }
+  /* On the Mac, not connected (a first run, or after Disconnect or a lost key) and not waiting for the Keychain:
+     Home and My tasks say what to do, Connect Chaser, instead of an empty list or a New task button. */
+  const needsConnect = () => !!window.webkit?.messageHandlers?.chaser && !chaser.connected
+    && !['waiting', 'permission'].includes(chaser.keychain) && !waitingForTasks() && !chaserBusy();
+  function connectNote(parent) {
+    const hint = taskProblem() ? chaser.message : 'Media Tools shows the tasks assigned to you in Chaser, with their due dates.';
+    const note = emptyNote(parent, 'Connect Chaser to see your assignments', hint, () => sendChaser('connect'), 'Connect Chaser');
+    note.classList.add('hubConnect');
+    return note;
   }
   const unavailableTitle = () => chaserWaits() ? 'Reconnecting to Chaser' : 'Chaser tasks unavailable';
   // Swift dictionaries have no guaranteed key order. Compare the projected
@@ -345,7 +403,7 @@
   // signature, so chaserQuick never keeps a stale section. Checked again here so that stays true.
   const featuredKey = rows => W.toAcknowledge(W.mine(rows), today)[0]?.key || '';
   window.vfChaserResult = result => {
-    const waiting = waitingForTasks(), failed = taskProblem(), wasBusy = chaserBusy();
+    const waiting = waitingForTasks(), failed = taskProblem(), wasBusy = chaserBusy(), connect = needsConnect();
     restoring = false;
     const sig = signature(result?.rows || []);
     const sameRows = sig === chaserRowsSig && featuredKey(result?.rows || []) === featuredKey(chaser.rows);
@@ -375,7 +433,7 @@
     }
     // "Refreshing…" and an unchanged result only change the status: update that in place instead of rebuilding
     // every row (which cost a full layout twice per refresh and moved focus and scroll).
-    if (sameRows && !pops.length && waiting === waitingForTasks() &&
+    if (sameRows && !pops.length && waiting === waitingForTasks() && connect === needsConnect() &&
         (allRows.length || failed === taskProblem()) && chaserQuick()) return;
     render();
   };
@@ -395,6 +453,7 @@
   // Home only hears about Chaser when something is wrong; connecting and the rest live in My tasks' Chaser menu.
   function chaserLine(parent, problemsOnly) {
     if (!window.webkit?.messageHandlers?.chaser || !chaser.message) return;
+    if (!allRows.length && needsConnect()) return;   // the Connect Chaser note says it, with the message
     const problem = taskProblem(), notice = !problem && chaser.connected && !chaserBusy() && chaserNotice;
     if (problemsOnly && !problem && !notice) return;
     const line = el('p', parent, null, 'hubSource chaserLine' + ((problem && !chaserWaits()) || notice ? ' failed' : ''));
@@ -434,6 +493,9 @@
     let kept;
     try { kept = await api('/dashboard/local', {}); }
     catch (e) { error(new Error('Tasks from this Mac couldn’t be read. ' + (e.message || ''))); return; }
+    // A redraw while it was read replaces the opener: open beside the same control in the new page.
+    const key = anchor?.dataset?.focus;
+    if (!anchor?.isConnected && key) anchor = home.querySelector(`[data-focus="${CSS.escape(key)}"]`);
     if (!anchor?.isConnected || pops.length) return;
     const tasks = Array.isArray(kept?.tasks) ? kept.tasks.filter(t => t && typeof t.title === 'string') : [];
     const box = pop(anchor, 'taskPop keptPop', 'Tasks from this Mac');
@@ -462,8 +524,14 @@
      leaves a line with Refresh until the next good read. Never retried by itself. */
   const CHASER_DONE = {acknowledge: 'Acknowledged in Chaser', complete: 'Completed in Chaser', reschedule: 'Due date changed in Chaser'};
   function chaserUpdate(action, row, due, anchor) {
-    if (!window.webkit?.messageHandlers?.chaser || chaserPending || !chaser.valid || !liveTask(row) || !CHASER_DONE[action]) return false;
+    if (!window.webkit?.messageHandlers?.chaser || chaserPending || !chaser.valid || !CHASER_DONE[action]) return false;
     if (action === 'reschedule' && !/^\d{4}-\d{2}-\d{2}$/.test(due || '')) return false;
+    // Shown from an older read: gone, or its date or state moved since. Never sent; said, with Refresh.
+    const now = W.mine(chaser.rows, state?.remote).find(r => r.key === row.key);
+    if (!liveTask(row) || !now || now.due !== row.due || now.acknowledged !== row.acknowledged || now.done !== row.done) {
+      chaserChanged(anchor);
+      return false;
+    }
     chaserNotice = '';
     const pending = chaserPending = {action, key: row.key, anchor};
     paintChaserControls();
@@ -473,6 +541,12 @@
     try { sendChaser(action, row.key, due); }
     catch { settleChaser(null, 'Couldn’t reach Chaser. Refresh before trying again.'); }
     return true;
+  }
+  function chaserChanged(anchor) {
+    toast(anchor, 'This task changed in Chaser. Refresh.');
+    chaserNotice = 'This task changed in Chaser.';
+    if (!state || page !== 'home' || saving) return;
+    if (dialog.open || pops.length) pendingRender = true; else render();
   }
   // The result that answers the pending update. Swift names its request; one without a name (an old bridge, the
   // restore timeout) counts once it is final.
@@ -628,7 +702,7 @@
   const profileButton = button(tools, '', () => { if (state) edit('displayName'); }, 'ghost hubProfile');
   icon(profileButton, ICONS.profile);
   // Home's direct route to this week, even when the list is empty or compact.
-  const weekButton = button($('hubTools').parentElement, 'View the week', () => open('Calendar', {day: today, mode: 'week'}), 'ghost hubWeekButton');
+  const weekButton = button($('hubTools').parentElement, 'View the week', () => open('Calendar', {day: todayNow(), mode: 'week'}), 'ghost hubWeekButton');
   $('hubTools').after(weekButton);
   // The time clock (timeclock.js, clockview.js): local only, in the app's chrome on every page (the top bar, or its
   // own row under it). Drawn once and never by render(); its reminders' settings are a section of Settings.
@@ -709,7 +783,7 @@
     if (kind) window.vf.leaveView?.();
     if (name === 'Calendar') {
       if (target?.day) { choose(target.day); calMode = target.mode || 'month'; }
-      else if (fromView !== 'Calendar') { choose(today); calMode = 'month'; }
+      else if (fromView !== 'Calendar') { choose(todayNow()); calMode = 'month'; }
       if (fromView !== 'Calendar') loadReview();
     }
     if (name === 'My tasks' && (target?.filter || fromView !== 'My tasks')) {
@@ -836,23 +910,28 @@
   // A row's menu: what isn't on the row itself. Chaser rows get Acknowledge (when waiting), the quick due dates and
   // any date (all greyed while Chaser is refreshing or an update is unanswered), then Slack and the detail. Never a
   // second Complete. A due-date shortcut commits on its click; Pick a date only opens the form.
+  // A quick due date, from today as it is when chosen (a menu opened before midnight means the new day after it).
+  const QUICK_DUE = [['today', () => 0], ['tomorrow', () => 1], ['Friday', t => (5 - W.weekday(t) + 7) % 7 || 7]];
+  const quickDue = (n, t = todayNow()) => W.addDays(t, n(t));
   function rowMenu(row, anchor) {
     const items = [];
     if (liveTask(row)) {
       const off = !chaser.valid || !!chaserPending;
       if (!row.acknowledged) items.push({label: 'Acknowledge', disabled: off, run: () => chaserUpdate('acknowledge', row, undefined, anchor)});
-      for (const [label, n] of [['today', 0], ['tomorrow', 1], ['Friday', (5 - W.weekday(today) + 7) % 7 || 7]]) {
-        const due = W.addDays(today, n);
-        items.push({label: 'Due ' + label, title: 'Set due date to ' + W.fullDate(due), disabled: off, run: () => chaserUpdate('reschedule', row, due, anchor)});
+      for (const [label, n] of QUICK_DUE) {
+        items.push({label: 'Due ' + label, title: 'Set due date to ' + W.fullDate(quickDue(n)), disabled: off,
+          run: () => chaserUpdate('reschedule', row, quickDue(n), anchor)});
       }
-      items.push({label: 'Pick a date…', disabled: off, run: () => pickDate(row, anchor)});
+      items.push({label: 'Pick a date…', disabled: off, run: () => pickDate(currentRow(row), anchor)});
       if (row.link && slackLink(row.link)) items.push({label: 'Open in Slack', run: () => window.open(row.link, '_blank', 'noopener')});
     } else if (!row.readOnly) {
       items.push({label: 'Edit…', run: () => edit('tasks', row.task)});
     } else items.push(...actionsFor(row, anchor).filter(a => a.label !== 'Open in Slack' || !row.link || !slackLink(row.link)));
-    items.push({label: row.readOnly || row.done ? 'Details' : 'Details and date', run: () => detail(row, anchor)});
+    items.push({label: row.readOnly || row.done ? 'Details' : 'Details and date', run: () => detail(currentRow(row), anchor)});
     return items;
   }
+  // A Chaser row as the latest read has it (a menu or detail drawn before a refresh holds an older copy).
+  const currentRow = row => (row?.source === 'Chaser' && W.mine(chaser.rows, state?.remote).find(r => r.key === row.key)) || row;
   // Any date for a Chaser assignment: one small form, sent once on Set date (or Enter). The same date sends nothing.
   function pickDate(row, anchor) {
     if (!anchor?.isConnected || !opening(anchor)) return;
@@ -864,7 +943,7 @@
     input.required = true;
     input.min = '2000-01-01';
     input.max = '2100-12-31';
-    input.value = row.due || today;
+    input.value = row.due || todayNow();
     input.dataset.first = '';
     input.setAttribute('aria-label', 'Due date');
     button(form, 'Set date', null, 'primary').type = 'submit';
@@ -935,7 +1014,11 @@
       const box = el('input', row);
       box.type = 'checkbox';
       box.checked = s.checks[i];
-      box.onchange = () => save(next => next.services[state.services.indexOf(s)].checks[i] = !s.checks[i]);
+      box.onchange = () => save(next => {
+        const at = serviceAt(next, s.id);
+        if (at < 0) throw gone(SERVICE_GONE);
+        next.services[at].checks[i] = box.checked;
+      });
       el('span', row, step);
     });
   }
@@ -998,7 +1081,7 @@
     const service = view === 'Services';
     const create = $('hubNew');
     create.textContent = service ? '+ Add service' : '+ New task';
-    create.onclick = e => service ? newService(today) : newTask('', e.currentTarget);
+    create.onclick = e => service ? newService() : newTask('', e.currentTarget);
     create.disabled = !state || saving;
     grid.replaceChildren();
     listNode = footNode = moreButton = asideNode = null;
@@ -1019,7 +1102,7 @@
     if (isCalendar) calendarModel();
     lastQueue = isHome ? queue.filter(t => t.bucket === 'overdue' || t.bucket === 'today') : [];
     paintSummary(isHome);
-    create.hidden = (isHome && !allRows.length) || isCalendar;
+    create.hidden = (isHome && !allRows.length) || isCalendar || (view === 'My tasks' && !allRows.length && needsConnect());
     if (isHome) renderHome(allRows, lastQueue, now);
     else if (view === 'My tasks') renderMine();
     else if (view === 'Projects') renderProjects(allRows);
@@ -1114,11 +1197,12 @@
     asideNode.setAttribute('aria-label', 'Coming up and recent media');
     if (!all.length) {
       if (waitingForTasks()) el('p', main, 'Loading your tasks…', 'hubMuted hubLoading').setAttribute('role', 'status');
+      else if (needsConnect()) connectNote(main);
       else if (taskProblem()) {
         emptyNote(main, unavailableTitle(), '');
         sourceLine(main);
       } else {
-        emptyNote(main, 'Nothing on your list yet', 'Assignments for you from Chaser and Slack appear here with their due dates.', e => newTask('', e.currentTarget), 'New task');
+        emptyNote(main, 'Nothing on your list yet', 'Assignments for you from Chaser appear here with their due dates.', e => newTask('', e.currentTarget), 'New task');
         sourceLine(main);
       }
       asideBlocks(now, null);
@@ -1338,6 +1422,7 @@
     if (filter.project) chip('Project: ' + filter.project, 'project');
     if (filter.starred) chip('Starred', 'starred');
     mineResults.replaceChildren();
+    if (!allRows.length && needsConnect()) { connectNote(mineResults); return; }
     if (!allRows.length && (waitingForTasks() || taskProblem())) {
       if (waitingForTasks()) el('p', mineResults, 'Loading your tasks…', 'hubMuted mineCount hubLoading').setAttribute('role', 'status');
       else {
@@ -1375,7 +1460,9 @@
         el('span', toggle, 'Action needed');
         el('span', toggle, String(urgent.length), 'hubCount');
         el('span', toggle, hideAction ? 'Show' : 'Hide', 'actionHint');
-        if (!hideAction) table(urgent);
+        // Later work in it is there only to acknowledge: headed so, never a second "Upcoming" right above the
+        // list's own.
+        if (!hideAction) table(urgent, r => r.bucket === 'overdue' || r.bucket === 'today' ? r.bucket : 'ack', {...GROUPS, ack: 'To acknowledge'});
         const later = openRows.filter(r => !attention(r));
         if (later.length) table(later, undefined, GROUPS, true);
       } else if (openRows.length) table(openRows);
@@ -1773,7 +1860,8 @@
     el('h3', box, 'Calendar sources', 'hubPopTitle');
     scopeBox(box);
     const actions = el('div', box, null, 'hubPopActions');
-    button(actions, 'Try again', () => { closePops(); sendChaser('refresh'); }, 'primary').dataset.first = '';
+    const fix = chaserFix();
+    button(actions, fix.label, () => { closePops(); fix.run(); }, 'primary').dataset.first = '';
     place(box, anchor);
   }
   function statusMenu(anchor) {
@@ -1814,7 +1902,7 @@
       if (item.kind === 'service') serviceDetail(item.service, e.currentTarget);
       else if (item.kind === 'review') reviewDetail(item.mention, e.currentTarget);
       else detail(item.row, e.currentTarget);
-    }, cls + ' ' + item.kind + (overdue ? ' overdue' : ''));
+    }, cls + ' ' + item.kind + (overdue ? ' overdue' : '') + (item.time ? ' timed' : ''));
     focusKey(b, 'item:' + item.id);
     // A deadline gets a short leading stroke (coral and "!" when overdue), a church event a hollow one, a mention
     // for review a dashed outline and "?", a service its real time.
@@ -2180,13 +2268,11 @@
         return entry;
       });
       const footer = footNode.getBoundingClientRect().bottom - prev;
-      // What follows the list in its own column keeps its room: source lines, and in one column Upcoming's full
-      // titles (up to 40% of the height; any more scrolls below rather than hiding Today).
-      const after = [...work.querySelectorAll('.hubMain .hubSource' + (wide ? '' : ', .hubAside .hubUpcoming'))];
-      const reserve = after.reduce((s, n) =>
-        s + (n.matches('.hubUpcoming') ? Math.min(n.offsetHeight, canvas.clientHeight * .4) : n.offsetHeight) + 10, 0);
+      // What follows the list in its own column keeps its room: its source lines. In one column Upcoming gets
+      // none (it scrolls below): overdue and today come first, and the first overdue row always shows.
+      const reserve = [...work.querySelectorAll('.hubMain .hubSource')].reduce((s, n) => s + n.offsetHeight + 10, 0);
       return W.fitVisible(entries, canvas.clientHeight - (top - canvas.getBoundingClientRect().top + canvas.scrollTop) - reserve - 3,
-        footer, rows.map(r => r.dataset.bucket));
+        footer, rows.map(r => r.dataset.bucket), wide ? 0 : 1);
     })();
     const show = new Set(visible);
     const focused = rows.findIndex(r => r.contains(document.activeElement));
@@ -2225,12 +2311,16 @@
   // Never watch Home's class to tidy up on leaving: 1.26.0 did, and the cleanup's own class write woke that
   // watcher again, forever, freezing the app. interface.js tab() calls vf.leaveHome if anything needs it.
 
-  // A new day (after sleep or at midnight) redraws the labels and order, but never under an edit.
-  setInterval(() => {
-    if (W.localKey(new Date()) === today || page !== 'home' || dialog.open || saving || pops.length) return;
-    if (grid.contains(document.activeElement)) return;
+  /* A new day (after sleep or at midnight) redraws the labels and order, but never under an edit. Focus in the
+     list doesn't stop it (a closed menu always leaves it there): the redraw puts focus back on the same control.
+     An open popover holds the redraw until it closes. */
+  function newDay() {
+    if (todayNow() === today || page !== 'home' || dialog.open || saving) return false;
     render();
-  }, 30000);
+    return true;
+  }
+  setInterval(newDay, 30000);
+  window.vf.newDay = newDay;   // tests: the 30-second check, now
   document.addEventListener('visibilitychange', () => { if (!document.hidden && page === 'home') scheduleFit(); });
   view = 'Home';
   tab('home'); // tab already renders Home
@@ -2241,9 +2331,10 @@
   }, 20000);
   /* Chaser in the background: every 5 minutes in the foreground, and on coming back to the app when the last good
      read is over 2 minutes old; after failures 5, 10, then 20 minutes apart. One read at a time (Swift also refuses
-     a second), never under an open detail, editor or save. New assignments show on the next good read. */
+     a second), never under an open editor or save. An open popover doesn't stop it: the answer's redraw waits
+     until it closes. New assignments show on the next good read. */
   function chaserPoll(returning = false, now = Date.now()) {
-    if (!chaser.connected || restoring || chaserBusy() || chaserPending || document.hidden || pops.length || dialog.open || saving) return false;
+    if (!chaser.connected || restoring || chaserBusy() || chaserPending || document.hidden || dialog.open || saving) return false;
     if (!W.chaserRefreshDue({now, ...chaserClock, returning})) return false;
     chaserClock.lastTry = now;
     sendChaser('refresh');

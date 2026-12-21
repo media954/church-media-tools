@@ -1,5 +1,5 @@
 """Offline integration checks: real FFmpeg outputs, simulated remote metadata."""
-import json, os, tempfile, unittest, shutil
+import json, tempfile, unittest, shutil
 from pathlib import Path
 from unittest.mock import patch
 import server

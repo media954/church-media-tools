@@ -2,7 +2,9 @@
 
     python scripts/run_tests.py            panel and core (the Premiere plugin's browser tests)
     python scripts/run_tests.py panel      just one set: panel, core, home, nav, connect, login, calendar, timeclock, provider or downloader
-    python scripts/run_tests.py all        all four: the panel's, Home's (Media Downloader/test) and Media Downloader's Python tests
+    python scripts/run_tests.py all        every set: the panel's, Home's (Media Downloader/test) and Media Downloader's Python tests
+
+The downloader set also runs pyflakes over every Python file (python -m pip install pyflakes).
 
 The Premiere tests are web pages (Premiere Importer/test/*.test.html) run against a pretend Premiere. This
 serves the repository on 127.0.0.1, opens each page in headless Edge or Chrome and reads the result the page
@@ -111,6 +113,26 @@ def run_page(exe, port, name, budget_ms):
     return passed == total, f'{name}: {passed} of {total} passed', failures
 
 
+def python_files():
+    """The repository's Python files, tracked or new (not ignored, not the review notes)."""
+    out = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.py'],
+                         cwd=ROOT, capture_output=True)
+    names = [n.decode('utf-8', 'surrogateescape') for n in out.stdout.split(b'\0') if n]
+    return [n for n in names if not n.startswith('review/') and (ROOT / n).is_file()]
+
+
+def run_pyflakes():
+    """Unused imports, undefined names and the like, in every Python file. Needs pyflakes (pip install pyflakes)."""
+    out = subprocess.run([sys.executable, '-m', 'pyflakes', *python_files()], cwd=ROOT, capture_output=True,
+                         text=True, encoding='utf-8')
+    if 'No module named pyflakes' in out.stderr:
+        return False, 'pyflakes: not installed (python -m pip install pyflakes)', []
+    found = [l for l in (out.stdout + out.stderr).splitlines() if l.strip()]
+    if out.returncode == 0:
+        return True, 'pyflakes: clean', []
+    return False, f'pyflakes: {len(found)} problem(s)', found
+
+
 def run_downloader():
     env = dict(os.environ, PYTHONUTF8='1')
     out = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', '.', '-p', 'test_*.py'],
@@ -136,6 +158,11 @@ def main(argv):
     server = exe = None
     for name in wanted:
         if name == 'downloader':
+            ok, line, failures = run_pyflakes()
+            print(('PASS ' if ok else 'FAIL ') + line, flush=True)
+            for f in failures:
+                print('  - ' + f, flush=True)
+            all_ok = all_ok and ok
             ok, line, failures = run_downloader()
         else:
             if server is None:

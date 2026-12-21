@@ -3,7 +3,7 @@
 Runs anywhere: the transcription job itself is replaced by a stand-in, and every folder is temporary.
 The real FFmpeg cut, Whisper and the panel's export still need checking on the Mac.
 """
-import json, tempfile, time, unittest
+import json, os, tempfile, time, unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -112,6 +112,56 @@ class HandoffTest(unittest.TestCase):
         server.handoff_tick()
         self.assertEqual((self.status(folder)['state'], self.status(folder)['message']), ('error', 'Finish the captions setup first.'))
 
+    def write_request(self, folder, text, age=0):
+        (folder / 'request.json').write_text(text, encoding='utf-8')
+        if age:
+            old = time.time() - age
+            os.utime(folder / 'request.json', (old, old))
+
+    def test_a_request_still_being_written_is_tried_again(self):
+        # UXP makes request.json, then writes it: the watcher can see it empty, or half written.
+        started = []
+        fake_start = lambda fn, req: (started.append(req), server.JOBS.__setitem__('k', {'state': 'running'}), {'job': 'k'})[2]
+        for partial in ('', '{"from": "prem'):
+            with self.subTest(partial=partial):
+                folder = self.request('pr-' + str(len(partial)))
+                good = (folder / 'request.json').read_text(encoding='utf-8')
+                self.write_request(folder, partial)
+                with patch.object(server, 'start_job', fake_start):
+                    server.handoff_tick()
+                    self.assertFalse((folder / 'status.json').exists(), 'no error while it is new')
+                    self.write_request(folder, good)
+                    server.handoff_tick()
+                self.assertEqual(self.status(folder)['state'], 'working')
+                server.JOBS.clear()
+                server.HANDOFF_JOBS.clear()
+        self.assertEqual(len(started), 2)
+
+    def test_an_old_unreadable_request_errors_and_starts_once_it_can_be_read(self):
+        folder = self.request()
+        good = (folder / 'request.json').read_text(encoding='utf-8')
+        self.write_request(folder, '', age=server.HANDOFF_SETTLE + 5)
+        started = []
+        with patch.object(server, 'start_job', lambda fn, req: (started.append(req), server.JOBS.__setitem__('k', {'state': 'running'}), {'job': 'k'})[2]):
+            server.handoff_tick()
+            self.assertEqual(self.status(folder)['state'], 'error')
+            self.assertIn('couldn’t be read', self.status(folder)['message'])
+            server.handoff_tick()   # still unreadable: the error stays, written once
+            self.assertEqual(self.status(folder)['state'], 'error')
+            self.write_request(folder, good)
+            server.handoff_tick()
+        self.assertEqual(self.status(folder)['state'], 'working')
+        self.assertEqual(len(started), 1)
+
+    def test_other_errors_are_never_retried(self):
+        folder = self.request(start=30, end=10)
+        with patch.object(server, 'start_job', lambda fn, req: self.fail('must not start')):
+            server.handoff_tick()
+            self.assertIn('start and end', self.status(folder)['message'])
+            self.write_request(folder, (folder / 'request.json').read_text(encoding='utf-8'))
+            server.handoff_tick()
+        self.assertNotIn('unreadable', self.status(folder))
+
     def test_old_handoff_folders_are_cleared_away(self):
         folder = self.request()
         (folder / 'status.json').write_text('{"state": "done"}', encoding='utf-8')
@@ -142,7 +192,7 @@ class HandoffTest(unittest.TestCase):
         self.assertEqual(prepared['r']['source'], str(folder / 'cut' / 'Sunday.wav'))
         self.assertEqual(prepared['r']['lead'], 0)
         extra = prepared['extra']
-        self.assertEqual(extra[extra.index('--title') + 1], 'Sunday')
+        self.assertIn('--title=Sunday', extra)
         self.assertTrue(extra[extra.index('--captions-dir') + 1].endswith(str(Path('Library') / 'Sunday' / 'Captions')), extra)
 
 

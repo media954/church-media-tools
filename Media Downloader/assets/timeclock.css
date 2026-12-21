@@ -22,7 +22,7 @@
   font-size: 13px; line-height: 1.25; text-align: left;
 }
 .tcClock button { min-height: 34px; padding: 5px 12px; font-size: 13px; }
-/* "Jibble · Local only": the qualifier first, readable at every width, and the summary's one quiet disclosure. */
+/* "Time clock · this Mac": the qualifier first, readable at every width, and the summary's one quiet disclosure. */
 .tcClock .tcMore { gap: 6px; min-height: 30px; padding: 4px 6px 4px 7px; font-size: 12.5px; font-weight: 500; color: var(--muted); }
 .tcClock .tcMore:hover:not(:disabled) { color: var(--ink); }
 .tcMore svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
@@ -51,9 +51,9 @@
 .tcActions button { display: inline-grid; place-items: center; }
 .tcActions button > .tcFace, .tcActions button::before, .tcActions button::after { grid-area: 1 / 1; }
 .tcActions button::before, .tcActions button::after { visibility: hidden; }
-.tcActions .tcPrimary::before { content: "Clock out"; }
+.tcActions .tcPrimary::before { content: "Start break"; }
 .tcActions .tcPrimary::after { content: "Resume"; }
-.tcActions .tcSecond::before { content: "Start break"; }
+.tcActions .tcSecond::before { content: "Clock out"; }
 .tcActions .tcSecond::after { content: "Clock out"; }
 .tcClock .tcPrimary:hover:not([aria-disabled=true]), .tcClock .tcCueGo:hover {
   background: color-mix(in oklab, var(--accent) 84%, #fff); color: var(--primary-ink);

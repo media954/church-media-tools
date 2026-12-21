@@ -2,6 +2,22 @@
 
 Each release has a number: the first part changes for a big change in how the app works, the second for new features, the last for fixes and small improvements. Settings shows the number you have, and the update check shows the newest. Builds from before 1.8.1 were named by their commit (letters and numbers like 8b08489) instead.
 
+## 1.40.0: Fixes from a full review
+
+- Updates: only a version whose Mac build passed is offered, and exactly that version is installed.
+- Time clock: a punch that couldn't be saved is offered again after a crash, quit or update. A request that hangs no longer leaves it stuck on saving.
+- Time clock: Start break is now the main button while you work, and Clock out sits beside it. An entry dated in the future can be removed.
+- Quitting: a page that doesn't answer no longer blocks Quit, and a punch that is still saving is mentioned first.
+- Chaser: Disconnect always sticks. A refused key offers Replace API key. A task that changed in Chaser meanwhile is never updated by mistake.
+- Home: Connect Chaser shows on first use, overdue work comes first in a small window, and the page moves to the new day at midnight.
+- Services: an edit, delete or checkbox always applies to the service you opened.
+- Downloads: the list of links keeps its place and buttons while it runs. Cancel ends a stuck job within seconds.
+- A job that fails while you're on another page stays in the bar until you've seen it.
+- Captions made for Premiere no longer replace the recording chosen on Captions.
+- Keyboard focus and VoiceOver: focus never gets lost when a job starts or ends, and only stages and results are read out.
+- Play selection uses YouTube's plain player, and the app's page runs only its own scripts.
+- Damaged settings are set aside and kept, and half-written captions files are cleaned up.
+
 ## 1.39.4: Long lists keep their place while leaving
 
 - A scrolled list keeps its scroll as it slides away, even when the first frame is slow.

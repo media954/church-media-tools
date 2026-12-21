@@ -428,6 +428,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
   try? FileManager.default.createDirectory(at:logDirectory,withIntermediateDirectories:true)
   let log=logDirectory.appendingPathComponent("VF Media Downloader Redesign.log")
   FileManager.default.createFile(atPath:log.path,contents:nil);p.standardError=try? FileHandle(forWritingTo:log)
+  // The helper ending on its own while the app is open (a crash) would leave every request failing silently.
+  p.terminationHandler={ [weak self] _ in
+   DispatchQueue.main.async { [weak self] in self?.helperStopped() }
+  }
   do {
    try p.run()
   } catch {
@@ -451,11 +455,32 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
    }
   }
  }
- func showStartupError(_ message: String) {
+ func showStartupError(_ message: String, title: String = "Could not start Media Tools") {
   let alert = NSAlert()
-  alert.messageText = "Could not start Media Tools"
+  alert.messageText = title
   alert.informativeText = message
   alert.runModal()
+ }
+ // Only once the helper had started (appPort known: a failed start already says so) and not while quitting.
+ private var helperStopping=false
+ private func helperStopped() {
+  guard !helperStopping, appPort != nil else { return }
+  helperStopping=true   // said once
+  showStartupError("The local download service stopped, so downloads and the rest of the app won’t work. Quit Media Tools and open it again.",
+   title:"Media Tools stopped working")
+ }
+ // The page's web process crashed or was stopped: load it again rather than leave a blank window. Crashing again
+ // within a minute: say so instead, so a page that keeps crashing doesn't reload forever.
+ private var lastPageCrash:Date?
+ func webViewWebContentProcessDidTerminate(_ webView:WKWebView) {
+  let now=Date()
+  defer { lastPageCrash=now }
+  if let last=lastPageCrash, now.timeIntervalSince(last) < 60 {
+   showStartupError("The window stopped responding twice in a minute. Quit Media Tools and open it again.",
+    title:"Media Tools stopped working")
+   return
+  }
+  if webView.url != nil { webView.reload() }
  }
  func openInitialPage(_ url: URL) {
   appPort = url.port
@@ -469,13 +494,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
   initialPageLoaded = true
  }
  func webView(_ webView:WKWebView,decidePolicyFor navigationAction:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void){
-  if navigationAction.targetFrame == nil,let url=navigationAction.request.url{NSWorkspace.shared.open(url);decisionHandler(.cancel);return}
+  if navigationAction.targetFrame == nil,let url=navigationAction.request.url{openOutside(url);decisionHandler(.cancel);return}
   if navigationAction.targetFrame?.isMainFrame == true,let url=navigationAction.request.url,!isAppPage(url){
    // Another page on this Mac (a different port) never replaces the app; links elsewhere open in the browser.
-   if url.host != "127.0.0.1" { NSWorkspace.shared.open(url) }
+   if url.host != "127.0.0.1" { openOutside(url) }
    decisionHandler(.cancel);return
   }
   decisionHandler(.allow)
+ }
+ // Only web, mail and Slack links leave the app. Anything else a page could name (file:, smb:, another app's
+ // scheme) is ignored.
+ private func openOutside(_ url:URL) {
+  guard let scheme=url.scheme?.lowercased(), ["http","https","mailto","slack"].contains(scheme) else { return }
+  NSWorkspace.shared.open(url)
  }
  // appPort is set from the helper's address before the first load, so nothing loads before it is known.
  private func isAppPage(_ url:URL) -> Bool {
@@ -509,9 +540,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
   case "loginItem":
    if let body = message.body as? [String:Any], let action = body["action"] as? String { loginItem(action) }
   case "quitForUpdate":
-   // The update reopens the app at once: a shift under way simply carries on, so only downloads are asked about.
+   // The update reopens the app at once: a shift under way simply carries on, so only downloads and a clock change
+   // not yet saved are asked about. decideQuit takes its own copy of updating, so it is reset here whatever happens
+   // (a cancelled quit, or one already being asked): a later quit asks about the clock again.
    updating=true
    NSApp.terminate(nil)
+   updating=false
   default:
    return
   }
@@ -531,6 +565,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
  private var quitConfirmed=false        // the user chose to quit: the close and the terminate after it ask nothing more
  private var quitDecision:((Bool)->Void)?   // the question being asked (or the clock saving): answered exactly once
  private var quitRound=0
+ private var quitAnswered=0             // the round the page answered (so its 5 s limit no longer applies)
  private var poweringOff=false
  private var updating=false
  func windowShouldClose(_ sender:NSWindow)->Bool {
@@ -567,16 +602,32 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
   if !quit { updating=false }
   done(quit)
  }
+ // Whether the clock's question is about a change not yet on disk (unsaved, or still saving), not just a shift
+ // running. Older pages say so only by the words of the unsaved question.
+ static func clockNotSaved(_ clock:[String:Any]) -> Bool {
+  clock["unsaved"] as? Bool == true || clock["saving"] as? Bool == true || clock["leave"] as? String == "Quit Without Saving"
+ }
  private func decideQuit(_ done:@escaping (Bool)->Void) {
   quitDecision=done
   quitRound+=1
   let round=quitRound
-  let ask=updating ? "({downloads: window.downloadActive === true, clock: null})"
-   : "({downloads: window.downloadActive === true, clock: window.vfClockQuit ? window.vfClockQuit.check() : null})"
+  let update=updating
+  // No answer from the page in time (it hung or is gone): quit as if there were nothing to ask, so a stuck page
+  // can never hold up Quit or an update. An answer that came in time is never cut short: its question may be open.
+  DispatchQueue.main.asyncAfter(deadline:.now()+5) { [weak self] in
+   guard let self=self, self.quitRound == round, self.quitAnswered != round else { return }
+   self.finishQuit(true)
+  }
+  let ask="({downloads: window.downloadActive === true, clock: window.vfClockQuit ? window.vfClockQuit.check() : null})"
   web.evaluateJavaScript(ask) { value,_ in
+   guard self.quitRound == round, self.quitDecision != nil else { return }   // already decided (timed out)
+   self.quitAnswered=round
    let state=value as? [String:Any] ?? [:]
    let downloads=state["downloads"] as? Bool == true
-   guard let clock=state["clock"] as? [String:Any], let title=clock["title"] as? String else {
+   var asked=state["clock"] as? [String:Any]
+   // For an update a running shift carries on (the app reopens at once): only a change not yet saved is asked.
+   if update, let clock=asked, !Self.clockNotSaved(clock) { asked=nil }
+   guard let clock=asked, let title=clock["title"] as? String else {
     if !downloads { self.finishQuit(true); return }
     let a=NSAlert();a.messageText="Cancel the current operation and quit?";a.informativeText="Unfinished downloads will not appear as completed files.";a.addButton(withTitle:"Keep open");a.addButton(withTitle:"Quit")
     self.finishQuit(a.runModal() == .alertSecondButtonReturn)
@@ -608,6 +659,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
   }
  }
  func applicationWillTerminate(_ notification:Notification){
+  helperStopping=true   // the helper's exit below is expected
   guard let helper = process, helper.isRunning else { return }
   // SIGTERM: server.py stops its FFmpeg / yt-dlp process groups and exits. If it hangs, SIGKILL so it can't linger.
   helper.terminate()

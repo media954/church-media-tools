@@ -9,9 +9,9 @@ import hashlib
 import math
 import os
 import shutil
-import subprocess
 from pathlib import Path
 
+import engine
 import progress
 
 STAMP = '.requirements-sha256'
@@ -134,12 +134,9 @@ def prepare(job, req, run, p, extra=()):
 GET_PIP = 'https://bootstrap.pypa.io/get-pip.py'
 
 
-def succeeds(args):
-    try:
-        return subprocess.run([str(a) for a in args], capture_output=True, timeout=60,
-                              env=clean_environment()).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+def succeeds(args, job=None):
+    """A quick check (up to a minute) that Cancel stops at once."""
+    return engine.cancellable(job, args, clean_environment(), timeout=60)
 
 
 def clean_environment():
@@ -149,12 +146,12 @@ def clean_environment():
     return env
 
 
-def environment_works(python):
-    return succeeds([python, '-m', 'pip', '--version'])
+def environment_works(python, job=None):
+    return succeeds([python, '-m', 'pip', '--version'], job)
 
 
-def python_runs(python):
-    return succeeds([python, '-c', 'pass'])
+def python_runs(python, job=None):
+    return succeeds([python, '-c', 'pass'], job)
 
 
 def fetch(url, target):
@@ -174,11 +171,11 @@ def install_pip(job, run, p, base_python, env, download=fetch):
     pip. Use the app's own pip to install pip into the environment when it can; otherwise
     use PyPA's official installer, get-pip.py.
     """
-    if environment_works(base_python):
+    if environment_works(base_python, job):
         try:
             run(job, [str(base_python), '-m', 'pip', '--python', str(p['python']), 'install',
                       '--disable-pip-version-check', 'pip'], env)
-            if environment_works(p['python']):
+            if environment_works(p['python'], job):
                 return
         except RuntimeError:
             pass
@@ -188,7 +185,7 @@ def install_pip(job, run, p, base_python, env, download=fetch):
         run(job, [str(p['python']), str(installer), '--disable-pip-version-check'], env)
     finally:
         installer.unlink(missing_ok=True)
-    if not environment_works(p['python']):
+    if not environment_works(p['python'], job):
         raise RuntimeError('Python’s package installer (pip) could not be set up for captions.')
 
 
@@ -198,12 +195,12 @@ def setup(job, req, run, p, base_python):
     p['env'].parent.mkdir(parents=True, exist_ok=True)
     # The venv links to the app's Python, so moving the app or an interrupted
     # setup can leave it broken; rebuild it rather than reuse it.
-    if p['env'].exists() and not python_runs(p['python']):
+    if p['env'].exists() and not python_runs(p['python'], job):
         shutil.rmtree(p['env'])
     if not p['env'].exists():
         # --without-pip: the bundled Python may not include ensurepip (see install_pip).
         run(job, [str(base_python), '-m', 'venv', '--without-pip', str(p['env'])], clean_environment())
-    if not environment_works(p['python']):
+    if not environment_works(p['python'], job):
         install_pip(job, run, p, base_python, env)
     # pip can't say how far along it is; a typical install takes two to three minutes.
     progress.phase(job, 4, 30, 'Installing caption packages', expected=150)

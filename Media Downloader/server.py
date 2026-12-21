@@ -78,10 +78,15 @@ def damaged_aside(path):
     try: path.replace(path.with_name(f'{path.stem}.damaged-{time.strftime("%Y%m%d-%H%M%S")}{path.suffix}'))
     except FileNotFoundError: pass
 
-def preferences():
+def preferences(aside=False):
+    """Saved settings, or {}. A damaged file (bad JSON, or a root that isn't an object) reads as {}; with aside
+    (the writer) it is kept aside as preferences.damaged-<time>.json rather than overwritten."""
     try: data=json.loads(PREFERENCES.read_text(encoding='utf-8'))
-    except (OSError, ValueError): return {}
-    return data if isinstance(data,dict) else {}
+    except FileNotFoundError: return {}
+    except (OSError, ValueError): data=None
+    if isinstance(data,dict): return data
+    if aside: damaged_aside(PREFERENCES)
+    return {}
 
 # Grey tone, 0 to 100. Since 1.16.0 the slider runs blue, cool, warm: the old coolest grey sits at 50
 # and the blue end is new. A value saved on the old cool-to-warm scale is moved so it looks the same.
@@ -209,7 +214,7 @@ def valid_lightness(value):
 
 def save_preferences(req):
     with LOCK:
-        data=preferences()
+        data=preferences(aside=True)
         if 'kind' in req:
             if req['kind'] not in ('mp4','mov','mkv','mp3','m4a','wav','original'): raise ValueError('Invalid format')
             data['kind']=req['kind']
@@ -344,16 +349,36 @@ def transfer_detail(fields):
 
 RUN_TAIL=400   # lines of ordinary output kept for errors and callers; the log has its own limit
 
+KILL=getattr(signal,'SIGKILL',signal.SIGTERM)   # Windows (tests only) has no SIGKILL
+KILL_AFTER=5   # seconds a cancelled tool gets to stop on SIGTERM before it and its children are killed
+
+def signal_group(proc,sig):
+    """Send sig to a child and everything it started (its own process group)."""
+    try: os.killpg(proc.pid,sig)
+    except ProcessLookupError: pass   # it ended on its own just now
+    except (AttributeError,OSError):   # no process groups (Windows)
+        try: proc.kill()
+        except OSError: pass
+
 def stop_process(proc):
     """End a child and everything it started (its own process group), then wait for it."""
-    if proc.poll() is None:
-        try: os.killpg(proc.pid,signal.SIGTERM)
-        except (AttributeError,OSError):   # no process groups (Windows), or it just ended
-            try: proc.kill()
-            except OSError: pass
-    try: proc.wait(timeout=5)
+    if proc.poll() is None: signal_group(proc,signal.SIGTERM)
+    try: proc.wait(timeout=KILL_AFTER)
     except subprocess.TimeoutExpired:
-        proc.kill(); proc.wait()
+        signal_group(proc,KILL); proc.wait()
+
+def cancel_job(job,grace=None):
+    """Ask a running job to stop: the flag its steps check, and SIGTERM to the tool it is running. A tool still
+    running after grace seconds (it ignored SIGTERM, or a child holds its output open) is killed."""
+    with LOCK:
+        job['cancel']=True; proc=job.get('proc')
+        if not proc: return None
+        signal_group(proc,signal.SIGTERM)
+    def kill():
+        with LOCK: still=job.get('proc') is proc   # run() lets go of it once the tool's output has ended
+        if still: signal_group(proc,KILL)
+    timer=threading.Timer(KILL_AFTER if grace is None else grace,kill); timer.daemon=True; timer.start()
+    return timer
 
 def run(job, args, env=None, keep_all=False):
     """Run a tool, following its progress lines. Returns its output: every line with keep_all (small
@@ -924,6 +949,17 @@ def check_destination(output):
     finally:
         probe.unlink(missing_ok=True)
 
+STALE_COPY=3600   # seconds: an older hidden copy was left by a quit or crash, never by a copy still running
+
+def sweep_copies(output,max_age=STALE_COPY):
+    """Remove hidden copies (.vf-*.tmp) an interrupted Saving left in this folder."""
+    now=time.time()
+    for item in Path(output).glob('.vf-*.tmp'):
+        try:
+            if item.is_file() and now-item.stat().st_mtime>max_age: item.unlink()
+        except OSError:
+            pass
+
 def publish_file(job,final,output,title,with_captions=False):
     # output: the recording's Media folder. title: an already safe file name (see transcript_export.safe_name).
     """Copy the finished file into the folder under a name that is never already taken.
@@ -932,6 +968,7 @@ def publish_file(job,final,output,title,with_captions=False):
     complete copy takes the real name. Hard links make that last step atomic, and on drives
     without them (exFAT and some network volumes) the name is reserved first, then filled.
     """
+    sweep_copies(output)
     publish=output/('.vf-'+uuid.uuid4().hex+'.tmp')
     total=max(1,final.stat().st_size); done=0
     try:
@@ -1256,7 +1293,8 @@ def lyrics_state():
 
 def run_folder_args(source,record):
     home=captions_home(source['file'],record)
-    args=['--captions-dir',str(home/'Captions'),'--title',source['title'],'--origin',json.dumps(origin_for(record))]
+    # Values go in as --name=value: a title such as "-Live" would otherwise read as an option.
+    args=['--captions-dir',str(home/'Captions'),'--title='+source['title'],'--origin='+json.dumps(origin_for(record))]
     # The saved file's measured length, when this app saved it; otherwise it is read from the file.
     duration=(record or {}).get('duration')
     if isinstance(duration,(int,float)) and duration>0 and same_file(record['file'],source['file']):
@@ -1289,7 +1327,7 @@ def captions_job(job,req):
             info={'kind':'youtube-uploaded' if kind=='Uploaded' else 'youtube-auto','language':code,'basis':'source'}
         if isinstance(req.get('track_name'),str): info['name']=req['track_name'][:80]
         args=[sys.executable,str(SCRIPTS/'prepare_lyrics.py'),source['file'],'--lead',f'{lead:g}',
-              '--track',str(track),'--track-info',json.dumps(info),'--words',str(words),*run_folder_args(source,record)]
+              '--track',str(track),'--track-info='+json.dumps(info),'--words',str(words),*run_folder_args(source,record)]
         env=dict(os.environ,VF_LYRICS_BIN=str(FFMPEG.parent),PYTHONDONTWRITEBYTECODE='1')
         progress.phase(job,3,99,'Writing captions',expected=3)
         run(job,args,env)
@@ -1308,6 +1346,7 @@ HANDOFF=STORAGE/'Premiere Handoff'
 HANDOFF_JOBS={}          # handoff folder -> the job transcribing it
 HANDOFF_KEEP=7*24*3600   # finished handoff folders (the exported audio) are removed after a week
 HANDOFF_POLL=2
+HANDOFF_SETTLE=10        # seconds a request.json that can't be read yet is given: the panel may still be writing it
 
 HANDOFF_ABANDONED='Media Tools closed before finishing. Start it again from the panel.'
 
@@ -1319,11 +1358,14 @@ def read_status(folder):
     except (OSError,ValueError): return None
     return data if isinstance(data,dict) else None
 
+class UnreadableRequest(ValueError):
+    """request.json is empty or not JSON (yet): the panel may still be writing it."""
+
 def handoff_request(folder):
     """The request the Premiere panel left in folder, checked. Raises ValueError with a plain reason."""
     folder=Path(folder)
     try: req=json.loads((folder/'request.json').read_text(encoding='utf-8'))
-    except (OSError,ValueError): raise ValueError('The request from Premiere couldn’t be read. Try again from the panel.') from None
+    except (OSError,ValueError): raise UnreadableRequest('The request from Premiere couldn’t be read. Try again from the panel.') from None
     if not isinstance(req,dict) or req.get('from')!='premiere': raise ValueError('This isn’t a request from the Premiere panel.')
     name=req.get('audio')
     if not isinstance(name,str) or not name or Path(name).name!=name: raise ValueError('The request names no audio file.')
@@ -1379,10 +1421,18 @@ def handoff_tick():
         except OSError: continue
         if age>HANDOFF_KEEP:
             shutil.rmtree(folder,ignore_errors=True); continue
-        if not (folder/'request.json').is_file(): continue
+        request=folder/'request.json'
+        if not request.is_file(): continue
         status=read_status(folder)
-        if status and status.get('state')!='waiting': continue
+        # A request reported unreadable is looked at again: it may have been read while still being written.
+        unreadable=bool(status) and status.get('state')=='error' and status.get('unreadable') is True
+        if status and status.get('state')!='waiting' and not unreadable: continue
         try: req=handoff_request(folder)
+        except UnreadableRequest as e:
+            try: young=now-request.stat().st_mtime<HANDOFF_SETTLE
+            except OSError: continue
+            if not unreadable and not young: handoff_status(folder,state='error',message=str(e),unreadable=True)
+            continue
         except ValueError as e:
             handoff_status(folder,state='error',message=str(e)); continue
         ready=lyrics.status(lyrics_paths(),platform.machine())
@@ -1804,6 +1854,12 @@ def calendar_review(change):
         return {'connected': source is not None, 'source': 'Slack', 'items': review_items(messages, dismissed)}
 
 
+# Only the page's own scripts run in it. YouTube's player (Download › Play) is a frame, the only one allowed.
+# No plugins, no <base>, and no other site may frame the page. The JSON data block in index.html is not run.
+PAGE_POLICY=("object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
+             "script-src 'self'; "
+             "frame-src https://www.youtube.com")
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def reply(self,status,data):
@@ -1837,6 +1893,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Type','text/html; charset=utf-8')
             self.send_header('Cache-Control','no-store')
             self.send_header('Referrer-Policy','origin')
+            self.send_header('Content-Security-Policy',PAGE_POLICY)
             self.send_header('Content-Length',str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -1903,7 +1960,6 @@ class Handler(BaseHTTPRequestHandler):
                 result = jibble_provider.action_reply(req)
             elif self.path=='/preferences':
                 result=save_preferences(req)
-            elif self.path=='/frame': result=preview_frame(req)
             elif self.path=='/inspect': result=start_job(metadata,req)
             elif self.path=='/download': result=start_job(download,req)
             elif self.path=='/download-batch': result=start_job(download_batch,req)
@@ -1915,8 +1971,6 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/lyrics': result=start_job(lyrics_job,req)
             elif self.path=='/lyrics/captions': result=start_job(captions_job,req)
             elif self.path=='/lyrics/source': result=describe_source(req.get('file'))
-            elif self.path=='/lyrics/preview': result=caption_preview(req)
-            elif self.path=='/lyrics/rebuild': result=start_job(rebuild_job,req)
             elif self.path=='/lyrics/tracks':
                 source=describe_source(req.get('file'))
                 if not source['youtube']: raise ValueError('This recording didn’t come from YouTube.')
@@ -1930,10 +1984,7 @@ class Handler(BaseHTTPRequestHandler):
                     job=JOBS.get(req.get('job'))
                     # A retained finished job (done, cancelled or error) is left exactly as it is.
                     if job is None or job.get('state')!='running': raise ValueError('That job has already finished.')
-                    job['cancel']=True; proc=job.get('proc')
-                    if proc and proc.poll() is None:
-                        try: os.killpg(proc.pid,signal.SIGTERM)
-                        except ProcessLookupError: pass   # it ended on its own just now
+                    cancel_job(job)
                 result={'ok':True}
             elif self.path=='/folder':
                 try: records=history_rows()
@@ -1958,14 +2009,16 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200,result)
         except Exception as e: self.reply(400,{'error':str(e)})
 
+STOP_WAIT=2   # seconds the jobs get at quit to unwind (remove hidden copies and working folders)
+
 def stop_app(*_):
-    with LOCK:
-        for job in JOBS.values():
-            proc=job.get('proc')
-            if proc and proc.poll() is None:
-                job['cancel']=True
-                try: os.killpg(proc.pid,signal.SIGTERM)
-                except ProcessLookupError: pass
+    """Quit: cancel every running job, including one with no tool running (Saving copies in Python), and give the
+    workers a moment to clean up after themselves before the process ends."""
+    with LOCK: running=[job for job in JOBS.values() if job.get('state')=='running']
+    for job in running: cancel_job(job)
+    deadline=time.monotonic()+STOP_WAIT
+    while time.monotonic()<deadline and any(job.get('state')=='running' for job in running):
+        time.sleep(0.05)
     raise SystemExit(0)
 
 def watch_parent(parent, every=5):

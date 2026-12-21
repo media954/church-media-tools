@@ -1,5 +1,5 @@
-// The app's time clock: a local log of clock-in, break, resume and clock-out times on this Mac. Labelled for Jibble,
-// but nothing here talks to Jibble or any other service: the hours are only shown, for entering in Jibble by hand.
+// The app's time clock: a local log of clock-in, break, resume and clock-out times on this Mac. Nothing here talks
+// to Jibble or any other service: the hours are only shown, for entering in Jibble by hand.
 // The rules (state, totals, day and week splits, reminders) are pure and take the time as an argument, so
 // Media Downloader/test/timeclock.test.html runs them on a pretend clock. Storage is a separate store object:
 // serverStore() keeps the log in the app's own timeclock.json (timeclock.py); tests pass their own.
@@ -13,6 +13,11 @@
   // A click may land this far before the last entry (the clock nudged back) and still count, at that entry's time.
   // Further back, the Mac's clock is wrong: nothing is saved until it is checked.
   const SKEW = 2 * 60000;
+  // A saved entry this far ahead of the clock is dated in the future (the Mac's date was wrong): timeclock.py's
+  // AHEAD_MS. The clock then offers to remove the entries after now.
+  const FUTURE = 5 * 60000;
+  // A request to the app that hasn't answered by then is treated as a lost answer (the log is read again).
+  const TIMEOUT = 15000;
   // A reminder whose time passed this long ago (the Mac asleep, the app closed) is skipped, not shown late.
   const STALE = 2 * 3600000;
   const SNOOZE = 10 * 60000;
@@ -181,27 +186,78 @@
     return next;
   }
 
-  // The app's store: timeclock.json through the local server. Only {type, at} pairs are sent, to 127.0.0.1.
-  const serverStore = api => ({
-    load: () => api('/timeclock', {}),
-    save: change => api('/timeclock', change),
-  });
+  /* The app's store: timeclock.json through the local server. Only {type, at} pairs are sent, to 127.0.0.1. A
+     request that hangs is given up after TIMEOUT, so the clock never stays "saving". A change not yet known to be
+     saved is also kept in pageStore (unsaved.get/set), so a reload, crash or relaunch can offer it again. */
+  const UNSAVED_KEY = 'vf.timeclock.unsaved';
+  // Small notes that outlive a relaunch. A cookie, not localStorage: the server's port is new each launch, and
+  // localStorage belongs to one port. The app's web view is the only one that holds it.
+  const pageStore = {
+    getItem(key) {
+      const found = root.document.cookie.split('; ').find(c => c.startsWith(key + '='));
+      return found ? decodeURIComponent(found.slice(key.length + 1)) : null;
+    },
+    setItem(key, value) { root.document.cookie = `${key}=${encodeURIComponent(value)}; path=/; max-age=604800; samesite=strict`; },
+    removeItem(key) { root.document.cookie = `${key}=; path=/; max-age=0; samesite=strict`; },
+  };
+  function serverStore(api, {timeout = TIMEOUT, storage} = {}) {
+    const call = body => {
+      const stop = new AbortController();
+      const timer = setTimeout(() => stop.abort(), timeout);
+      return api('/timeclock', body, stop.signal)
+        .catch(e => { throw stop.signal.aborted ? new Error('The app didn’t answer in time.') : e; })
+        .finally(() => clearTimeout(timer));
+    };
+    const place = () => storage === undefined ? pageStore : storage;
+    return {
+      load: () => call({}),
+      save: change => call(change),
+      unsaved: {
+        get() { try { return JSON.parse(place()?.getItem(UNSAVED_KEY) || 'null'); } catch { return null; } },
+        set(change) {
+          try { if (change) place()?.setItem(UNSAVED_KEY, JSON.stringify(change)); else place()?.removeItem(UNSAVED_KEY); } catch {}
+        },
+      },
+    };
+  }
 
   // The change was saved after all: the log holds exactly this event, at exactly this time, after that revision.
   // A newer revision alone proves nothing (another window may have moved the clock on).
   const landed = (log, change) => log.revision > change.revision &&
     log.events.some(e => e.type === change.add.type && e.at === change.add.at);
+  const lastAt = log => log.events.length ? log.events[log.events.length - 1].at : 0;
+  // A change kept from before a reload: {revision, add: {type, at}} with a known type and a whole-number time.
+  const keptChange = c => c && Number.isInteger(c.revision) && c.add && NAME[c.add.type] && Number.isInteger(c.add.at) ? c : null;
 
   /* The clock itself: the last saved log, one change at a time. act() takes the moment of the click, saves it and
      only then shows the new state; while a save is out, further clicks do nothing. A failed save keeps the last
      saved state and holds the change (with its original time) until it is retried or discarded: no other change
-     can replace it meanwhile. When the answer was lost, the log is read again and decides. */
+     can replace it meanwhile. When the answer was lost, the log is read again and decides. A change not yet known
+     to be saved is remembered by the store (store.unsaved, when it has one) and offered again after a reload. */
   function create({store, now = () => Date.now(), weekStart, calendar} = {}) {
     let saved = {revision: 0, events: []}, loaded = false, pending = false, failed = null, error = '', uncertain = false;
+    let saving = null;
     let reminders = NO_REMINDERS();
+    // Reminder saves go out one at a time, in order. Until the newest has been saved, the page's own copy wins over
+    // any reply (a punch's reply carries the reminders as last saved, which may be older).
+    let reminderRound = 0, reminderDirty = false, reminderQueue = Promise.resolve();
     const listeners = new Set();
     const emit = (what) => { for (const fn of listeners) fn(what); };
-    const keep = reply => { if (reply && typeof reply === 'object' && 'reminders' in reply) reminders = cleanReminders(reply.reminders); };
+    const keep = reply => {
+      if (!reminderDirty && reply && typeof reply === 'object' && 'reminders' in reply) reminders = cleanReminders(reply.reminders);
+    };
+    const remember = change => { try { store.unsaved?.set(change); } catch {} };
+    const recall = () => { try { return keptChange(store.unsaved?.get()); } catch { return null; } };
+    // A change from before a reload or crash: gone if it was saved after all, else offered again (never sent on its
+    // own) while it still fits the log.
+    function restore() {
+      const kept = !failed && !pending ? recall() : null;
+      if (!kept) return;
+      if (landed(saved, kept) || !allowed(saved.events, kept.add.type) || kept.add.at < lastAt(saved)) { remember(null); return; }
+      failed = {revision: saved.revision, add: {type: kept.add.type, at: kept.add.at}};
+      uncertain = false;
+      error = 'Not saved.';
+    }
     async function load() {
       try {
         const reply = await store.load();
@@ -209,6 +265,7 @@
         keep(reply);
         loaded = true;
         if (!failed) error = '';
+        restore();
       } catch (e) {
         error = 'Time clock couldn’t be read. ' + (e?.message || '');
       }
@@ -217,12 +274,15 @@
     }
     async function send(change) {
       pending = true;
+      saving = change.add;
+      remember(change);
       emit({type: 'pending'});
       try {
         const reply = await store.save(change);
         saved = clean(reply);
         keep(reply);
         failed = null; error = ''; uncertain = false;
+        remember(null);
         emit({type: 'saved', event: change.add});
         return true;
       } catch (e) {
@@ -232,12 +292,14 @@
         if (fresh && landed(fresh, change)) {
           // Saved after all (only the answer was lost): one success, exactly as if it had come back.
           saved = fresh; failed = null; error = ''; uncertain = false;
+          remember(null);
           emit({type: 'saved', event: change.add, confirmed: 'reread'});
           return true;
         }
         if (fresh && fresh.revision !== change.revision) {
           // Another window moved the clock on and this change was refused: show that, and say so.
           saved = fresh; failed = null; uncertain = false;
+          remember(null);
           error = `Not saved: the time clock changed in another window. Check it before you ${NAME[change.add.type].toLowerCase()}.`;
           emit({type: 'failed', message, conflict: true});
           return false;
@@ -250,6 +312,7 @@
         return false;
       } finally {
         pending = false;
+        saving = null;
         emit({type: 'idle'});
       }
     }
@@ -270,19 +333,52 @@
     // Drop an unsaved change on purpose (the person chose Discard), or clear a message.
     function discard() {
       if (pending) return false;
+      if (failed) remember(null);
       failed = null; error = ''; uncertain = false;
       emit({type: 'discard'});
       return true;
     }
-    async function saveReminders(doc) {
-      const next = cleanReminders(doc);
+    // The last saved entry is later than this Mac's clock (its date was wrong when it was saved).
+    const future = (at = now()) => loaded && lastAt(saved) > at + FUTURE;
+    // Remove only the entries later than this Mac's clock (timeclock.py decides which, by its own clock).
+    async function dropFuture() {
+      if (pending || !loaded || !future()) return false;
+      pending = true;
+      emit({type: 'pending'});
+      try {
+        const reply = await store.save({revision: saved.revision, drop_future: true});
+        saved = clean(reply);
+        keep(reply);
+        error = failed ? error : '';
+        emit({type: 'repaired'});
+        return true;
+      } catch (e) {
+        try { const reply = await store.load(); saved = clean(reply); keep(reply); } catch {}
+        error = 'Couldn’t remove them. ' + String(e?.message || e);
+        emit({type: 'failed', message: error});
+        return false;
+      } finally {
+        pending = false;
+        emit({type: 'idle'});
+      }
+    }
+    function saveReminders(doc) {
+      const next = cleanReminders(doc), mine = ++reminderRound;
       reminders = next;   // the page uses them at once; a failed save only means they may not survive a relaunch
+      reminderDirty = true;
       emit({type: 'reminders'});
-      try { keep(await store.save({reminders: next})); return true; }
-      catch { return false; }
+      const run = reminderQueue.then(async () => {
+        try {
+          const reply = await store.save({reminders: next});
+          if (mine === reminderRound) { reminderDirty = false; keep(reply); }
+          return true;
+        } catch { return false; }
+      });
+      reminderQueue = run;
+      return run;
     }
     return {
-      load, act, retry, discard, saveReminders,
+      load, act, retry, discard, dropFuture, saveReminders,
       subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn); },
       get pending() { return pending; },
       get loaded() { return loaded; },
@@ -290,15 +386,20 @@
       get canRetry() { return !!failed; },
       get uncertain() { return uncertain; },
       get unsaved() { return failed ? {...failed.add} : null; },
+      // The punch being saved now ({type, at}), or null.
+      get saving() { return saving ? {...saving} : null; },
+      get future() { return future(); },
       get reminders() { return cleanReminders(reminders); },
       get events() { return saved.events.slice(); },
       view: (at = now()) => summarize(saved, at, {weekStart, calendar}),
       due: (at = now()) => reminderDue(reminders, summarize(saved, at, {weekStart, calendar}), at, calendar),
       nextReminder: (at = now()) => nextReminder(reminders, at, calendar),
+      dateKey: (at = now()) => dateKey(at, calendar),
       now,
     };
   }
 
-  root.VFTimeclock = {mode, allowed, clean, shifts, summarize, weekRange, dayStart, dateKey, LOCAL, clock, hours, serverStore,
-                      create, cleanReminders, reminderDue, nextReminder, NO_REMINDERS, NAME, DAY, SKEW, STALE, SNOOZE};
+  root.VFTimeclock = {mode, allowed, clean, shifts, summarize, weekRange, dayStart, dateKey, LOCAL, clock, hours, serverStore, pageStore,
+                      create, cleanReminders, reminderDue, nextReminder, NO_REMINDERS, NAME, DAY, SKEW, STALE, SNOOZE, FUTURE,
+                      TIMEOUT};
 })(typeof window !== 'undefined' ? window : globalThis);

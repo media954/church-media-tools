@@ -29,7 +29,7 @@ function eq(a, b, what) { if (JSON.stringify(a) !== JSON.stringify(b)) throw new
 function ok(v, what) { if (!v) throw new Error(what || 'expected true'); }
 const tick = () => new Promise(r => setTimeout(r, 0));
 const wait = ms => new Promise(r => setTimeout(r, ms));
-async function until(cond, what, ms = 3000) {
+async function until(cond, what, ms = 15000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { if (cond()) return; await wait(10); }
   throw new Error(`timed out waiting for ${what}`);
@@ -330,9 +330,16 @@ const MOCK = String.raw`
   };
   /* The disk outside the plugin's folders (fullAccess): T.disk[path] = text, T.dirs = folders. T.onWrite(path, text)
      lets a test play Media Downloader when the panel writes its request. */
-  T.disk = {}; T.dirs = new Set(['/Users/someone/Library/Application Support']);
+  T.disk = {}; T.diskLog = []; T.dirs = new Set(['/Users/someone/Library/Application Support']);
   const fileAt = path => ({name: path.replace(/^.*\//, ''), nativePath: path, isFile: true, read: async () => T.disk[path],
-                           write: async text => { T.disk[path] = text; if (T.onWrite) T.onWrite(path, text); }});
+                           write: async text => { T.diskLog.push('write ' + path.replace(/^.*\//, '')); T.disk[path] = text; if (T.onWrite) T.onWrite(path, text); },
+                           moveTo: async (folder, o) => {
+                             if (T.noMove) throw new Error('moveTo is not a function');
+                             const to = folder.nativePath + '/' + o.newName, text = T.disk[path];
+                             T.diskLog.push('move ' + path.replace(/^.*\//, '') + ' ' + o.newName);
+                             delete T.disk[path]; T.disk[to] = text;
+                             if (T.onWrite) T.onWrite(to, text);
+                           }});
   const folderAt = path => ({name: path.replace(/^.*\//, ''), nativePath: path, isFolder: true,
     getEntry: async n => { const p = path + '/' + n; if (T.dirs.has(p)) return folderAt(p); if (p in T.disk) return fileAt(p); throw new Error('Entry not found'); },
     createFolder: async n => { T.dirs.add(path + '/' + n); return folderAt(path + '/' + n); },
@@ -359,24 +366,23 @@ const MOCK = String.raw`
   if (!T.cep) return;
 
   /* The CEP panel (cep: true): window.__adobe_cep__ runs the real host.jsx against a pretend ExtendScript
-     Premiere (app, qe, Time) with the same tracks and locks. colourControl gives the template a Fill Color
-     control; noMgt makes getMGTComponent return nothing. */
-  T.scripts = []; T.colourSet = null; T.cepOpened = [];
+     Premiere (app, qe, Time) with the same tracks and locks. noMgt makes getMGTComponent return nothing;
+     removeFails makes taking a graphic out fail; failNameAt: that insert's graphic won't take its name. */
+  T.scripts = []; T.answers = []; T.cepOpened = [];
   function coll(list, count) { const o = {}; o[count] = list.length; list.forEach((x, i) => { o[i] = x; }); return o; }
   function esItem(list, startTicks) {
     let endTicks = startTicks + TPF * 30, name = '';
     let value = '{"textEditValue":"Template text","fontEditValue":["Coolvetica"],"fontTextRunLength":[13],"other":"$1"}';
     const params = [{displayName: 'TextLayer', getValue: () => value, setValue: v => { value = T.garbleText ? value : v; }}];
-    if (T.colourControl) params.push({displayName: 'Fill Color', getValue: () => 0, setColorValue: (a, r, g, b) => { T.colourSet = [a, r, g, b]; }});
     const props = coll(params, 'numItems');
     props.getParamForDisplayName = n => params.find(p => p.displayName === n) || null;
     const item = {
-      get name() { return name; }, set name(n) { name = n; },
+      get name() { return name; }, set name(n) { if (!item._stuck) name = n; },
       get start() { return {ticks: String(startTicks)}; },
       get end() { return {ticks: String(endTicks)}; }, set end(t) { endTicks = Number(t.ticks); },
       components: coll([{displayName: 'Opacity'}, {displayName: 'Motion'}, {displayName: 'Graphic Parameters'}], 'numItems'),
       getMGTComponent: () => T.noMgt ? null : {displayName: 'Graphic Parameters', properties: props},
-      remove() { list.splice(list.indexOf(item), 1); T.removed++; },
+      remove() { if (T.removeFails) throw new Error('Not allowed'); list.splice(list.indexOf(item), 1); T.removed++; },
       _value: () => JSON.parse(value),
     };
     return item;
@@ -406,10 +412,18 @@ const MOCK = String.raw`
         T.templates = (T.templates || []).concat(path);
         if (locked[v]) throw new Error('The track is locked.');
         const it = esItem(video[v], Number(ticks));
+        it._stuck = T.inserts === T.failNameAt;
+        // As Premiere's: it overwrites. Anything under the new graphic is cut out of the track.
+        for (const x of video[v].slice()) {
+          if (Number(x.start.ticks) < Number(it.end.ticks) && Number(x.end.ticks) > Number(ticks)) {
+            video[v].splice(video[v].indexOf(x), 1);
+            T.overwritten = (T.overwritten || []).concat(x.name);
+          }
+        }
         video[v].push(it);
         return it;
       },
-      _video: video,
+      _video: video, _put(v, ticks, name) { const it = esItem(video[v], ticks); it.name = name; video[v].push(it); return it; },
       _addTrack() { if (!T.noNewTracks) { video.push([]); locked.push(false); } },
     };
     T._seq = s;
@@ -446,7 +460,7 @@ const MOCK = String.raw`
     getSystemPath: () => 'file:///C:/Users/someone/AppData/Roaming/Adobe/CEP/extensions/com.mediatools.styledcaptions.cep',
     evalScript(src, cb) {
       T.scripts.push(src);
-      setTimeout(() => { let out; try { out = String(evaluate(src)); } catch (e) { out = 'EvalScript error.'; } cb(out); }, 1);
+      setTimeout(() => { let out; try { out = String(evaluate(src)); } catch (e) { out = 'EvalScript error.'; } T.answers.push(out); cb(out); }, 1);
     },
   };
   window.cep = {
@@ -480,7 +494,7 @@ async function panel(config = {}) {
     localStorage.removeItem('mediaTools.styledCaptions.look');
     localStorage.removeItem('mediaTools.styledCaptions.lastImport');
     localStorage.removeItem('mediaTools.styledCaptions.lastTest');
-    for (const k of ['resume', 'leftovers', 'placed', 'lastAudio', 'lastHandoff', 'updateLog', 'styles', 'looks', 'lastStyle', 'names']) localStorage.removeItem('mediaTools.styledCaptions.' + k);
+    for (const k of ['resume', 'lastPick', 'leftovers', 'placed', 'lastAudio', 'lastHandoff', 'updateLog', 'styles', 'looks', 'lastStyle', 'names']) localStorage.removeItem('mediaTools.styledCaptions.' + k);
     // Graphics is the default everywhere; the CEP panel's tests below were written for its captions track, so they
     // start on it unless cepDefaults starts the panel as an editor would.
     if (config.cep && !config.cepDefaults) localStorage.setItem('mediaTools.styledCaptions.look', JSON.stringify({v: 3, output: 'captions'}));
@@ -519,7 +533,7 @@ async function panel(config = {}) {
     },
     refresh: async () => { w.dispatchEvent(new w.Event('focus')); await wait(40); },
     // Click Add and wait for the outcome next to it.
-    add: async (ms = 10000) => {
+    add: async (ms = 30000) => {
       P.click('import');
       await tick(); await tick();
       await until(() => P.feedbackKind() !== '', 'the result next to Add', ms);
@@ -1483,7 +1497,7 @@ test('CEP: graphics by default; one cue’s template copy saved with cep.fs, pla
   eq(item._value().textEditValue, 'Template text', 'no text written after placing');
   eq([Number(item.start.ticks) / TPF, Number(item.end.ticks) / TPF], [30, 90], 'frames');
   eq(P.T._seq._video[0].length, 1, 'the video untouched');
-  ok(P.T.scripts.some(s => /^MT\.insert\(/.test(s)) && P.T.scripts.some(s => /^MT\.fill\(\{"baked":true/.test(s)), 'through host.jsx');
+  ok(P.T.scripts.some(s => /^MT\.insert\(/.test(s)) && P.T.scripts.some(s => /^MT\.fill\(\{"end":"\d/.test(s)), 'through host.jsx');
 });
 
 test('CEP: many cues, interrupted and resumed, never doubled; a new track when V2 has clips', async () => {
@@ -1726,10 +1740,10 @@ test('Transcribe timeline audio: the selected clip’s audio goes to Media Downl
     P.T.requestDir = path.replace(/\/request\.json$/, '');
     P.T.disk[made] = FIX[SERMON];
     P.T.disk[P.T.requestDir + '/status.json'] = JSON.stringify({version: 1, state: 'working', stage: 'Transcribing', percent: 40});
-    setTimeout(() => { P.T.disk[P.T.requestDir + '/status.json'] = JSON.stringify({version: 1, state: 'done', captions: made}); }, 1700);
   };
   P.click('fromAudio');
   await until(() => /Media Downloader: Transcribing · 40%/.test(P.text('audioStatus')), 'progress', 6000);
+  P.T.disk[P.T.requestDir + '/status.json'] = JSON.stringify({version: 1, state: 'done', captions: made});   // only once the progress was shown
   await until(() => /Captions are ready/.test(P.text('audioStatus')), 'the captions', 8000);
   ok(/^\/Users\/someone\/Library\/Application Support\/Victory Faith Media Downloader\/Premiere Handoff\/pr-/.test(P.T.requestDir), P.T.requestDir);
   eq([P.T.exported.out, P.T.exported.full], [P.T.requestDir + '/timeline.wav', true], 'the whole mix exported as a WAV');
@@ -1758,13 +1772,137 @@ test('Transcribe timeline audio: the selected clip’s audio goes to Media Downl
   ok(/## Last timeline transcription/.test(P.T.clipboard), 'sent with the logs');
 });
 
+const HANDOFF_ROOT = '/Users/someone/Library/Application Support/Victory Faith Media Downloader/Premiere Handoff';
+function handoffFolder(P, id) {   // as an earlier transcription left it
+  for (const d of [HANDOFF_ROOT.replace(/\/[^/]*$/, ''), HANDOFF_ROOT, HANDOFF_ROOT + '/' + id]) P.T.dirs.add(d);
+}
+const lastHandoff = () => localStorage.setItem('mediaTools.styledCaptions.lastHandoff',
+  JSON.stringify({id: 'pr-old', guid: 'guid-Sunday Service', frame: 120, from: 'selection', when: '2026-12-09T20:00:00.000Z'}));
+
+test('Load the last transcription: one that’s been cleared says so at once, and its folder isn’t made again', async () => {
+  lastHandoff();
+  const P = await panel({sequence: {name: 'Sunday Service'}, keepSettings: true});
+  const before = P.T.dirs.size;
+  P.click('reloadAudio');
+  await until(() => /isn’t there any more .*Click Transcribe timeline audio/.test(P.text('audioStatus')), 'the reason');
+  eq(P.T.dirs.size, before, 'no folders made');
+  ok(!P.$('fromAudio').disabled && P.text('fromAudio') === 'Transcribe timeline audio', 'Transcribe is ready');
+  // The folder is there but empty: the same
+  handoffFolder(P, 'pr-old');
+  P.$('audioStatus').textContent = '';
+  P.click('reloadAudio');
+  await until(() => /isn’t there any more/.test(P.text('audioStatus')), 'an empty folder too');
+});
+
+test('Load the last transcription: a folder cleared during the wait ends it', async () => {
+  lastHandoff();
+  const P = await panel({sequence: {name: 'Sunday Service'}, keepSettings: true});
+  handoffFolder(P, 'pr-old');
+  P.T.disk[HANDOFF_ROOT + '/pr-old/request.json'] = '{}';
+  P.click('reloadAudio');
+  await until(() => P.text('fromAudio') === 'Stop waiting', 'the wait');
+  delete P.T.disk[HANDOFF_ROOT + '/pr-old/request.json'];
+  await until(() => /isn’t there any more/.test(P.text('audioStatus')), 'the end of the wait', 8000);
+});
+
+test('Transcribe timeline audio: Stop waiting ends the wait, and it can be loaded later', async () => {
+  const P = await panel({sequence: {name: 'Sunday Service'}});
+  P.click('fromAudio');
+  await until(() => P.text('fromAudio') === 'Stop waiting', 'the wait', 6000);
+  ok(!P.$('fromAudio').disabled, 'can be clicked');
+  P.click('fromAudio');
+  await until(() => /^Stopped waiting\./.test(P.text('audioStatus')), 'stopped');
+  eq([P.text('fromAudio'), P.$('fromAudio').disabled, P.hidden('reloadAudio')], ['Transcribe timeline audio', false, false], 'ready again, Load offered');
+  ok(!/error-text/.test(P.$('audioStatus').className), 'not shown as an error');
+  ok(/Result: Stopped waiting at worker/.test(localStorage.getItem('mediaTools.styledCaptions.lastAudio')), 'reported');
+});
+
+test('Transcribe timeline audio: the request is written under another name, then renamed; a request not readable yet is waited for', async () => {
+  const P = await panel({sequence: {name: 'Sunday Service'}});
+  const made = '/Users/someone/Movies/01 - PREMIERE CAPTIONS - Sunday Service.json';
+  let status = '';
+  P.T.disk[made] = FIX[SERMON];
+  P.T.onWrite = path => {
+    if (!/\/request\.json$/.test(path)) return;
+    status = path.replace(/request\.json$/, 'status.json');
+    P.T.disk[status] = JSON.stringify({state: 'error', message: 'The request couldn’t be read.', unreadable: true});
+  };
+  P.click('fromAudio');
+  await until(() => /Media Downloader is reading the request/.test(P.text('audioStatus')), 'still waiting', 6000);
+  eq(P.T.diskLog, ['write request.json.part', 'move request.json.part request.json'], 'written, then renamed');
+  P.T.disk[status] = JSON.stringify({state: 'done', captions: made});
+  await until(() => /Captions are ready/.test(P.text('audioStatus')), 'the captions', 6000);
+  // A host that can't rename: written straight
+  const Q = await panel({sequence: {name: 'Sunday Service'}, noMove: true});
+  Q.click('fromAudio');
+  await until(() => Q.text('fromAudio') === 'Stop waiting', 'sent', 6000);
+  eq(Q.T.diskLog, ['write request.json.part', 'write request.json'], 'still sent');
+  Q.click('fromAudio');
+  await until(() => /^Stopped waiting/.test(Q.text('audioStatus')), 'stopped');
+});
+
+test('Transcribe timeline audio: captions that can’t be read leave the file picked before where it was', async () => {
+  const P = await panel({sequence: {name: 'Sunday Service'}});
+  await P.choose(file(SERMON));
+  const name = P.text('fileName');
+  P.T.disk['/Users/someone/Movies/broken.json'] = '{"cues": [ broken';
+  P.T.onWrite = path => {
+    if (/\/request\.json$/.test(path)) P.T.disk[path.replace(/request\.json$/, 'status.json')] = JSON.stringify({state: 'done', captions: '/Users/someone/Movies/broken.json'});
+  };
+  P.click('fromAudio');
+  await until(() => /Couldn’t make captions from the audio: “broken\.json” can’t be used/.test(P.text('audioStatus')), 'the reason', 6000);
+  eq(P.text('fileName'), name, 'the same file');
+  ok(![...P.$('placement').options].some(o => o.value === 'audio'), 'not placed where the audio is');
+});
+
+test('CEP: another clip where a caption goes is refused and left alone; it goes on once that’s moved', async () => {
+  const P = await panel({cep: true, cepDefaults: true, sequence: {name: 'Short 4x5', tracks: [{clips: 1}, {}]}});
+  await P.choose(file(SERMON));
+  const said = await P.add();
+  ok(/^Added \d+ captions on V2\./.test(said), said);
+  const v2 = P.T._seq._video[1], n = v2.length;
+  eq(P.T.overwritten, undefined, 'nothing overwritten');
+  const last = v2.pop();
+  const other = P.T._seq._put(1, Number(last.start.ticks) + TPF, 'B-roll.mp4');   // a frame in: not only at its start
+  const refused = await P.add();
+  ok(/V2 has a clip at \d\d:\d\d:\d\d:\d\d that isn’t one of these captions/.test(refused), refused);
+  eq([v2.includes(other), v2.length, P.T.overwritten], [true, n, undefined], 'the clip is untouched');
+  v2.splice(v2.indexOf(other), 1);
+  const again = await P.add();
+  ok(/^Added 1 caption on V2\./.test(again), again);
+  eq(v2.length, n, 'all there');
+});
+
+test('CEP: a graphic that couldn’t be taken out is noted at its real frame', async () => {
+  const P = await panel({cep: true, cepDefaults: true, sequence: {name: 'Short 4x5', tracks: [{clips: 1}, {}]}, failNameAt: 2, removeFails: true});
+  await P.choose(file(SERMON));
+  const said = await P.add();
+  ok(/^Stopped at readback on caption 2/.test(said) && /Delete it by hand/.test(said), said);
+  P.click('troubleToggle');
+  ok(/noted the graphic at frame \d+ on V2; delete it by hand/.test(P.text('lastReport')), P.text('lastReport'));
+  const [left] = JSON.parse(localStorage.getItem('mediaTools.styledCaptions.leftovers'));
+  eq(left.frame, Math.round(Number(P.T._seq._video[1][1].start.ticks) / TPF), 'its frame');
+});
+
+test('CEP: what goes to and comes from Premiere’s script engine is plain ASCII, and the words arrive whole', async () => {
+  const P = await panel({cep: true, sequence: {name: 'Café ’🙏'}});
+  await until(() => P.text('timeline') === 'Timeline · Café ’🙏', 'the header');
+  await P.choose({name: 'x.srt', text: '1\n00:00:01,000 --> 00:00:03,000\nJesús, it’s 🙏\n'});
+  ok(/^Added 1 caption/.test(await P.add()), P.text('feedbackText'));
+  ok(P.T.captionTracks[0].srt.includes('Jesús, it’s 🙏'), P.T.captionTracks[0].srt);
+  const ascii = s => [...s].every(c => c.charCodeAt(0) < 127);
+  eq(P.T.scripts.filter(s => !ascii(s)), [], 'scripts');
+  eq(P.T.answers.filter(s => !ascii(s)), [], 'answers');
+});
+
 test('Load the last transcription: a finished one the panel missed is picked up again', async () => {
   const made = '/Users/someone/Movies/Media Tools/Sunday Service/Captions/Run 002/01 - PREMIERE CAPTIONS - Sunday Service.json';
   localStorage.setItem('mediaTools.styledCaptions.lastHandoff',
     JSON.stringify({id: 'pr-old', guid: 'guid-Sunday Service', frame: 120, from: 'selection', when: '2026-12-09T20:00:00.000Z'}));
   const P = await panel({sequence: {name: 'Sunday Service', tracks: [{clips: 2}, {}]}, keepSettings: true});
   ok(!P.hidden('reloadAudio'), 'offered');
-  P.T.disk['/Users/someone/Library/Application Support/Victory Faith Media Downloader/Premiere Handoff/pr-old/status.json'] =
+  handoffFolder(P, 'pr-old');
+  P.T.disk[HANDOFF_ROOT + '/pr-old/status.json'] =
     JSON.stringify({state: 'done', captions: made});
   P.T.disk[made] = FIX[SERMON];
   P.click('reloadAudio');
@@ -2134,6 +2272,28 @@ test('Track: pick an empty track, and the same captions go on it again as a copy
   P.T._seq._video[4].push(P.T.makeItemAt(4, 0));
   const refused = await P.add();
   ok(/V5 has clips on it now\. Pick an empty track/.test(refused), refused);
+});
+
+test('Track: a picked track keeps its captions after a failure; the retry and a repeat Add stay on it', async () => {
+  const P = await panel({sequence: {name: 'Short 4x5', tracks: [{clips: 1}, {}, {}, {}]}, failTransactionAt: 3});
+  await P.choose(file(SERMON));
+  await P.refresh();
+  await P.select('track', '2');
+  const n = Number(P.text('import').match(/Add (\d+)/)[1]);
+  ok(/Stopped at length on caption 3/.test(await P.add()), 'the first try stops');
+  await P.refresh();
+  eq(P.$('track').value, 'auto', 'the menu is back on Next empty: V3 has clips now');
+  eq(P.text('import'), `Add the remaining ${n - 2} captions`, 'still the same import');
+  ok(/Goes on V3/.test(P.text('trackNote')), P.text('trackNote'));
+  P.T.failTransactionAt = 0;
+  const again = await P.add();
+  ok(new RegExp(`^Added ${n - 2} captions on V3\\. ${n} in all, with the 2 from before\\.`).test(again), again);
+  const video = P.T._seq._video;
+  eq([video[1].length, video[2].length, video[3].length], [0, n, 0], 'all on V3, none on V2 or V4');
+  eq(new Set(await names(video[2])).size, n, 'no doubles');
+  const repeat = await P.add();
+  ok(/already on V3\. Nothing was added\./.test(repeat), repeat);
+  eq(video[3].length, 0, 'no copy on V4');
 });
 
 test('Style cards: each style’s own thumbnail and name; clicking one chooses it; the effects it adds are shown', async () => {

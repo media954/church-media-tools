@@ -10,6 +10,9 @@ in one step: a failed write leaves the last saved state exactly as it was.
 
 A time ahead of this Mac's clock is refused before anything is pruned, so a wrong date can never drop recent
 work; a log whose last entry is ahead of the clock (the clock went back) is reported for the person to check.
+The page and this server read the same clock, so pruning is also held to the log itself: a punch prunes from the
+last saved entry, never its own time, and drops at most one old shift. After a wrong date has been fixed,
+{"revision": n, "drop_future": true} removes only the entries later than this Mac’s clock.
 
 Optional reminders (Settings › Time clock reminders) live apart, in timeclock-reminders.json: the days and
 times chosen and which reminders have already been shown. {"reminders": {...}} replaces them; every reply
@@ -72,18 +75,37 @@ def valid_state(state):
     return {'revision': revision, 'events': clean}
 
 
-def prune(events, now):
-    """Drop finished shifts that ended long before now; an open shift and anything recent stay."""
-    start = 0
+def prune(events, now, most=None):
+    """Drop finished shifts that ended long before now (at most `most` of them); an open shift and anything recent
+    stay."""
+    start = dropped = 0
     for i, event in enumerate(events):
         if event['type'] == 'out' and event['at'] < now - KEEP_MS:
-            start = i + 1
+            if most is not None and dropped >= most:
+                break
+            start, dropped = i + 1, dropped + 1
     return events[start:]
+
+
+def drop_future(state, change, now=None):
+    """The state without its entries later than this Mac’s clock (a wrong date, since fixed), or ValueError."""
+    if set(change) != {'revision', 'drop_future'} or change['drop_future'] is not True:
+        raise ValueError('Invalid time clock change.')
+    if change['revision'] != state['revision']:
+        raise ValueError('The time clock changed in another window. It has been refreshed.')
+    now = now_ms() if now is None else now
+    # A prefix of a valid log is still valid: only the newest entries can be the future ones.
+    keep = [e for e in state['events'] if e['at'] <= now + AHEAD_MS]
+    if len(keep) == len(state['events']):
+        raise ValueError('No time clock entry is later than this Mac’s clock.')
+    return {'revision': state['revision'] + 1, 'events': keep}
 
 
 def apply(state, change, now=None):
     """The state after one change, or ValueError with a short reason. state is never modified. now is this Mac's
     clock in epoch milliseconds (read here when not given)."""
+    if isinstance(change, dict) and 'drop_future' in change:
+        return drop_future(state, change, now)
     if not isinstance(change, dict) or not isinstance(change.get('add'), dict):
         raise ValueError('Invalid time clock change.')
     if change.get('revision') != state['revision']:
@@ -105,7 +127,10 @@ def apply(state, change, now=None):
             raise ValueError('The last time clock entry is later than this Mac’s clock. Check the date and time '
                              'in System Settings. Nothing was changed.')
         raise ValueError('That time is earlier than the last entry.')
-    events = prune(state['events'] + [{'type': kind, 'at': at}], at)
+    # Pruned from the last saved entry, one old shift at most: a wrong date on this Mac (the page's and this
+    # server's alike) can't sweep the history away in one punch.
+    last = state['events'][-1]['at'] if state['events'] else at
+    events = prune(state['events'], min(at, last), most=1) + [{'type': kind, 'at': at}]
     return {'revision': state['revision'] + 1, 'events': events}
 
 

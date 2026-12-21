@@ -1,7 +1,7 @@
 import unittest,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from prepare_lyrics import split_words,phrase_text,group_transcript
+from caption_groups import split_words,phrase_text,group_transcript
 
 def words(text,starts=None):
  tokens=text.split();starts=starts or [i*.3 for i in range(len(tokens))]

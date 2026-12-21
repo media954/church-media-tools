@@ -4,7 +4,7 @@ Runs anywhere (no FFmpeg, no speech model, no Premiere). The fixtures in fixture
 word-timed sermon transcript in Whisper's format and sentence-timed uploaded subtitles; every
 output folder is temporary.
 """
-import json, re, shutil
+import json, re
 from pathlib import Path
 from unittest.mock import patch
 

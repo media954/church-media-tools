@@ -142,6 +142,42 @@ class TimeClockTests(unittest.TestCase):
         self.now = T0 + 12 * H
         self.assertIn('earlier than the last entry', self.add(1, 'out', T0)[1]['error'])
 
+    def test_a_wrong_date_on_this_mac_cannot_sweep_the_history(self):
+        # The page and this server read the same clock, so a Mac set a year ahead passes the "ahead" check. The
+        # punches it makes prune from the saved log, one old shift at most, never everything.
+        day = timeclock.DAY_MS
+        state = timeclock.fresh()
+        for i in range(3):
+            for kind, at in (('in', T0 + i * day), ('out', T0 + i * day + 8 * H)):
+                state = timeclock.apply(state, {'revision': state['revision'], 'add': {'type': kind, 'at': at}}, now=at)
+        wrong = T0 + 368 * day
+        for kind, at in (('in', wrong), ('out', wrong + 8 * H)):
+            state = timeclock.apply(state, {'revision': state['revision'], 'add': {'type': kind, 'at': at}}, now=at)
+        self.assertGreaterEqual(len(state['events']), 6, 'at most one real shift dropped')
+        self.assertEqual(state['events'][-6:-2], [{'type': 'in', 'at': T0 + day}, {'type': 'out', 'at': T0 + day + 8 * H},
+                                                  {'type': 'in', 'at': T0 + 2 * day}, {'type': 'out', 'at': T0 + 2 * day + 8 * H}])
+
+    def test_entries_later_than_the_clock_can_be_removed(self):
+        self.add(0, 'in', T0)
+        self.add(1, 'out', T0 + H)
+        # The date was wrong (a day ahead) for one punch, then fixed.
+        self.now = T0 + 25 * H
+        self.assertEqual(self.add(2, 'in', self.now)[0], 200)
+        self.now = T0 + 2 * H
+        self.assertIn('later than this Mac’s clock', self.add(3, 'out', self.now)[1]['error'])
+        self.assertEqual(self.post({'revision': 2, 'drop_future': True})[0], 400, 'an older revision is refused')
+        for bad in ({'revision': 3, 'drop_future': 1}, {'revision': 3, 'drop_future': True, 'add': {'type': 'out', 'at': T0}}):
+            self.assertEqual(self.post(bad)[0], 400, bad)
+        code, state = self.post({'revision': 3, 'drop_future': True})
+        self.assertEqual(code, 200, state)
+        self.assertEqual((state['revision'], state['events']), (4, [{'type': 'in', 'at': T0}, {'type': 'out', 'at': T0 + H}]),
+                         'only the future entry is gone')
+        self.assertEqual(json.loads(server.TIMECLOCK.read_text(encoding='utf-8'))['events'], state['events'])
+        code, reply = self.post({'revision': 4, 'drop_future': True})
+        self.assertEqual(code, 400)
+        self.assertIn('No time clock entry', reply['error'])
+        self.assertEqual(self.add(4, 'in', self.now)[0], 200, 'the clock works again')
+
     def test_reminders_are_kept_apart_and_checked(self):
         self.add(0, 'in', T0)
         log = server.TIMECLOCK.read_bytes()

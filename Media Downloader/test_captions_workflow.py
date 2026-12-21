@@ -401,6 +401,24 @@ class ServerTests(Temp):
                          ('youtube-auto', 'English', 'word'))
         self.assertFalse(any((self.storage / 'staging').iterdir()))
 
+    def test_a_title_that_starts_with_a_dash_is_not_read_as_an_option(self):
+        for title in ('-Live', '--Easter2026'):
+            with self.subTest(title=title):
+                home = server.recording_folder(server.destination(), title, 'abc123')
+                media = home / 'Media' / 'service.mp3'
+                media.write_bytes(b'x')
+                raw = home / 'Media' / 'service.youtube-auto.en.vtt'
+                raw.write_text(ROLLING_VTT, encoding='utf-8')
+                server.HISTORY.write_text(json.dumps([{'file': str(media), 'title': title, 'folder': str(home),
+                    'video_id': 'abc123', 'duration': 60, 'request': {'url': 'https://www.youtube.com/watch?v=abc123'},
+                    'captions': {'raw': str(raw), 'srt': str(media.with_suffix('.srt')), 'language': 'en', 'source': 'auto'}}]))
+                job = {}
+                server.captions_job(job, {'source': str(media), 'lead': 0, 'track': 'saved', 'track_name': '-English'})
+                self.assertTrue(Path(job['file']).is_file(), job.get('log'))
+                self.assertIn(title, Path(job['file']).name)
+                doc = json.loads(Path(job['file']).read_text(encoding='utf-8'))
+                self.assertEqual(doc['transcript']['name'], '-English')
+
 
 if __name__ == '__main__':
     unittest.main()

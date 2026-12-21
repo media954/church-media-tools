@@ -92,7 +92,7 @@ class LyricsTests(unittest.TestCase):
   def download(url,target):downloads.append(url);Path(target).write_text('# installer')
   # The app's pip exists but is too old for --python; afterwards the environment's pip works.
   answers=iter([True,True])
-  with mock.patch.object(lyrics,'environment_works',side_effect=lambda py:next(answers)):
+  with mock.patch.object(lyrics,'environment_works',side_effect=lambda py,job=None:next(answers)):
    lyrics.install_pip({},run,p,'/app/python3',{},download=download)
   self.assertEqual(downloads,[lyrics.GET_PIP])
   self.assertEqual(calls[-1],[str(p['python']),str(p['env']/'get-pip.py'),'--disable-pip-version-check'])
@@ -103,6 +103,16 @@ class LyricsTests(unittest.TestCase):
   with mock.patch.object(lyrics,'environment_works',return_value=False):
    with self.assertRaisesRegex(RuntimeError,'pip'):
     lyrics.install_pip({},lambda *a,**k:None,p,'/app/python3',{},download=lambda u,t:Path(t).write_text(''))
+ def test_setup_checks_stop_when_cancelled(self):
+  from unittest import mock
+  job={}
+  with mock.patch.object(lyrics.engine,'cancellable',return_value=True) as run:
+   self.assertTrue(lyrics.environment_works('/env/python',job))
+   self.assertTrue(lyrics.python_runs('/env/python',job))
+  self.assertTrue(all(call.args[0] is job for call in run.call_args_list))
+  self.assertEqual(run.call_args.kwargs['timeout'],60)
+  job['cancel']=True
+  with self.assertRaises(InterruptedError):lyrics.python_runs('/env/python',job)
  def test_command_keeps_path_as_one_argument(self):
   p=self.bundled();song=self.base/"It's “Grace” – Live.mp3";song.write_text('')
   cmd=lyrics.command(p,str(song),0.5)
