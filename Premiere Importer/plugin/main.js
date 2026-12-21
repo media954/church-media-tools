@@ -1808,9 +1808,13 @@ function cepHandoff(id, make) {
   return {
     file: name => path + sep + name,
     write: async (name, text) => {
-      let done = fs.writeFile(path + sep + name + '.part', text);
-      if (!(done && done.err)) done = fs.rename(path + sep + name + '.part', path + sep + name);
-      if (done && done.err) done = fs.writeFile(path + sep + name, text);   // no rename here: written straight
+      const target = path + sep + name, temp = target + '.part';
+      try {
+        const written = fs.writeFile(temp, text);
+        if (!written.err && !fs.rename(temp, target).err) return;
+      } catch (e) { /* Some CEP hosts lack rename. */ }
+      try { fs.deleteFile(temp); } catch (e) { /* Cleanup must not prevent the direct write. */ }
+      const done = fs.writeFile(target, text);
       if (done && done.err) throw new Error(`The request couldn’t be saved for Media Downloader (error ${done.err}).`);
     },
     read: async name => readFileAt(path + sep + name),
@@ -1835,7 +1839,8 @@ async function uxpHandoff(id, make) {
         const part = await folder.createFile(name + '.part', {overwrite: true});
         await part.write(text);
         await part.moveTo(folder, {newName: name, overwrite: true});
-      } catch (e) {   // no rename here: written straight
+      } catch (e) {   // Look up only the temporary name, never delete a moved entry.
+        try { await (await folder.getEntry(name + '.part')).delete(); } catch (ignored) { /* best effort */ }
         const f = await folder.createFile(name, {overwrite: true});
         await f.write(text);
       }

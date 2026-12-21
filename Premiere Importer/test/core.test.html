@@ -172,6 +172,11 @@ test('A Media Tools word with a slipped time is mended, not refused', () => {
   eq(w.map(x => [x.start, x.end]), [[0, 0.4], [0.5, 0.5], [0.5, 1]]);
 });
 
+test('Literal arrows in captions survive alongside adjacent cues', () => {
+  eq(C.readFile('a.srt', '1\n00:00:00,000 --> 00:00:01,000\nGo --> here\n2\n00:01.000 --> 00:02.000\n1 --> 2').cues,
+     [{start: 0, end: 1, text: 'Go --> here'}, {start: 1, end: 2, text: '1 --> 2'}]);
+});
+
 test('WebVTT captions are read like an SRT', () => {
   const file = C.readFile('talk.vtt', 'WEBVTT\n\n00:01.000 --> 00:02.500\n<v Pastor>Welcome home.\n\n1\n00:00:03.000 --> 00:00:04.000 align:start\nLet us pray.\n');
   eq(file.cues, [{start: 1, end: 2.5, text: 'Welcome home.'}, {start: 3, end: 4, text: 'Let us pray.'}]);

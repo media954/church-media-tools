@@ -333,6 +333,7 @@ const MOCK = String.raw`
   T.disk = {}; T.diskLog = []; T.dirs = new Set(['/Users/someone/Library/Application Support']);
   const fileAt = path => ({name: path.replace(/^.*\//, ''), nativePath: path, isFile: true, read: async () => T.disk[path],
                            write: async text => { T.diskLog.push('write ' + path.replace(/^.*\//, '')); T.disk[path] = text; if (T.onWrite) T.onWrite(path, text); },
+                           delete: async () => { delete T.disk[path]; },
                            moveTo: async (folder, o) => {
                              if (T.noMove) throw new Error('moveTo is not a function');
                              const to = folder.nativePath + '/' + o.newName, text = T.disk[path];
@@ -1817,6 +1818,14 @@ test('Transcribe timeline audio: Stop waiting ends the wait, and it can be loade
   ok(/Result: Stopped waiting at worker/.test(localStorage.getItem('mediaTools.styledCaptions.lastAudio')), 'reported');
 });
 
+test('CEP handoff keeps only the final request when rename fails', async () => {
+  const P = await panel({cep: true, macPaths: true});
+  P.w.cep.fs.rename = () => ({err: 1});
+  await P.w.cepHandoff('sample', true).write('request.json', 'hello');
+  eq(new TextDecoder().decode(P.T.copies['request.json']), 'hello');
+  ok(!('request.json.part' in P.T.copies), 'temporary request removed');
+});
+
 test('Transcribe timeline audio: the request is written under another name, then renamed; a request not readable yet is waited for', async () => {
   const P = await panel({sequence: {name: 'Sunday Service'}});
   const made = '/Users/someone/Movies/01 - PREMIERE CAPTIONS - Sunday Service.json';
@@ -1837,6 +1846,7 @@ test('Transcribe timeline audio: the request is written under another name, then
   Q.click('fromAudio');
   await until(() => Q.text('fromAudio') === 'Stop waiting', 'sent', 6000);
   eq(Q.T.diskLog, ['write request.json.part', 'write request.json'], 'still sent');
+  ok(!Object.keys(Q.T.disk).some(p => p.endsWith('.part')), 'temporary request removed');
   Q.click('fromAudio');
   await until(() => /^Stopped waiting/.test(Q.text('audioStatus')), 'stopped');
 });

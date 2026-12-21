@@ -5,6 +5,13 @@ of the repository, under the Media Tools release they came with. A panel release
 number, so the Media Downloader app doesn't offer an update for it. Update the panel from its own **Update to …**
 button, or install the `.ccx` from `release/`.
 
+## 2.8.7: Caption arrows and transcription requests
+
+**Import Styled Captions 2.8.7** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.7%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.7.ccx))
+
+- Captions can contain a literal `-->` without being mistaken for a new cue.
+- Both panels try to remove the temporary transcription request if the rename fails before writing directly.
+
 ## 2.8.6: Fixes from a full review
 
 **Import Styled Captions 2.8.6** ([CEP zip](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.6%20(CEP).zip), [CCX](https://github.com/media954/church-media-tools/raw/main/Premiere%20Importer/release/Import%20Styled%20Captions%202.8.6.ccx))
